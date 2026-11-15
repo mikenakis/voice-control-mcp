@@ -27,10 +27,12 @@ test('start: a job runs in home by default, gets an id, and finishes on Stop', (
   const job = runner.start({ message: 'list my files please' });
   assert.equal(job.id, 'j1');
   assert.equal(job.status, 'working');
-  assert.equal(job.cwd, home);
+  assert.equal(job.cwd, path.join(home, 'jobs'));
+  assert.equal(job.addDir, home);
+  assert.equal(sessions[0].opts.addDir, home);
   assert.equal(sessions[0].opts.prompt, 'list my files please');
   assert.equal(sessions[0].opts.resume, false);
-  assert.match(sessions[0].opts.appendSystemPrompt, new RegExp(`working folder is ${home}`));
+  assert.match(sessions[0].opts.appendSystemPrompt, new RegExp(`working folder is ${home} \\(you start in ${home}/jobs`));
   sessions[0].stop('Here they are.');
   assert.equal(runner.get('j1').status, 'done');
   assert.equal(runner.get('j1').lastReply, 'Here they are.');
@@ -136,6 +138,7 @@ test('a job in a repository gets its own worktree', () => {
   const job = runner.start({ message: 'fix it', folder: '~/projects/app' });
   assert.equal(job.branch, 'bridge/j1');
   assert.equal(sessions[0].opts.cwd, path.join(repo, '.claude/worktrees/bridge-j1'));
+  assert.equal(sessions[0].opts.addDir, undefined);
   assert.match(sessions[0].opts.appendSystemPrompt, /git worktree of .* on branch bridge\/j1/);
 });
 
@@ -163,6 +166,8 @@ test('claudeArgs: explicit permission mode, remote control, hooks, new vs resume
   const settings = JSON.parse(a[a.indexOf('--settings') + 1]);
   assert.equal(settings.hooks.PermissionRequest[0].hooks[0].command, 'hook');
   assert.equal(settings.hooks.Stop[0].hooks[0].command, `cat >> '/s/it'\\''s.jsonl'; echo >> '/s/it'\\''s.jsonl'`);
+  const d = claudeArgs({ ...base, resume: false, addDir: '/home/m' });
+  assert.deepEqual(d.slice(-6), ['--add-dir', '/home/m', '--session-id', 'abc', '--', 'do it']);
   const r = claudeArgs({ ...base, resume: true });
   assert.deepEqual(r.slice(-4), ['--resume', 'abc', '--', 'do it']);
 });

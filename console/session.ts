@@ -30,6 +30,7 @@ export interface SessionOptions {
   jobId: string;
   name: string; // Remote Control name, e.g. "j3: fix the login bug"
   cwd: string;
+  addDir?: string; // passed as --add-dir
   sessionId: string;
   resume: boolean; // continue an existing Claude Code session
   prompt: string;
@@ -75,6 +76,7 @@ export function claudeArgs(o: SessionOptions): string[] {
     '--settings', JSON.stringify(settings),
     '--append-system-prompt', o.appendSystemPrompt,
   ];
+  if (o.addDir) args.push('--add-dir', o.addDir);
   args.push(o.resume ? '--resume' : '--session-id', o.sessionId);
   if (o.prompt) args.push('--', o.prompt.replace(/\r?\n/g, ' '));
   return args;

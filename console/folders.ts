@@ -43,6 +43,7 @@ export function repoRoot(folder: string): string | null {
 
 export interface Workplace {
   cwd: string; // where Claude Code runs
+  addDir?: string; // a folder given to the session with --add-dir (the folder asked for, outside a repo)
   repo?: string; // the repository's top folder
   worktree?: string; // the job's own worktree
   branch?: string;
@@ -51,13 +52,20 @@ export interface Workplace {
 export const WORKTREES = '.claude/worktrees';
 
 /**
- * Where a new job runs. Outside a repository: the folder itself (no undo). Inside one: a new worktree
- * at <repo>/.claude/worktrees/bridge-<id> on branch bridge/<id>, from the current commit, at the same
- * relative place as the folder asked for.
+ * Where a new job runs.
+ * - Inside a repository: a new worktree at <repo>/.claude/worktrees/bridge-<id> on branch bridge/<id>,
+ *   from the current commit, at the same relative place as the folder asked for. A worktree inherits
+ *   its repository's trust, so the repository must be trusted once.
+ * - Elsewhere (no undo): in `jobsDir` (~/jobs, trusted once), with the folder added by --add-dir.
+ *   Claude Code never saves trust for the home folder ("home trust is session-only"), and other
+ *   folders would each need trusting, so jobs don't start in them.
  */
-export function prepareWorkplace(folder: string, jobId: string): Workplace {
+export function prepareWorkplace(folder: string, jobId: string, jobsDir: string): Workplace {
   const repo = repoRoot(folder);
-  if (!repo) return { cwd: folder };
+  if (!repo) {
+    fs.mkdirSync(jobsDir, { recursive: true });
+    return isInside(folder, jobsDir) ? { cwd: folder } : { cwd: jobsDir, addDir: folder };
+  }
   try {
     git(repo, ['rev-parse', '--verify', '--quiet', 'HEAD']);
   } catch {

@@ -24,6 +24,8 @@ export interface RunnerOptions {
   factory: SessionFactory;
   home: string;
   eventsDir: string;
+  /** Where jobs outside repositories start (default ~/jobs; trusted once in Claude Code). */
+  jobsDir?: string;
   /** The shell command a job's PermissionRequest hook runs. */
   permissionHook(jobId: string): string;
   /** Whether Claude Code saved a transcript for a session id (only then can it be resumed). */
@@ -64,7 +66,9 @@ export function questionIn(reply: string): string | undefined {
 export function systemPrompt(job: Job): string {
   const where = job.worktree
     ? `${job.cwd}, inside a git worktree of ${job.repo} on branch ${job.branch} (made for this job; it is thrown away if the job goes wrong)`
-    : job.cwd;
+    : job.addDir
+      ? `${job.addDir} (you start in ${job.cwd}, a scratch folder for jobs; work in ${job.addDir}, and cd there before running commands)`
+      : job.cwd;
   return [
     `You are job ${job.id}, run by Claude Bridge for Alex, who talks to you by voice from his phone.`,
     `Your working folder is ${where}. Use absolute paths under it for every file you create or change; don't guess paths from session or folder names.`,
@@ -117,7 +121,7 @@ export class JobRunner {
     this.refuseIfBusy();
     const folder = resolveFolder(p.folder, this.o.home, p.outsideHome);
     const id = this.o.store.nextId(); // taken only if the job starts
-    const place = prepareWorkplace(folder, id);
+    const place = prepareWorkplace(folder, id, this.o.jobsDir ?? path.join(this.o.home, 'jobs'));
     const now = Date.now();
     const job: Job = {
       id,
@@ -207,6 +211,7 @@ export class JobRunner {
         jobId: job.id,
         name: `${job.id}: ${job.title}`.slice(0, 60),
         cwd: job.cwd,
+        addDir: job.addDir,
         sessionId: job.sessionId,
         resume,
         prompt,
