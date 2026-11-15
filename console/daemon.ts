@@ -16,6 +16,7 @@ import { randomBytes } from 'node:crypto';
 import { JobRunner } from './jobs.ts';
 import { Relay } from './relay.ts';
 import { runTool } from './tools.ts';
+import { checkVersion, claudeVersion } from './version.ts';
 import { ptySessionFactory, type SessionFactory } from './session.ts';
 import { Store } from './store.ts';
 
@@ -81,7 +82,15 @@ async function socketInUse(socket: string): Promise<boolean> {
 }
 
 export async function startDaemon(
-  opts: { paths?: DaemonPaths; factory?: SessionFactory; home?: string; log?: (m: string) => void; relayUrl?: string; warm?: boolean } = {},
+  opts: {
+    paths?: DaemonPaths;
+    factory?: SessionFactory;
+    home?: string;
+    log?: (m: string) => void;
+    relayUrl?: string;
+    warm?: boolean;
+    claudeVersion?: () => string | undefined;
+  } = {},
 ) {
   const p = opts.paths ?? paths();
   const log = opts.log ?? ((m: string) => console.log(`${new Date().toISOString()} ${m}`));
@@ -170,6 +179,19 @@ export async function startDaemon(
   }
   log(`bridge daemon listening on ${p.socket}`);
 
+  // Claude Code's version: a change is told to Alex once (build step 7). Checked now and hourly.
+  const versionFile = path.join(p.stateDir, 'claude-version');
+  const checkClaude = () => {
+    const notice = checkVersion(versionFile, (opts.claudeVersion ?? claudeVersion)());
+    if (notice) {
+      log(notice);
+      runner.addNotice(notice);
+    }
+  };
+  checkClaude();
+  const versionTimer = setInterval(checkClaude, 3600_000);
+  versionTimer.unref();
+
   // The link to the cloud hub (build step 3), when a relay URL is given.
   let relay: Relay | undefined;
   if (opts.relayUrl) {
@@ -184,6 +206,7 @@ export async function startDaemon(
     relay,
     close: () =>
       new Promise<void>((resolve) => {
+        clearInterval(versionTimer);
         relay?.stop();
         runner.shutdown();
         server.close(() => resolve());

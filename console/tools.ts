@@ -90,11 +90,13 @@ async function run(runner: JobRunner, name: string, args: Record<string, unknown
     }
 
     case 'anything_waiting': {
+      const notices = runner.takeNotices().join(' ');
+      const say = (text: string) => ({ text: notices ? `${notices} ${text}` : text });
       const job = latest();
-      if (!job) return { text: 'Nothing needs you. There are no jobs yet.' };
-      if (job.status === 'permission' || job.status === 'question' || job.status === 'failed') return { text: describe(job) };
-      if (job.status === 'working') return { text: `Nothing needs you right now. ${describe(job)}` };
-      return { text: `Nothing needs you. The last job: ${describe(job)}` };
+      if (!job) return say('Nothing needs you. There are no jobs yet.');
+      if (job.status === 'permission' || job.status === 'question' || job.status === 'failed') return say(describe(job));
+      if (job.status === 'working') return say(`Nothing needs you right now. ${describe(job)}`);
+      return say(`Nothing needs you. The last job: ${describe(job)}`);
     }
 
     case 'answer': {

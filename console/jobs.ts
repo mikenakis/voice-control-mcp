@@ -93,6 +93,7 @@ export class JobRunner {
   private live?: { jobId: string; handle: SessionHandle };
   private pending = new Map<string, { resolve(d: Decision): void }>();
   private warm?: { job: Job; handle: SessionHandle };
+  private notices: string[] = [];
   private warmTimer?: NodeJS.Timeout;
   private warmPausedUntil = 0;
 
@@ -226,6 +227,18 @@ export class JobRunner {
         if (job.status === 'permission') this.o.store.update(job, { status: 'working', permission: undefined });
       },
     };
+  }
+
+  /** Something to tell Alex once, at the start of the next call (e.g. Claude Code was updated). */
+  addNotice(text: string) {
+    if (!this.notices.includes(text)) this.notices.push(text);
+  }
+
+  /** The pending notices, cleared once taken. */
+  takeNotices(): string[] {
+    const n = this.notices;
+    this.notices = [];
+    return n;
   }
 
   /** End the live and warm sessions (the daemon is shutting down). */
