@@ -8,7 +8,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { BridgeError } from './errors.ts';
 import { prepareWorkplace, resolveFolder } from './folders.ts';
-import type { HookEvent, SessionFactory, SessionHandle } from './session.ts';
+import type { HookEvent, PermissionRules, SessionFactory, SessionHandle } from './session.ts';
 import type { Job, Store } from './store.ts';
 
 export type Decision = { behavior: 'allow' } | { behavior: 'deny'; message: string };
@@ -30,6 +30,8 @@ export interface RunnerOptions {
   permissionHook(jobId: string): string;
   /** The shell command a job's PreToolUse hook runs to save untracked home files before edits. */
   homeGuard?(jobId: string): string;
+  /** The job's allow / ask / deny rules, read at each start (throws if they can't be read: no job without them). */
+  permissions?(): PermissionRules;
   /** Whether Claude Code saved a transcript for a session id (only then can it be resumed). */
   hasTranscript?(sessionId: string): boolean;
   /**
@@ -313,6 +315,7 @@ export class JobRunner {
         eventsFile: path.join(this.o.eventsDir, `${job.id}.jsonl`),
         permissionHook: this.o.permissionHook(job.id),
         homeGuard: this.o.homeGuard?.(job.id),
+        permissions: this.o.permissions?.(),
         appendSystemPrompt: systemPrompt(job),
       },
       {

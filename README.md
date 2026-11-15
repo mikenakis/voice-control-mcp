@@ -29,6 +29,23 @@ bin/claude-bridge status [job] [-w] | list | answer yes|no [job] | stop [job]
 - Folders outside home need `--outside-home`. Claude Code asks once per project repository, and once
   for `~/jobs`, whether to trust it. The bridge doesn't answer that: open `claude` there once in a terminal.
 
+## Safeguards (build step 6)
+
+Every job gets allow / ask / deny rules from `deploy/job-permissions.json`, read at each job start (edit
+it and the next job uses it; a missing or broken file stops jobs from starting). Deny beats ask, ask beats
+allow; anything unlisted follows the default mode (reads allowed, everything else asks).
+
+- **Deny** (no yes unlocks it; move an entry to ask to unlock): destructive `rm`, force pushes, merges and
+  history rewrites, publishing and deploying, reading secrets (`~/.ssh`, `~/.gnupg`, `~/.claude-bridge`,
+  `.env` files, credentials), and editing permission settings or the bridge's own rules and service.
+- **Ask** (a plain yes is enough): actions that reach the outside world (`git push`, `curl`, `ssh`, GitHub
+  posts, the Gmail, Calendar, Drive, Sheets and Docs connectors), deleting files, `sudo`, commits and
+  branch switches, and the tracked home config files.
+- **Allow** (no question): edits under `~/projects` (git is the undo), tests and builds, read-only git.
+
+Bash rules match command prefixes: a reworded command can slip past one, so the deny list is a seatbelt
+and git is the undo.
+
 ## Home config repository
 
 `~` is a git repository for config files only. Its `.gitignore` ignores everything (`/*`); a config
@@ -41,7 +58,9 @@ first ("Save ~/<file> before job jN changes it"), so its original can be restore
 (`console/home-guard.ts`, a PreToolUse hook on Write, Edit, MultiEdit and NotebookEdit). It runs
 before the permission check, so allowed edits are covered too. It doesn't copy secrets (`~/.ssh`,
 `~/.gnupg`, the bridge's token and the like) or files over 1 MB into git: those edits are asked about
-instead. It can't see shell commands, so jobs are told to change home files only with the edit tools.
+instead. For shell commands that write (`sed -i`, `mv`, `cp`, `rm`, `tee`, `>`, ...) it saves the untracked home files
+the command names by absolute path; a quick shell check skips it for other commands (35 ms instead of 0.45 s).
+Jobs are still told to change home files with the edit tools.
 - State: `~/.claude-bridge/` (jobs.json, events, the owner-only socket); `BRIDGE_STATE_DIR` overrides it.
 
 ## Cloud part (build steps 3 to 5)

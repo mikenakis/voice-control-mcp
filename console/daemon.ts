@@ -43,6 +43,41 @@ export function agentToken(p: DaemonPaths, create = false): string | undefined {
 const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 const HOOK = path.join(import.meta.dirname, 'permission-hook.ts');
 const HOME_GUARD = path.join(import.meta.dirname, 'home-guard.ts');
+/**
+ * The home guard's hook command. Starting Node costs about 0.45 s on Orion, so a shell check first lets
+ * Bash commands through at once unless they both name a home path and look like they write.
+ */
+export function homeGuardCommand(node: string, guard: string, home: string, jobId: string): string {
+  const verbs = ['mv', 'cp', 'rm', 'tee', 'truncate', 'ln', 'install', 'unlink', 'chmod', 'shred'].join('|');
+  const write = String.raw`\bsed\b[^|;&]*\s-[a-zA-Z]*i|\bperl\b[^|;&]*\s-[a-zA-Z]*i|\b(` + verbs + String.raw`)\b|\bdd\b[^|;&]*\bof=|>`;
+  const literalHome = home.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const homePath = String.raw`~/|\$HOME|\$\{HOME\}|/home/|` + literalHome;
+  return [
+    'input=$(cat)',
+    `case "$input" in *'"tool_name":"Bash"'*) printf '%s' "$input" | grep -qE ${shq(homePath)} && printf '%s' "$input" | grep -qE ${shq(write)} || exit 0;; esac`,
+    `printf '%s' "$input" | exec ${shq(node)} ${shq(guard)} ${shq(home)} ${shq(jobId)}`,
+  ].join('; ');
+}
+
+export const PERMISSIONS_FILE = path.join(import.meta.dirname, '..', 'deploy', 'job-permissions.json');
+
+/** The job permission rules (build step 6). A missing or broken file stops jobs from starting. */
+export function loadPermissions(file = PERMISSIONS_FILE): { allow: string[]; ask: string[]; deny: string[] } {
+  let raw: Record<string, unknown>;
+  try {
+    raw = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>;
+  } catch (e) {
+    throw new BridgeError(`The job permission rules in ${file} can't be read (${(e as Error).message}), so no job starts until they're fixed.`, 500);
+  }
+  const list = (k: string) => {
+    const v = raw[k];
+    if (!Array.isArray(v) || !v.every((x) => typeof x === 'string' && x.trim())) {
+      throw new BridgeError(`The job permission rules in ${file} need "${k}" as a list of rules, so no job starts until that's fixed.`, 500);
+    }
+    return v as string[];
+  };
+  return { deny: list('deny'), ask: list('ask'), allow: list('allow') };
+}
 
 function readBody(req: http.IncomingMessage): Promise<Record<string, unknown>> {
   return new Promise((resolve, reject) => {
@@ -90,6 +125,7 @@ export async function startDaemon(
     relayUrl?: string;
     warm?: boolean;
     claudeVersion?: () => string | undefined;
+    permissions?: () => { allow: string[]; ask: string[]; deny: string[] };
   } = {},
 ) {
   const p = opts.paths ?? paths();
@@ -104,11 +140,13 @@ export async function startDaemon(
     home: opts.home ?? os.homedir(),
     eventsDir: path.join(p.stateDir, 'events'),
     // exec: when Claude Code cancels the hook, the signal reaches the hook itself, not just a shell around it.
+    // Safeguards (build step 6): read at each job start, so an edit applies to the next job.
+    permissions: () => (opts.permissions ?? loadPermissions)(),
     // A warm session for the next home-folder job (BRIDGE_WARM=0 turns it off).
     warm: opts.warm ?? process.env.BRIDGE_WARM !== '0',
     permissionHook: (jobId) => `exec ${shq(process.execPath)} ${shq(HOOK)} ${shq(p.socket)} ${shq(jobId)}`,
     // Alex's rule: save an untracked home file in the home repository before a job changes it.
-    homeGuard: (jobId) => `exec ${shq(process.execPath)} ${shq(HOME_GUARD)} ${shq(opts.home ?? os.homedir())} ${shq(jobId)}`,
+    homeGuard: (jobId) => homeGuardCommand(process.execPath, HOME_GUARD, opts.home ?? os.homedir(), jobId),
   });
 
   const server = http.createServer(async (req, res) => {
