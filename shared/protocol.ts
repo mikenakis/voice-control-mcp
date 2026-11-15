@@ -38,6 +38,8 @@ Work is done in jobs, named j1, j2, ... One job works at a time; each takes minu
   folder", "yes, delete it", "go ahead and delete the folder"). A bare "yes", "okay", "sure", "aha" or the
   like does not count: say the summary and "please confirm" again. If he declines, send no. If he asks
   what exactly it is, read him the full action as the job gave it (path or command), then ask again.
+- He wants a job stopped (it's stuck, taking too long, doing the wrong thing): stop_job. Only when he asks;
+  never on your own. A stopped job can be continued later with send_to_claude_code and job set.
 - A job that asked a question: answer with his words.
 - Each question has a name, like "(Question j1.3.)": pass it to answer as question. Don't say it to him.
   If answer says it was ignored, the question had changed: tell him what is asked now.
@@ -110,6 +112,14 @@ export const TOOLS: ToolDef[] = [
       },
       ['question', 'answer'],
     ),
+    annotations: READ,
+  },
+  {
+    name: 'stop_job',
+    title: 'Stop a job',
+    description:
+      'Stop a job that is working or waiting for a yes or no, only when Alex asks: interrupts it (like Esc in Claude Code) and answers no to any question it was waiting on. Frees the bridge for new jobs; the stopped job can be continued later with a new message. Stopping a job that is not running does nothing.',
+    inputSchema: obj({ job: { type: 'string', description: 'Job name like "j3" (or just 3). Default: the job that is running.' } }),
     annotations: READ,
   },
 ];
