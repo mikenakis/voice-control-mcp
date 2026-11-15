@@ -277,10 +277,11 @@ test('no job starts without readable permission rules', async () => {
   assert.throws(() => runner.start({ message: 'x' }), /no job starts/);
 });
 
-test('the real rules file: valid, and the doc\'s key safeguards are in it', async () => {
+test('the real rules file: valid, nothing prohibited, and the risky actions all ask', async () => {
   const { loadPermissions } = await import('../console/daemon.ts');
   const r = loadPermissions();
-  for (const rule of ['Bash(rm -rf:*)', 'Bash(git push --force:*)', 'Bash(npm publish:*)', 'Bash(git merge:*)', 'Read(~/.ssh/**)', 'Edit(**/.claude/settings.json)']) assert.ok(r.deny.includes(rule), rule);
-  for (const rule of ['Bash(git push:*)', 'Bash(curl:*)', 'Bash(sudo:*)', 'Bash(rm:*)', 'mcp__claude_ai_Gmail']) assert.ok(r.ask.includes(rule), rule);
+  assert.equal(r.deny.length, 0); // Alex: nothing outright prohibited
+  for (const rule of ['Bash(rm -rf:*)', 'Bash(git push --force:*)', 'Bash(npm publish:*)', 'Bash(git merge:*)', 'Read(~/.ssh/**)', 'Edit(**/.claude/settings.json)',
+    'Bash(git push:*)', 'Bash(curl:*)', 'Bash(sudo:*)', 'Bash(rm:*)', 'mcp__claude_ai_Gmail']) assert.ok(r.ask.includes(rule), rule);
   for (const rule of r.allow) assert.ok(!r.deny.includes(rule) && !r.ask.includes(rule), `${rule} is in two lists`);
 });
