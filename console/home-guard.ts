@@ -5,8 +5,9 @@
 // Usage (set up by the daemon): node home-guard.ts <home> <job id>, hook input on stdin.
 // Prints nothing when there is nothing to do or the original was saved; prints an "ask" decision when it
 // won't or can't save the file (secrets, big files, a failed commit), so Alex decides.
-// Limit: it sees the file tools (Write, Edit, MultiEdit, NotebookEdit), not shell commands; jobs are told
-// to change home files with those tools only.
+// For shell commands that write (sed -i, mv, cp, rm, tee, >, ...) it saves the untracked home files the
+// command names by absolute path (~/..., $HOME/..., /home/...); relative paths it can't see, and jobs are
+// told to use the file tools for home files.
 
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -32,7 +33,65 @@ function isInside(child: string, parent: string): boolean {
   return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
 }
 
+/** Shell commands that can change a file: in-place edits, moves, copies, deletes, redirections. */
+export const SHELL_WRITE = /\bsed\b[^|;&]*\s-[a-zA-Z]*i|\bperl\b[^|;&]*\s-[a-zA-Z]*i|\b(mv|cp|rm|tee|truncate|ln|install|unlink|chmod|shred)\b|\bdd\b[^|;&]*\bof=|>/;
+
+/** Paths under home named in a shell command: ~/x, $HOME/x, ${HOME}/x, /home/<user>/x (absolute only). */
+export function homePathsIn(command: string, home: string): string[] {
+  const found = new Set<string>();
+  const re = /(?:~|\$HOME|\$\{HOME\}|\/home\/[^/\s'"]+)\/[^\s'";|&<>()`]+/g;
+  for (const m of command.matchAll(re)) {
+    const p = m[0].replace(/^(~|\$HOME|\$\{HOME\})(?=\/)/, home).replace(/[.,]+$/, '');
+    found.add(path.resolve(p));
+  }
+  // The home folder written out in full, wherever it lives.
+  const literal = new RegExp(home.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\/[^\\s\'";|&<>()`]+', 'g');
+  for (const m of command.matchAll(literal)) found.add(path.resolve(m[0].replace(/[.,]+$/, '')));
+  return [...found];
+}
+
+/** Before a writing shell command: save every existing, untracked home file it names (secrets and big files skipped). */
+export function guardHomeShell(home: string, jobId: string, command: string): GuardResult {
+  if (!SHELL_WRITE.test(command)) return { action: 'none', why: 'not a writing shell command' };
+  const homeReal = fs.realpathSync(home);
+  const rels: string[] = [];
+  for (const p of homePathsIn(command, home)) {
+    let file: string;
+    try {
+      file = fs.realpathSync(p);
+      if (!fs.statSync(file).isFile() || fs.statSync(file).size > MAX_SAVE_BYTES) continue;
+    } catch {
+      continue;
+    }
+    if (!isInside(file, homeReal) || file === homeReal) continue;
+    try {
+      if (fs.realpathSync(git(path.dirname(file), ['rev-parse', '--show-toplevel'])) !== homeReal) continue;
+    } catch {
+      continue;
+    }
+    const rel = path.relative(homeReal, file);
+    if (SECRET_PATHS.some((s) => rel === s || rel.startsWith(s + '/'))) continue;
+    try {
+      git(homeReal, ['ls-files', '--error-unmatch', '--', rel]);
+      continue; // already tracked
+    } catch {
+      rels.push(rel);
+    }
+  }
+  if (!rels.length) return { action: 'none', why: 'no untracked home file named' };
+  try {
+    git(homeReal, ['add', '--force', '--', ...rels]);
+    const names = rels.map((r) => `~/${r}`).join(', ');
+    git(homeReal, ['commit', '--quiet', '--no-verify', '-m', `Save ${names} before job ${jobId} changes ${rels.length > 1 ? 'them' : 'it'}\n\nSaved by Claude Bridge, so the original can be restored.`, '--', ...rels]);
+    return { action: 'saved', file: rels.join(', '), commit: git(homeReal, ['rev-parse', '--short', 'HEAD']) };
+  } catch (e) {
+    const detail = String((e as { stderr?: string }).stderr ?? e).trim().split('\n')[0];
+    return { action: 'ask', reason: `${jobId} wants to run a command that may change files in your home folder, but saving their originals failed (${detail}). Allow it anyway?` };
+  }
+}
+
 export function guardHomeEdit(home: string, jobId: string, tool: string, input: Record<string, unknown>): GuardResult {
+  if (tool === 'Bash') return guardHomeShell(home, jobId, String(input.command ?? ''));
   if (!EDIT_TOOLS.has(tool)) return { action: 'none', why: 'not a file edit' };
   const raw = String(input.file_path ?? input.notebook_path ?? '');
   if (!raw) return { action: 'none', why: 'no file path' };

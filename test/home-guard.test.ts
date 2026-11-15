@@ -3,7 +3,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { guardHomeEdit, MAX_SAVE_BYTES } from '../console/home-guard.ts';
+import { guardHomeEdit, homePathsIn, MAX_SAVE_BYTES } from '../console/home-guard.ts';
 import { claudeArgs } from '../console/session.ts';
 import { gitRepo, tempDir } from './helpers.ts';
 
@@ -91,5 +91,58 @@ test('as a hook script: silent when it saved, an "ask" decision when it won\'t',
 test('every job gets the guard as a PreToolUse hook on the file tools', () => {
   const a = claudeArgs({ jobId: 'j1', name: 'n', cwd: '/', sessionId: 's', resume: false, prompt: 'p', eventsFile: '/e', permissionHook: 'ph', homeGuard: 'guard', appendSystemPrompt: 'x' });
   const settings = JSON.parse(a[a.indexOf('--settings') + 1]);
-  assert.deepEqual(settings.hooks.PreToolUse, [{ matcher: 'Write|Edit|MultiEdit|NotebookEdit', hooks: [{ type: 'command', command: 'guard', timeout: 60 }] }]);
+  assert.deepEqual(settings.hooks.PreToolUse, [{ matcher: 'Write|Edit|MultiEdit|NotebookEdit|Bash', hooks: [{ type: 'command', command: 'guard', timeout: 60 }] }]);
+});
+
+test('shell commands that write: the untracked home files they name are saved first, in one commit', () => {
+  const home = homeRepo();
+  fs.writeFileSync(path.join(home, 'notes.txt'), 'n1\n');
+  fs.mkdirSync(path.join(home, '.config'));
+  fs.writeFileSync(path.join(home, '.config/app.conf'), 'c1\n');
+  const cmd = `sed -i 's/n1/n2/' ~/notes.txt && cp $HOME/.config/app.conf ${home}/.bashrc`;
+  const r = guardHomeEdit(home, 'j7', 'Bash', { command: cmd });
+  assert.equal(r.action, 'saved');
+  assert.equal(git(home, 'log', '-1', '--format=%s'), 'Save ~/notes.txt, ~/.config/app.conf before job j7 changes them');
+  assert.deepEqual(git(home, 'show', '--name-only', '--format=', 'HEAD').split('\n').sort(), ['.config/app.conf', 'notes.txt']);
+  // .bashrc was already tracked, so it is not part of the commit
+});
+
+test('shell commands: reads, secrets, new files and project repos are left alone', () => {
+  const home = homeRepo();
+  fs.writeFileSync(path.join(home, 'notes.txt'), 'x');
+  fs.mkdirSync(path.join(home, '.ssh'));
+  fs.writeFileSync(path.join(home, '.ssh/config'), 'x');
+  const repo = gitRepo(path.join(home, 'projects/app'));
+  assert.equal(guardHomeEdit(home, 'j1', 'Bash', { command: 'cat ~/notes.txt | wc -l' }).action, 'none'); // no write
+  assert.equal(guardHomeEdit(home, 'j1', 'Bash', { command: 'echo hi > ~/new.txt' }).action, 'none'); // new file
+  assert.equal(guardHomeEdit(home, 'j1', 'Bash', { command: 'sed -i s/a/b/ ~/.ssh/config' }).action, 'none'); // secret
+  assert.equal(guardHomeEdit(home, 'j1', 'Bash', { command: `rm ${repo}/README.md` }).action, 'none'); // project repo
+  assert.equal(git(home, 'rev-list', '--count', 'HEAD'), '1');
+});
+
+test('homePathsIn finds ~, $HOME, ${HOME} and /home paths', () => {
+  assert.deepEqual(homePathsIn('cp ~/a.txt "${HOME}/b c" /home/m/x.y, $HOME/d;', '/home/m').sort(), ['/home/m/a.txt', '/home/m/b', '/home/m/d', '/home/m/x.y']);
+});
+
+test('the hook command skips Node for Bash commands that can\'t change a home file', async () => {
+  const { homeGuardCommand } = await import('../console/daemon.ts');
+  const home = homeRepo();
+  fs.writeFileSync(path.join(home, 'notes.txt'), 'x\n');
+  const cmd = homeGuardCommand(process.execPath, GUARD, home, 'j3');
+  const run = (input: unknown) => {
+    const t0 = Date.now();
+    const r = spawnSync('sh', ['-c', cmd], { input: JSON.stringify(input), encoding: 'utf8' });
+    return { ...r, ms: Date.now() - t0 };
+  };
+  const read = run({ tool_name: 'Bash', tool_input: { command: 'ls -la ~/Documents' } });
+  assert.equal(read.status, 0);
+  assert.equal(git(home, 'rev-list', '--count', 'HEAD'), '1');
+  const write = run({ tool_name: 'Bash', tool_input: { command: `sed -i s/x/y/ ${home}/notes.txt` } });
+  assert.equal(write.status, 0);
+  assert.equal(git(home, 'log', '-1', '--format=%s'), 'Save ~/notes.txt before job j3 changes it');
+  assert.ok(read.ms < write.ms, `read ${read.ms} ms should be quicker than write ${write.ms} ms`);
+  console.log(`hook cost: read-only Bash ${read.ms} ms, writing Bash ${write.ms} ms`);
+  fs.writeFileSync(path.join(home, 'todo.txt'), 'y\n');
+  run({ tool_name: 'Edit', tool_input: { file_path: path.join(home, 'todo.txt') } }); // file tools always go to Node
+  assert.equal(git(home, 'log', '-1', '--format=%s'), 'Save ~/todo.txt before job j3 changes it');
 });

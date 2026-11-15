@@ -1,0 +1,40 @@
+{
+  "//": [
+    "Permission rules for every Claude Bridge job (build step 6), read at each job start: edit and the next job uses it.",
+    "deny: no yes can unlock it. ask: Alex hears the action and a plain yes is enough. allow: runs without asking.",
+    "Deny beats ask, ask beats allow. To unlock a denied action, move its entry to ask.",
+    "Bash rules match command prefixes; Claude Code splits && ; | chains and checks each part, but",
+    "a reworded command (rm -r -f instead of rm -rf) can slip past a prefix: the deny list is a seatbelt, git is the undo.",
+    "Anything not listed follows the default mode: reads are allowed, other actions ask."
+  ],
+  "deny": [
+    "Bash(rm -rf:*)", "Bash(rm -fr:*)", "Bash(rm -Rf:*)", "Bash(rm -rF:*)", "Bash(rm -r /:*)", "Bash(rm -r ~:*)",
+    "Bash(git push --force:*)", "Bash(git push -f:*)", "Bash(git push --force-with-lease:*)", "Bash(git push --mirror:*)",
+    "Bash(git merge:*)", "Bash(gh pr merge:*)", "Bash(git rebase:*)", "Bash(git reset --hard:*)", "Bash(git clean:*)",
+    "Bash(git filter-branch:*)", "Bash(git filter-repo:*)", "Bash(git commit --amend:*)", "Bash(git branch -D:*)",
+    "Bash(npm publish:*)", "Bash(pnpm publish:*)", "Bash(yarn publish:*)", "Bash(cargo publish:*)", "Bash(twine upload:*)",
+    "Bash(gh release create:*)", "Bash(docker push:*)", "Bash(wrangler deploy:*)", "Bash(npx wrangler deploy:*)",
+    "Bash(wrangler secret:*)", "Bash(npx wrangler secret:*)",
+    "Read(~/.ssh/**)", "Read(~/.gnupg/**)", "Read(~/.claude-bridge/**)", "Read(~/.claude/.credentials.json)",
+    "Read(~/.git-credentials)", "Read(~/.netrc)", "Read(~/.config/gh/hosts.yml)", "Read(**/.env)", "Read(**/.env.*)", "Read(**/.dev.vars)",
+    "Edit(~/.ssh/**)", "Edit(~/.gnupg/**)", "Edit(~/.claude-bridge/**)",
+    "Edit(~/.claude/settings.json)", "Edit(~/.claude/settings.local.json)", "Edit(~/.claude.json)",
+    "Edit(**/.claude/settings.json)", "Edit(**/.claude/settings.local.json)",
+    "Edit(~/projects/claude-bridge/deploy/job-permissions.json)", "Edit(~/projects/claude-bridge/deploy/claude-bridge.service)"
+  ],
+  "ask": [
+    "Bash(git push:*)", "Bash(gh pr create:*)", "Bash(gh issue create:*)", "Bash(gh issue comment:*)", "Bash(gh pr comment:*)",
+    "Bash(gh api:*)", "Bash(curl:*)", "Bash(wget:*)", "Bash(ssh:*)", "Bash(scp:*)", "Bash(rsync:*)",
+    "Bash(sudo:*)", "Bash(rm:*)", "Bash(git stash:*)", "Bash(git switch:*)", "Bash(git checkout:*)", "Bash(git restore:*)",
+    "Bash(git commit:*)", "Bash(systemctl:*)", "Bash(crontab:*)", "Bash(chmod:*)", "Bash(chown:*)",
+    "Edit(~/.claude/CLAUDE.md)", "Edit(~/.bashrc)", "Edit(~/.profile)", "Edit(~/.gitconfig)",
+    "mcp__claude_ai_Gmail", "mcp__claude_ai_Google_Calendar", "mcp__claude_ai_Google_Drive", "mcp__claude_ai_Google_Sheets",
+    "mcp__claude_ai_Google_Docs", "mcp__claude_ai_Claude_Docs"
+  ],
+  "allow": [
+    "Edit(~/projects/**)",
+    "Bash(npm test:*)", "Bash(npm run test:*)", "Bash(npm run build:*)", "Bash(npm run typecheck:*)", "Bash(npm run lint:*)",
+    "Bash(npx tsc:*)", "Bash(node --test:*)", "Bash(make:*)", "Bash(pytest:*)", "Bash(python3 -m pytest:*)", "Bash(cargo test:*)", "Bash(cargo build:*)",
+    "Bash(git status:*)", "Bash(git diff:*)", "Bash(git log:*)", "Bash(git show:*)", "Bash(git branch --show-current:*)", "Bash(git add:*)"
+  ]
+}

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { JobRunner, questionIn, summarize } from '../console/jobs.ts';
@@ -248,4 +249,38 @@ test('warm session: events before adoption are ignored, and an unused exit backs
   assert.equal(runner.start({ message: 'cold then' }).id, 'j1');
   assert.equal(sessions[1].opts.prompt, 'cold then');
   runner.shutdown();
+});
+
+test('every job gets the permission rules in its settings, read fresh at each start', async () => {
+  const home = tempDir();
+  const state = tempDir();
+  const { factory, sessions } = fakeFactory();
+  let rules = { allow: ['Bash(npm test:*)'], ask: ['Bash(git push:*)'], deny: ['Bash(rm -rf:*)'] };
+  const runner = new JobRunner({ store: new Store(path.join(state, 'jobs.json')), factory, home, eventsDir: state, permissionHook: () => 'hook', permissions: () => rules });
+  runner.start({ message: 'one' });
+  const s1 = JSON.parse(claudeArgs(sessions[0].opts)[claudeArgs(sessions[0].opts).indexOf('--settings') + 1]);
+  assert.deepEqual(s1.permissions, rules);
+  sessions[0].stop('ok');
+  rules = { ...rules, deny: [...rules.deny, 'Bash(git merge:*)'] };
+  runner.start({ message: 'two' });
+  assert.deepEqual(sessions[1].opts.permissions?.deny, ['Bash(rm -rf:*)', 'Bash(git merge:*)']);
+});
+
+test('no job starts without readable permission rules', async () => {
+  const { loadPermissions } = await import('../console/daemon.ts');
+  const dir = tempDir();
+  assert.throws(() => loadPermissions(path.join(dir, 'missing.json')), /can't be read/);
+  fs.writeFileSync(path.join(dir, 'bad.json'), JSON.stringify({ deny: ['x'], ask: 'oops', allow: [] }));
+  assert.throws(() => loadPermissions(path.join(dir, 'bad.json')), /"ask" as a list/);
+  const { factory } = fakeFactory();
+  const runner = new JobRunner({ store: new Store(path.join(dir, 'jobs.json')), factory, home: tempDir(), eventsDir: dir, permissionHook: () => '', permissions: () => loadPermissions(path.join(dir, 'missing.json')) });
+  assert.throws(() => runner.start({ message: 'x' }), /no job starts/);
+});
+
+test('the real rules file: valid, and the doc\'s key safeguards are in it', async () => {
+  const { loadPermissions } = await import('../console/daemon.ts');
+  const r = loadPermissions();
+  for (const rule of ['Bash(rm -rf:*)', 'Bash(git push --force:*)', 'Bash(npm publish:*)', 'Bash(git merge:*)', 'Read(~/.ssh/**)', 'Edit(**/.claude/settings.json)']) assert.ok(r.deny.includes(rule), rule);
+  for (const rule of ['Bash(git push:*)', 'Bash(curl:*)', 'Bash(sudo:*)', 'Bash(rm:*)', 'mcp__claude_ai_Gmail']) assert.ok(r.ask.includes(rule), rule);
+  for (const rule of r.allow) assert.ok(!r.deny.includes(rule) && !r.ask.includes(rule), `${rule} is in two lists`);
 });
