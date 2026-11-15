@@ -100,3 +100,20 @@ test('MCP: initialize, tools/list, tools/call, notifications, unknown tool', asy
   assert.equal(http.status, 202);
   assert.ok(sameSecret('abc', 'abc') && !sameSecret('abc', 'abd') && !sameSecret('', ''));
 });
+
+test('a notice (e.g. Claude Code was updated) is told once, at the next anything_waiting', async () => {
+  const { runner, call } = setup(() => 0);
+  runner.addNotice('Claude Code was updated from 1 to 2.');
+  assert.equal((await call('anything_waiting')).text, 'Claude Code was updated from 1 to 2. Nothing needs you. There are no jobs yet.');
+  assert.equal((await call('anything_waiting')).text, 'Nothing needs you. There are no jobs yet.');
+});
+
+test('checkVersion: first run records, a change gives a notice, the same version gives none', async () => {
+  const { checkVersion } = await import('../console/version.ts');
+  const file = path.join(tempDir(), 'claude-version');
+  assert.equal(checkVersion(file, '2.1.325'), undefined);
+  assert.equal(checkVersion(file, '2.1.325'), undefined);
+  assert.match(checkVersion(file, '2.1.330')!, /updated from 2.1.325 to 2.1.330/);
+  assert.equal(checkVersion(file, '2.1.330'), undefined);
+  assert.equal(checkVersion(file, undefined), undefined);
+});

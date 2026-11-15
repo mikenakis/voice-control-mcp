@@ -94,7 +94,24 @@ bin/claude-bridge daemon --relay wss://claude-bridge.example.com/agent
 ```
 
 Secrets on the Worker: `AGENT_TOKEN`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `ALLOWED_GITHUB_IDS`.
-The daemon isn't a service yet (build step 7): it stops with the session or terminal that started it.
+
+## Running unattended (build step 7)
+
+The daemon runs as a systemd user service, `deploy/claude-bridge.service` (linked from the repo, so it
+is versioned with the code), with lingering on, so it starts at boot without a login and restarts 5 s
+after a crash. It connects to the hub on its own (`BRIDGE_RELAY_URL` in the unit).
+
+```sh
+systemctl --user link ~/projects/claude-bridge/deploy/claude-bridge.service   # once
+systemctl --user enable --now claude-bridge                                    # once
+loginctl enable-linger                                                         # once
+systemctl --user restart claude-bridge      # after changing the code
+journalctl --user -u claude-bridge -f       # its log
+```
+
+When Claude Code's version changes (checked at start and hourly, kept in `~/.claude-bridge/claude-version`),
+voice Claude hears it once, at the next `anything_waiting`: the bridge depends on Claude Code's
+screen text, hooks and flags, so an update is the first suspect when jobs act oddly.
 
 ## Speed
 
