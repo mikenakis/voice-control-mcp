@@ -5,7 +5,8 @@
 //   (a turn ends; carries last_assistant_message). They append JSON lines to an events file we tail.
 // - A PermissionRequest hook asks the daemon. The normal dialog stays open meanwhile (phone, terminal);
 //   if it is answered there first, Claude Code cancels the hook.
-// - --permission-mode must be explicit, or the job inherits the user's default (auto here).
+// - --permission-mode is explicit, so jobs don't depend on the user's default. Jobs run in auto mode,
+//   as Alex does; ask rules still reach the PermissionRequest hook there (checked 2026-11-15).
 
 import { type ChildProcess, spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -82,7 +83,7 @@ export function claudeArgs(o: SessionOptions): string[] {
   };
   const args = [
     '--remote-control', o.name,
-    '--permission-mode', o.permissionMode ?? 'default',
+    '--permission-mode', o.permissionMode ?? 'auto',
     '--settings', JSON.stringify(settings),
     '--append-system-prompt', o.appendSystemPrompt,
   ];
