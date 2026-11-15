@@ -132,14 +132,23 @@ test('a refused start does not use up a job id', () => {
   sessions[0].stop('ok');
 });
 
-test('a job in a repository gets its own worktree', () => {
+test('a job in a project repository works in the folder itself, on its branch', () => {
   const { runner, sessions, home } = setup();
   const repo = gitRepo(path.join(home, 'projects/app'));
   const job = runner.start({ message: 'fix it', folder: '~/projects/app' });
-  assert.equal(job.branch, 'bridge/j1');
-  assert.equal(sessions[0].opts.cwd, path.join(repo, '.claude/worktrees/bridge-j1'));
+  assert.equal(job.repo, repo);
+  assert.equal(job.branch, 'main');
+  assert.match(job.startCommit!, /^[0-9a-f]{40}$/);
+  assert.equal(sessions[0].opts.cwd, repo);
   assert.equal(sessions[0].opts.addDir, undefined);
-  assert.match(sessions[0].opts.appendSystemPrompt, /git worktree of .* on branch bridge\/j1/);
+  assert.match(sessions[0].opts.appendSystemPrompt, /in the git repository .*, on branch main\. You work directly there/);
+  assert.match(sessions[0].opts.appendSystemPrompt, /Don't rewrite history/);
+});
+
+test('a job outside any repository is warned there is no undo', () => {
+  const { runner, sessions } = setup();
+  runner.start({ message: 'x' });
+  assert.match(sessions[0].opts.appendSystemPrompt, /not in a git repository, so your changes there can't be undone/);
 });
 
 test('trust prompt fails the job with instructions', () => {

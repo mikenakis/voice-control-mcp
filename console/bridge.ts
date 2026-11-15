@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // claude-bridge: the console part of Claude Bridge.
 //
-//   claude-bridge daemon                                    run the bridge (keeps jobs' sessions alive)
+//   claude-bridge daemon [--relay ws://.../agent]          run the bridge (keeps jobs' sessions alive)
+//   claude-bridge token                                     print the agent token for the cloud hub
 //   claude-bridge send [-f folder] [--outside-home] [-w] message...   start a job
 //   claude-bridge send -j <job> [-w] message...             continue a job
 //   claude-bridge status [job] [-w]                         show a job (default: the latest)
@@ -16,11 +17,12 @@ import http from 'node:http';
 import os from 'node:os';
 import readline from 'node:readline/promises';
 import { parseArgs } from 'node:util';
-import { paths, startDaemon } from './daemon.ts';
+import { agentToken, paths, startDaemon } from './daemon.ts';
 import type { Job } from './store.ts';
 
 const USAGE = `usage:
-  claude-bridge daemon
+  claude-bridge daemon [--relay <hub agent URL>]   (or BRIDGE_RELAY_URL)
+  claude-bridge token
   claude-bridge send [-f folder] [--outside-home] [-j job] [-w] message...
   claude-bridge status [job] [-w]
   claude-bridge list
@@ -35,6 +37,7 @@ const { values: opt, positionals } = parseArgs({
     job: { type: 'string', short: 'j' },
     wait: { type: 'boolean', short: 'w' },
     'outside-home': { type: 'boolean' },
+    relay: { type: 'string' },
     json: { type: 'boolean' },
     help: { type: 'boolean', short: 'h' },
   },
@@ -66,7 +69,7 @@ const tilde = (p: string) => (p === home || p.startsWith(home + '/') ? '~' + p.s
 
 function show(job: Job, full = true) {
   if (opt.json) return console.log(JSON.stringify(job, null, 2));
-  const where = job.branch ? `${tilde(job.cwd)} (branch ${job.branch})` : tilde(job.addDir ?? job.cwd);
+  const where = tilde(job.addDir ?? job.cwd) + (job.branch && job.repo !== home ? ` (branch ${job.branch})` : '');
   console.log(`${job.id}  ${job.status.padEnd(10)} ${job.title}  [${where}]`);
   if (!full) return;
   if (job.permission) console.log(`  waiting for a yes or no: ${job.permission.summary}`);
@@ -130,7 +133,7 @@ async function main() {
   if (opt.help || !command) return console.log(USAGE);
   switch (command) {
     case 'daemon': {
-      const d = await startDaemon();
+      const d = await startDaemon({ relayUrl: opt.relay ?? process.env.BRIDGE_RELAY_URL });
       const stop = async () => {
         await d.close();
         process.exit(0);
@@ -139,6 +142,8 @@ async function main() {
       process.on('SIGTERM', stop);
       return;
     }
+    case 'token':
+      return console.log(agentToken(paths(), true));
     case 'send': {
       const message = rest.join(' ').trim();
       if (!message) throw new Error('What should the job do? claude-bridge send <message>');

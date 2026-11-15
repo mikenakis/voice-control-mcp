@@ -12,7 +12,10 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { BridgeError } from './errors.ts';
+import { randomBytes } from 'node:crypto';
 import { JobRunner } from './jobs.ts';
+import { Relay } from './relay.ts';
+import { runTool } from './tools.ts';
 import { ptySessionFactory, type SessionFactory } from './session.ts';
 import { Store } from './store.ts';
 
@@ -23,6 +26,17 @@ export interface DaemonPaths {
 
 export function paths(stateDir = process.env.BRIDGE_STATE_DIR || path.join(os.homedir(), '.claude-bridge')): DaemonPaths {
   return { stateDir, socket: path.join(stateDir, 'daemon.sock') };
+}
+
+/** The secret the daemon shows the cloud hub (AGENT_TOKEN there). Created on first use, owner-only. */
+export function agentToken(p: DaemonPaths, create = false): string | undefined {
+  const file = path.join(p.stateDir, 'agent-token');
+  if (fs.existsSync(file)) return fs.readFileSync(file, 'utf8').trim();
+  if (!create) return undefined;
+  fs.mkdirSync(p.stateDir, { recursive: true, mode: 0o700 });
+  const token = randomBytes(32).toString('base64url');
+  fs.writeFileSync(file, token + '\n', { mode: 0o600 });
+  return token;
 }
 
 const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
@@ -65,7 +79,9 @@ async function socketInUse(socket: string): Promise<boolean> {
   });
 }
 
-export async function startDaemon(opts: { paths?: DaemonPaths; factory?: SessionFactory; home?: string; log?: (m: string) => void } = {}) {
+export async function startDaemon(
+  opts: { paths?: DaemonPaths; factory?: SessionFactory; home?: string; log?: (m: string) => void; relayUrl?: string } = {},
+) {
   const p = opts.paths ?? paths();
   const log = opts.log ?? ((m: string) => console.log(`${new Date().toISOString()} ${m}`));
   fs.mkdirSync(p.stateDir, { recursive: true, mode: 0o700 });
@@ -149,10 +165,21 @@ export async function startDaemon(opts: { paths?: DaemonPaths; factory?: Session
   }
   log(`bridge daemon listening on ${p.socket}`);
 
+  // The link to the cloud hub (build step 3), when a relay URL is given.
+  let relay: Relay | undefined;
+  if (opts.relayUrl) {
+    const token = agentToken(p);
+    if (!token) throw new BridgeError('No agent token yet: run claude-bridge token, and give the same value to the hub as AGENT_TOKEN.');
+    relay = new Relay({ url: opts.relayUrl, token, runTool: (name, args) => runTool(runner, name, args), log });
+    relay.start();
+  }
+
   return {
     runner,
+    relay,
     close: () =>
       new Promise<void>((resolve) => {
+        relay?.stop();
         runner.shutdown();
         server.close(() => resolve());
         server.closeAllConnections();

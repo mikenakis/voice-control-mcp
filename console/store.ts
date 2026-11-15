@@ -22,11 +22,11 @@ export interface Job {
   id: string; // "j1", "j2", ...: short enough to say
   title: string; // first words of the first message
   folder: string; // the folder asked for
-  cwd: string; // where Claude Code runs (inside the worktree, if any; ~/jobs outside repositories)
+  cwd: string; // where Claude Code runs: the folder itself in a project repository, else ~/jobs
   addDir?: string; // the folder asked for, given with --add-dir when Claude Code runs in ~/jobs
-  repo?: string;
-  worktree?: string;
-  branch?: string;
+  repo?: string; // the git repository the folder is in, if any
+  branch?: string; // its branch when the job started
+  startCommit?: string; // its commit when the job started (git is the undo)
   sessionId: string; // Claude Code session id, for --resume
   status: Status;
   turns: number;

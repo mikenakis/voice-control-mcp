@@ -1,0 +1,14 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "claude-bridge",
+  "main": "worker.ts",
+  "compatibility_date": "2026-10-01",
+  // Deploying (build step 5) waits for GitHub login (step 4); the route on a example.com subdomain goes here then.
+  "workers_dev": false,
+  "durable_objects": { "bindings": [{ "name": "HUB", "class_name": "Hub" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Hub"] }],
+  "observability": { "enabled": true },
+  // Local only: `wrangler dev` listens on 127.0.0.1.
+  "dev": { "ip": "127.0.0.1", "port": 8787 }
+  // Secrets: AGENT_TOKEN (wrangler secret put AGENT_TOKEN); locally from cloud/.dev.vars, never committed.
+}

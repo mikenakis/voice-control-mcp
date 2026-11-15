@@ -1,5 +1,5 @@
-// Where a job runs: the folder Alex named (default: home), and, inside a git repository, a worktree
-// of its own on a bridge/<job id> branch, so a bad job's work is thrown away with its branch.
+// Where a job runs: the folder Alex named (default: home), directly, on its current branch.
+// Git is the undo: a job records its repository's branch and starting commit.
 
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -43,53 +43,33 @@ export function repoRoot(folder: string): string | null {
 
 export interface Workplace {
   cwd: string; // where Claude Code runs
-  addDir?: string; // a folder given to the session with --add-dir (the folder asked for, outside a repo)
-  repo?: string; // the repository's top folder
-  worktree?: string; // the job's own worktree
-  branch?: string;
+  addDir?: string; // a folder given to the session with --add-dir (when Claude Code runs in ~/jobs)
+  repo?: string; // the git repository the folder is in, if any
+  branch?: string; // its branch when the job started
+  startCommit?: string; // its commit when the job started: where an undo goes back to
 }
 
-export const WORKTREES = '.claude/worktrees';
+function gitOrNothing(cwd: string, args: string[]): string | undefined {
+  try {
+    return git(cwd, args) || undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 /**
- * Where a new job runs.
- * - Inside a repository: a new worktree at <repo>/.claude/worktrees/bridge-<id> on branch bridge/<id>,
- *   from the current commit, at the same relative place as the folder asked for. A worktree inherits
- *   its repository's trust, so the repository must be trusted once.
- * - Elsewhere (no undo): in `jobsDir` (~/jobs, trusted once), with the folder added by --add-dir.
- *   Claude Code never saves trust for the home folder ("home trust is session-only"), and other
- *   folders would each need trusting, so jobs don't start in them.
+ * Where a new job runs. No worktrees (decided 2026-11-15): a job works directly in the real folder, on
+ * its current branch, and git is the undo, so the job records the repository's branch and commit.
+ * - In a project repository (any repository other than the home folder's own): Claude Code runs in the
+ *   folder itself. The repository must be trusted in Claude Code once; its subfolders inherit that.
+ * - Anywhere else, home included: Claude Code runs in `jobsDir` (~/jobs, trusted once) with the folder
+ *   added by --add-dir. Claude Code never saves trust for the home folder ("home trust is
+ *   session-only"), and the home config repository covers every folder under home that isn't a project.
  */
-export function prepareWorkplace(folder: string, jobId: string, jobsDir: string): Workplace {
+export function prepareWorkplace(folder: string, home: string, jobsDir: string): Workplace {
   const repo = repoRoot(folder);
-  if (!repo) {
-    fs.mkdirSync(jobsDir, { recursive: true });
-    return isInside(folder, jobsDir) ? { cwd: folder } : { cwd: jobsDir, addDir: folder };
-  }
-  try {
-    git(repo, ['rev-parse', '--verify', '--quiet', 'HEAD']);
-  } catch {
-    throw new BridgeError(`The repository ${repo} has no commits yet, so a job can't get its own worktree. Make a first commit, then send again.`);
-  }
-  const branch = `bridge/${jobId}`;
-  const worktree = path.join(repo, WORKTREES, `bridge-${jobId}`);
-  try {
-    git(repo, ['worktree', 'add', '--quiet', '-b', branch, worktree, 'HEAD']);
-  } catch (e) {
-    const detail = String((e as { stderr?: string }).stderr ?? e).trim();
-    throw new BridgeError(`Couldn't create a worktree for ${jobId} in ${repo}: ${detail}`);
-  }
-  excludeWorktrees(repo);
-  return { cwd: path.join(worktree, path.relative(repo, folder)), repo, worktree, branch };
-}
-
-/** Keep the worktrees folder out of `git status`, locally (info/exclude, not .gitignore). */
-function excludeWorktrees(repo: string) {
-  const common = path.resolve(repo, git(repo, ['rev-parse', '--git-common-dir']));
-  const file = path.join(common, 'info', 'exclude');
-  const line = `/${WORKTREES}/`;
-  const current = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
-  if (current.split('\n').includes(line)) return;
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.appendFileSync(file, `${current && !current.endsWith('\n') ? '\n' : ''}${line}\n`);
+  const vcs = repo ? { repo, branch: gitOrNothing(repo, ['branch', '--show-current']), startCommit: gitOrNothing(repo, ['rev-parse', '--verify', '--quiet', 'HEAD']) } : {};
+  if (repo && path.resolve(repo) !== path.resolve(home)) return { cwd: folder, ...vcs };
+  fs.mkdirSync(jobsDir, { recursive: true });
+  return isInside(folder, jobsDir) ? { cwd: folder, ...vcs } : { cwd: jobsDir, addDir: folder, ...vcs };
 }
