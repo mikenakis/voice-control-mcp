@@ -33,15 +33,15 @@ bin/claude-bridge status [job] [-w] | list | answer yes|no [job] | stop [job]
 
 Every job gets allow / ask rules from `deploy/job-permissions.json`, read at each job start (edit it and
 the next job uses it; a missing or broken file stops jobs from starting). Nothing is prohibited outright
-(Alex's decision): the deny list stays empty, and risky actions ask. Ask beats allow; anything unlisted
-follows the default mode (reads allowed, everything else asks).
+(Alex's decision): the deny list stays empty, and risky actions ask. Ask beats allow. The same rules
+are in `~/.claude/settings.json`, which jobs load too.
 
-- **Ask:** destructive `rm`, force pushes, merges and history rewrites, publishing and deploying, reading
-  secrets (`~/.ssh`, `~/.gnupg`, `~/.claude-bridge`, `.env` files, credentials), editing permission
-  settings or the bridge's own rules and service; actions that reach the outside world (`git push`,
-  `curl`, `ssh`, GitHub posts, the Gmail, Calendar, Drive, Sheets and Docs connectors); deleting files,
-  `sudo`, commits and branch switches; the tracked home config files.
-- **Allow** (no question): edits under `~/projects` (git is the undo), tests and builds, read-only git.
+- **Allow** (no question, "fewer questions", 2026-11-15): reads anywhere; any shell command, edit or
+  delete, in a repository or not (commits, pushes, merges, `curl`); publishing and deploying; GitHub posts;
+  web fetches; the Google and Claude Docs connectors.
+- **Ask:** force pushes, `sudo`, `ssh` / `scp` / `sftp`, sending mail (Gmail send, reply, forward, shell
+  mailers), calendar changes and Drive shares (they email people), and edits to the permission settings
+  (`~/.claude/settings*.json`, `~/.claude.json`, project `.claude/settings*.json`, `deploy/job-permissions.json`).
 
 **Confirming by voice** (in voice Claude's instructions, `shared/protocol.ts`): for each permission
 question voice Claude says what is about to happen in as few words as possible, at most eight, naming
