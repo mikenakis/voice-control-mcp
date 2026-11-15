@@ -3,12 +3,18 @@
   "name": "claude-bridge",
   "main": "worker.ts",
   "compatibility_date": "2026-10-01",
+  // CIMD client lookups must not reach private addresses (SSRF protection, workers-oauth-provider).
+  "compatibility_flags": ["global_fetch_strictly_public"],
   // Deploying (build step 5) waits for GitHub login (step 4); the route on a example.com subdomain goes here then.
   "workers_dev": false,
   "durable_objects": { "bindings": [{ "name": "HUB", "class_name": "Hub" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Hub"] }],
+  // OAuth grants, tokens and clients (hashed / encrypted by workers-oauth-provider). Local in wrangler dev;
+  // a real namespace id goes here before deploying (build step 5).
+  "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "local-dev-only" }],
   "observability": { "enabled": true },
   // Local only: `wrangler dev` listens on 127.0.0.1.
   "dev": { "ip": "127.0.0.1", "port": 8787 }
-  // Secrets: AGENT_TOKEN (wrangler secret put AGENT_TOKEN); locally from cloud/.dev.vars, never committed.
+  // Secrets and settings: AGENT_TOKEN, GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET, ALLOWED_GITHUB_IDS, PUBLIC_URL
+  // (wrangler secret put ...); locally from cloud/.dev.vars, never committed.
 }
