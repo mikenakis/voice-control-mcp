@@ -66,7 +66,7 @@ const tilde = (p: string) => (p === home || p.startsWith(home + '/') ? '~' + p.s
 
 function show(job: Job, full = true) {
   if (opt.json) return console.log(JSON.stringify(job, null, 2));
-  const where = job.branch ? `${tilde(job.cwd)} (branch ${job.branch})` : tilde(job.cwd);
+  const where = job.branch ? `${tilde(job.cwd)} (branch ${job.branch})` : tilde(job.addDir ?? job.cwd);
   console.log(`${job.id}  ${job.status.padEnd(10)} ${job.title}  [${where}]`);
   if (!full) return;
   if (job.permission) console.log(`  waiting for a yes or no: ${job.permission.summary}`);

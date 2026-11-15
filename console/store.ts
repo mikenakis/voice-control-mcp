@@ -22,7 +22,8 @@ export interface Job {
   id: string; // "j1", "j2", ...: short enough to say
   title: string; // first words of the first message
   folder: string; // the folder asked for
-  cwd: string; // where Claude Code runs (inside the worktree, if any)
+  cwd: string; // where Claude Code runs (inside the worktree, if any; ~/jobs outside repositories)
+  addDir?: string; // the folder asked for, given with --add-dir when Claude Code runs in ~/jobs
   repo?: string;
   worktree?: string;
   branch?: string;
