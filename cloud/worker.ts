@@ -9,7 +9,7 @@
 
 import { DurableObject } from 'cloudflare:workers';
 import { AuthorizationError, CimdFetchError, OAuthProvider, authorizationErrorRedirect, type OAuthHelpers } from '@cloudflare/workers-oauth-provider';
-import { type AgentToHub, type HubToAgent, MAX_WAIT_SECONDS, type ToolResult } from '../shared/protocol.ts';
+import { type AgentToHub, type HubToAgent, type ToolResult, toolWaitSeconds } from '../shared/protocol.ts';
 import { consentPage, isAllowed, messagePage, redirectHostAllowed, refusedPage } from './auth.ts';
 import { handleMcpHttp, json, sameSecret } from './mcp.ts';
 
@@ -228,7 +228,7 @@ export class Hub extends DurableObject<Env> {
     const ws = this.agent();
     if (!ws) return this.offline();
     const id = crypto.randomUUID();
-    const wait = Math.min(Math.max(Number(args.wait_seconds) || 0, 0), MAX_WAIT_SECONDS) * 1000;
+    const wait = toolWaitSeconds(name, args) * 1000;
     const timeoutMs = wait ? wait + WAIT_TOOL_EXTRA_MS : CALL_TIMEOUT_MS;
     const result = new Promise<ToolResult>((resolve) => {
       this.pending.set(id, resolve);

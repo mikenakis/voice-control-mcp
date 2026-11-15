@@ -4,6 +4,18 @@
 
 /** Longest get_job_status wait: voice-mode tool calls are dropped after about 30 s, network included. */
 export const MAX_WAIT_SECONDS = 12;
+/** How long send_to_claude_code waits for the job, so a quick job answers in the same turn. */
+export const SEND_WAIT_SECONDS = 12;
+
+/** How long a tool call may wait on Orion before answering (the hub's timeout adds a margin). */
+export function toolWaitSeconds(name: string, args: Record<string, unknown>): number {
+  if (name === 'get_job_status') {
+    const asked = args.wait_seconds === undefined ? MAX_WAIT_SECONDS : Number(args.wait_seconds) || 0;
+    return Math.min(Math.max(asked, 0), MAX_WAIT_SECONDS);
+  }
+  if (name === 'send_to_claude_code' || name === 'answer') return SEND_WAIT_SECONDS;
+  return 0;
+}
 
 export const INSTRUCTIONS = `\
 Claude Bridge: Alex's Claude Code on his always-on Linux machine (Orion). He is usually talking by voice,
@@ -12,9 +24,12 @@ Never read out code, logs or long lists; summarize. Do read out a path or comman
 
 Work is done in jobs, named j1, j2, ... One job works at a time; each takes minutes.
 - New work: send_to_claude_code with the task in his words (keep every requirement he named, invent none).
-  It runs in his home folder unless he names a folder under home. Tell him it started; don't wait in silence.
+  It runs in his home folder unless he names a folder under home. It waits up to ${SEND_WAIT_SECONDS} s, so a quick
+  job comes back finished: then just tell him the answer.
 - More for the same job: send_to_claude_code with job set.
-- Progress: get_job_status (wait_seconds waits up to ${MAX_WAIT_SECONDS} s for the job to finish or need him).
+- If a job is still working, tell him in a few words, then call get_job_status straight away. It waits by itself
+  until the job finishes or needs him (up to ${MAX_WAIT_SECONDS} s); keep calling it while the job works, with a
+  short word to him in between, so he never has to ask.
 - At the start of a call, or when he asks whether anything needs him: anything_waiting.
 - A job waiting for a yes or no on an action: read him the action exactly as given, then answer with his
   yes or no. A job that asked a question: answer with his words.
@@ -48,7 +63,7 @@ export const TOOLS: ToolDef[] = [
     name: 'send_to_claude_code',
     title: 'Send to Claude Code',
     description:
-      'Start a new Claude Code job with a task, or, with job set, send a follow-up message to that job. Returns at once with the job name; the work takes minutes. Refused while another job is working.',
+      `Start a new Claude Code job with a task, or, with job set, send a follow-up message to that job. Waits up to ${SEND_WAIT_SECONDS} s: a quick job comes back finished, with its reply; otherwise it says the job is working. Refused while another job is working.`,
     inputSchema: obj(
       {
         message: { type: 'string', description: "The task or message for Claude Code, from Alex's words: every requirement he named, nothing invented." },
@@ -62,8 +77,8 @@ export const TOOLS: ToolDef[] = [
   {
     name: 'get_job_status',
     title: 'Job status',
-    description: `A job in short: working, waiting for a yes or no (and on what), asking a question, done (with its reply), failed or stopped. With wait_seconds it first waits (max ${MAX_WAIT_SECONDS}) until the job finishes or needs Alex.`,
-    inputSchema: obj({ job, wait_seconds: { type: 'integer', minimum: 0, maximum: MAX_WAIT_SECONDS, description: 'Wait this long for the job to finish or need him. Default 0.' } }),
+    description: `A job in short: working, waiting for a yes or no (and on what), asking a question, done (with its reply), failed or stopped. If the job is working, it first waits up to ${MAX_WAIT_SECONDS} s for it to finish or need Alex. Call it again while the job works.`,
+    inputSchema: obj({ job, wait_seconds: { type: 'integer', minimum: 0, maximum: MAX_WAIT_SECONDS, description: `How long to wait for the job to finish or need him. Default ${MAX_WAIT_SECONDS}; 0 answers at once.` } }),
     annotations: READ,
   },
   {

@@ -81,7 +81,7 @@ async function socketInUse(socket: string): Promise<boolean> {
 }
 
 export async function startDaemon(
-  opts: { paths?: DaemonPaths; factory?: SessionFactory; home?: string; log?: (m: string) => void; relayUrl?: string } = {},
+  opts: { paths?: DaemonPaths; factory?: SessionFactory; home?: string; log?: (m: string) => void; relayUrl?: string; warm?: boolean } = {},
 ) {
   const p = opts.paths ?? paths();
   const log = opts.log ?? ((m: string) => console.log(`${new Date().toISOString()} ${m}`));
@@ -95,6 +95,8 @@ export async function startDaemon(
     home: opts.home ?? os.homedir(),
     eventsDir: path.join(p.stateDir, 'events'),
     // exec: when Claude Code cancels the hook, the signal reaches the hook itself, not just a shell around it.
+    // A warm session for the next home-folder job (BRIDGE_WARM=0 turns it off).
+    warm: opts.warm ?? process.env.BRIDGE_WARM !== '0',
     permissionHook: (jobId) => `exec ${shq(process.execPath)} ${shq(HOOK)} ${shq(p.socket)} ${shq(jobId)}`,
     // Alex's rule: save an untracked home file in the home repository before a job changes it.
     homeGuard: (jobId) => `exec ${shq(process.execPath)} ${shq(HOME_GUARD)} ${shq(opts.home ?? os.homedir())} ${shq(jobId)}`,

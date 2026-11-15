@@ -44,7 +44,7 @@ before the permission check, so allowed edits are covered too. It doesn't copy s
 instead. It can't see shell commands, so jobs are told to change home files only with the edit tools.
 - State: `~/.claude-bridge/` (jobs.json, events, the owner-only socket); `BRIDGE_STATE_DIR` overrides it.
 
-## Cloud part (build step 3, local only so far)
+## Cloud part (build steps 3 to 5)
 
 A Cloudflare Worker (`cloud/`) with one Durable Object, the hub. Voice Claude calls the MCP endpoint
 `/mcp`; the hub forwards each tool call over the daemon's outbound WebSocket (`/agent`) and answers well
@@ -78,5 +78,38 @@ node spike/oauth-test-client.ts                        # plays the Claude connec
 ```
 
 Without the GitHub settings the Worker refuses sign-in and `/mcp` (503); `/agent` and `/health` still work.
+
+## Deployed (build step 5)
+
+Live at `https://claude-bridge.example.com` (Cloudflare custom domain, no workers.dev address), connected
+in Claude as the custom connector `https://claude-bridge.example.com/mcp`. Its own GitHub OAuth app
+("Claude Bridge", callback `https://claude-bridge.example.com/callback`). Settings and secrets live in
+`~/.claude-bridge/` (owner-only): `agent-token`, `cloudflare-token` (deploy token), `github-client-secret`.
+
+```sh
+export CLOUDFLARE_API_TOKEN=$(cat ~/.claude-bridge/cloudflare-token)
+npx wrangler deploy --config cloud/wrangler.jsonc
+printf '%s' "$(cat ~/.claude-bridge/github-client-secret)" | npx wrangler secret put GITHUB_CLIENT_SECRET --config cloud/wrangler.jsonc
+bin/claude-bridge daemon --relay wss://claude-bridge.example.com/agent
+```
+
+Secrets on the Worker: `AGENT_TOKEN`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `ALLOWED_GITHUB_IDS`.
+The daemon isn't a service yet (build step 7): it stops with the session or terminal that started it.
+
+## Speed
+
+Measured 2026-11-15 on Orion (2-core 1.6 GHz Celeron, 5,400 rpm laptop hard drive): a trivial
+read-only job took 16 s, of which about 5 s was Claude Code starting, 2 s preparing the first request,
+8.5 s two model calls (Opus 5.5, medium effort). Voice Claude also heard late, up to 28 s after a job
+finished. Fixes:
+
+- `send_to_claude_code`, `get_job_status` and `answer` wait up to 12 s for the job (`toolWaitSeconds`
+  in `shared/protocol.ts`), so a quick job answers in the same turn; voice Claude keeps checking while
+  a job works.
+- A warm session: while nothing is busy (after 15 s of quiet), the daemon keeps one Claude Code
+  session started in `~/jobs` for the next home-folder job, which types into it. `BRIDGE_WARM=0` turns
+  it off. The same job now takes about 10 s.
+
+Not done: a faster model or lower effort for voice jobs; an SSD.
 
 `npm test` runs the tests (a fake Claude Code); `npm run typecheck` checks both halves.
