@@ -18,6 +18,11 @@ export const EDIT_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']
 export const MAX_SAVE_BYTES = 1_000_000;
 /** Never copied into git: keys, keyrings, tokens. Relative to home. */
 export const SECRET_PATHS = ['.ssh', '.gnupg', '.claude-bridge', '.claude.json', '.local/share/keyrings', '.pki', '.netrc', '.git-credentials'];
+/** Claude Code's own state, not config: changed without saving first (and without asking). Relative to home. */
+export const STATE_PATHS = ['.claude/history.jsonl', '.claude/todos', '.claude/shell-snapshots', '.claude/file-history', '.claude/statsig'];
+const under = (rel: string, list: string[]) => list.some((s) => rel === s || rel.startsWith(s + '/'));
+/** Claude Code state: the listed paths and session transcripts (.claude/projects/<folder>/<id>.jsonl). Memory notes are config. */
+export const isClaudeState = (rel: string) => under(rel, STATE_PATHS) || /^\.claude\/projects\/[^/]+\/[^/]+\.jsonl$/.test(rel);
 
 export type GuardResult =
   | { action: 'none'; why: string }
@@ -70,7 +75,7 @@ export function guardHomeShell(home: string, jobId: string, command: string): Gu
       continue;
     }
     const rel = path.relative(homeReal, file);
-    if (SECRET_PATHS.some((s) => rel === s || rel.startsWith(s + '/'))) continue;
+    if (under(rel, SECRET_PATHS) || isClaudeState(rel)) continue;
     try {
       git(homeReal, ['ls-files', '--error-unmatch', '--', rel]);
       continue; // already tracked
@@ -114,13 +119,14 @@ export function guardHomeEdit(home: string, jobId: string, tool: string, input: 
   if (top !== homeReal) return { action: 'none', why: 'in a project repository, which is its own undo' };
 
   const rel = path.relative(homeReal, file);
+  if (isClaudeState(rel)) return { action: 'none', why: "Claude Code's own state, not config" };
   try {
     git(homeReal, ['ls-files', '--error-unmatch', '--', rel]);
     return { action: 'none', why: 'already tracked' };
   } catch {
     // not tracked yet: save it below
   }
-  if (SECRET_PATHS.some((s) => rel === s || rel.startsWith(s + '/'))) {
+  if (under(rel, SECRET_PATHS)) {
     return { action: 'ask', reason: `${jobId} wants to change ~/${rel}, which holds secrets, so the bridge won't copy it into the home repository. Allow the change without saving the original?` };
   }
   const size = fs.statSync(file).size;

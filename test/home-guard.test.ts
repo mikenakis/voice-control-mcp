@@ -146,3 +146,20 @@ test('the hook command skips Node for Bash commands that can\'t change a home fi
   run({ tool_name: 'Edit', tool_input: { file_path: path.join(home, 'todo.txt') } }); // file tools always go to Node
   assert.equal(git(home, 'log', '-1', '--format=%s'), 'Save ~/todo.txt before job j3 changes it');
 });
+
+test("Claude Code's own state (prompt history, transcripts) is changed without being saved; memory notes are saved", () => {
+  const home = homeRepo();
+  const mk = (rel: string) => {
+    fs.mkdirSync(path.dirname(path.join(home, rel)), { recursive: true });
+    fs.writeFileSync(path.join(home, rel), 'x\n');
+    return path.join(home, rel);
+  };
+  const history = mk('.claude/history.jsonl');
+  const transcript = mk('.claude/projects/-home-m-jobs/0b5c.jsonl');
+  const memory = mk('.claude/projects/-home-m-jobs/memory/note.md');
+  assert.deepEqual(guardHomeEdit(home, 'j1', 'Edit', { file_path: history }), { action: 'none', why: "Claude Code's own state, not config" });
+  assert.equal(guardHomeEdit(home, 'j1', 'Write', { file_path: transcript }).action, 'none');
+  assert.equal(guardHomeEdit(home, 'j1', 'Bash', { command: `sed -i d ~/.claude/history.jsonl ${transcript}` }).action, 'none');
+  assert.equal(git(home, 'rev-list', '--count', 'HEAD'), '1');
+  assert.equal(guardHomeEdit(home, 'j1', 'Edit', { file_path: memory }).action, 'saved');
+});
