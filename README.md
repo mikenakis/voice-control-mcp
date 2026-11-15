@@ -38,9 +38,10 @@ are in `~/.claude/settings.json`, which jobs load too.
 
 - **Allow** (no question, "fewer questions", 2026-11-15): reads anywhere; any shell command, edit or
   delete, in a repository or not (commits, pushes, merges, `curl`); publishing and deploying; GitHub posts;
-  web fetches; the Google and Claude Docs connectors.
+  web fetches; the Google and Claude Docs connectors; calendar changes (`~/.claude/CLAUDE.md` says to ask
+  Alex first if one would notify guests).
 - **Ask:** force pushes, `sudo`, `ssh` / `scp` / `sftp`, sending mail (Gmail send, reply, forward, shell
-  mailers), calendar changes and Drive shares (they email people), and edits to the permission settings
+  mailers), Drive shares (they email people), and edits to the permission settings
   (`~/.claude/settings*.json`, `~/.claude.json`, project `.claude/settings*.json`, `deploy/job-permissions.json`).
 
 **Confirming by voice** (in voice Claude's instructions, `shared/protocol.ts`): for each permission
