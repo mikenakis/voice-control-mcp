@@ -51,14 +51,32 @@ A Cloudflare Worker (`cloud/`) with one Durable Object, the hub. Voice Claude ca
 under voice mode's 30 s limit. Tools: `send_to_claude_code`, `get_job_status`, `anything_waiting`,
 `answer` (`shared/protocol.ts`).
 
+Sign-in (build step 4): `/mcp` takes OAuth 2.1 bearer tokens only (`@cloudflare/workers-oauth-provider`).
+The Worker is the authorization server for the Claude connector: a consent page, then GitHub sign-in,
+and only GitHub accounts whose numeric id is in `ALLOWED_GITHUB_IDS` get a token (ids, because a
+username can be renamed and taken by someone else). The id is checked again on every MCP request, so
+removing it cuts off existing tokens. Tokens may only go to redirect URIs on `ALLOWED_REDIRECT_HOSTS`
+(claude.ai and claude.com by default). The Worker keeps no GitHub token. `/agent` (Orion) uses
+`AGENT_TOKEN`; `/health` is open.
+
+Local run: a GitHub OAuth app with callback `http://localhost:8787/callback`, then `cloud/.dev.vars`
+(never committed):
+
 ```sh
-bin/claude-bridge token                                # make the shared secret (once)
-printf 'AGENT_TOKEN=%s\nMCP_OPEN=local-dev\n' "$(bin/claude-bridge token)" > cloud/.dev.vars
-npm run dev:cloud                                      # wrangler dev on 127.0.0.1:8787
-bin/claude-bridge daemon --relay ws://127.0.0.1:8787/agent
+AGENT_TOKEN=<output of bin/claude-bridge token>
+PUBLIC_URL=http://localhost:8787
+GITHUB_CLIENT_ID=<the OAuth app's client id>
+GITHUB_CLIENT_SECRET=<its client secret>
+ALLOWED_GITHUB_IDS=<numeric GitHub user ids, comma-separated>
+ALLOWED_REDIRECT_HOSTS=claude.ai,claude.com,localhost,127.0.0.1   # localhost only for local tests
 ```
 
-`/mcp` has no sign-in until build step 4, so the Worker refuses it unless `MCP_OPEN=local-dev`, which
-only the uncommitted `cloud/.dev.vars` sets. Don't deploy before step 4.
+```sh
+npm run dev:cloud                                      # wrangler dev on 127.0.0.1:8787
+bin/claude-bridge daemon --relay ws://127.0.0.1:8787/agent
+node spike/oauth-test-client.ts                        # plays the Claude connector: sign in, call /mcp
+```
+
+Without the GitHub settings the Worker refuses sign-in and `/mcp` (503); `/agent` and `/health` still work.
 
 `npm test` runs the tests (a fake Claude Code); `npm run typecheck` checks both halves.
