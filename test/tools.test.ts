@@ -34,21 +34,34 @@ test('a whole voice flow: start, waiting, yes, done, follow-up, question, answer
 
   const wait = runner.requestPermission('j1', { tool_name: 'Bash', tool_input: { command: 'rm ~/Downloads/old.zip' } });
   const waiting = await call('anything_waiting');
-  assert.equal(waiting.text, 'j1 is waiting for a yes or no. It wants to run the command: rm ~/Downloads/old.zip.');
-  const unclear = await call('answer', { answer: 'hmm, maybe' });
+  assert.equal(waiting.text, 'j1 is waiting for a yes or no. It wants to run the command: rm ~/Downloads/old.zip. (Question j1.1.)');
+  const unclear = await call('answer', { question: 'j1.1', answer: 'hmm, maybe' });
   assert.equal(unclear.isError, true);
-  assert.equal((await call('answer', { answer: 'Yes, go ahead' })).text, "Told j1 yes. It's carrying on.");
+  assert.equal((await call('answer', { answer: 'yes' })).isError, true); // no question named
+  assert.equal((await call('answer', { question: 'j1.1', answer: 'Yes, go ahead' })).text, "Told j1 yes. It's carrying on.");
   assert.deepEqual(await wait.decision, { behavior: 'allow' });
+  // The app sends the same call again: ignored.
+  assert.equal((await call('answer', { question: 'j1.1', answer: 'Yes, go ahead' })).text, 'Ignored: question j1.1 is already answered or no longer asked. j1 is working on: tidy my downloads.');
+
+  // A yes meant for an earlier question doesn't answer the next one.
+  const second = runner.requestPermission('j1', { tool_name: 'Bash', tool_input: { command: 'rm -r ~/Downloads/tmp' } });
+  assert.match((await call('answer', { question: '1.1', answer: 'yes' })).text, /^Ignored: question j1.1 .* \(Question j1.2.\)$/);
+  assert.equal((await call('answer', { question: 'J1.2', answer: 'no' })).text, "Told j1 no. It won't do that.");
+  assert.equal((await second.decision).behavior, 'deny');
 
   sessions[0].stop('Removed one old file.');
   assert.equal((await call('get_job_status')).text, 'j1 finished. Removed one old file.');
-  assert.match((await call('answer', { answer: 'yes' })).text, /isn't waiting for an answer/);
 
   assert.equal((await call('send_to_claude_code', { message: 'and the desktop', job: '1' })).text, "Sent to j1. It's working on it.");
   sessions[0].stop('Which folder on the desktop?\nQUESTION: The screenshots folder or all of it?');
-  assert.equal((await call('anything_waiting')).text, 'j1 asked: The screenshots folder or all of it?');
-  assert.equal((await call('answer', { answer: 'just the screenshots' })).text, "Sent your answer to j1. It's working on it.");
+  assert.equal((await call('anything_waiting')).text, 'j1 asked: The screenshots folder or all of it? (Question j1.3.)');
+  assert.equal((await call('answer', { question: 'j1.3', answer: 'just the screenshots' })).text, "Sent your answer to j1. It's working on it.");
+  assert.match((await call('answer', { question: 'j1.3', answer: 'just the screenshots' })).text, /^Ignored/);
   assert.deepEqual(sessions[0].typed, ['and the desktop', 'just the screenshots']);
+});
+
+test('every tool is marked read-only, so voice mode does not ask on each call', () => {
+  for (const t of TOOLS) assert.equal(t.annotations.readOnlyHint, true, t.name);
 });
 
 test('a quick job comes back finished from send_to_claude_code itself', async () => {

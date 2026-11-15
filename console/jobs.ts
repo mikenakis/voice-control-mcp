@@ -219,6 +219,7 @@ export class JobRunner {
     this.pending.set(jobId, entry);
     this.o.store.update(job, {
       status: 'permission',
+      asks: (job.asks ?? 0) + 1,
       permission: { tool, summary: summarize(tool, hook.tool_input), input: hook.tool_input, askedAt: Date.now() },
     });
     return {
@@ -354,7 +355,8 @@ export class JobRunner {
       case 'Stop': {
         if (job.status === 'stopped' || job.status === 'failed') return;
         const reply = String(e.last_assistant_message ?? '').trim();
-        this.o.store.update(job, { status: questionIn(reply) ? 'question' : 'done', lastReply: reply, permission: undefined });
+        const asked = questionIn(reply) !== undefined;
+        this.o.store.update(job, { status: asked ? 'question' : 'done', lastReply: reply, permission: undefined, ...(asked ? { asks: (job.asks ?? 0) + 1 } : {}) });
         this.scheduleWarm();
         return;
       }

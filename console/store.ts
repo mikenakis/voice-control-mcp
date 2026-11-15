@@ -33,6 +33,7 @@ export interface Job {
   lastReply?: string;
   error?: string;
   permission?: PermissionAsk;
+  asks?: number; // how many times it has asked Alex (a yes or no, or a question): numbers each question
   createdAt: number;
   updatedAt: number;
 }

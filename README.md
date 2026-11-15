@@ -75,7 +75,11 @@ Jobs are still told to change home files with the edit tools.
 A Cloudflare Worker (`cloud/`) with one Durable Object, the hub. Voice Claude calls the MCP endpoint
 `/mcp`; the hub forwards each tool call over the daemon's outbound WebSocket (`/agent`) and answers well
 under voice mode's 30 s limit. Tools: `send_to_claude_code`, `get_job_status`, `anything_waiting`,
-`answer` (`shared/protocol.ts`).
+`answer` (`shared/protocol.ts`). All four are marked read-only (`readOnlyHint`), though two act,
+because the Claude app's voice mode asks for approval on every call to any other tool, despite
+"always allow"; the safeguards are the job permission rules and the yes or no questions on Orion.
+Since the app may retry a read-only call, `answer` is idempotent: every question a job asks gets a
+name like `j1.3`, an answer must name it, and one that doesn't match the current question is ignored.
 
 Sign-in (build step 4): `/mcp` takes OAuth 2.1 bearer tokens only (`@cloudflare/workers-oauth-provider`).
 The Worker is the authorization server for the Claude connector: a consent page, then GitHub sign-in,
