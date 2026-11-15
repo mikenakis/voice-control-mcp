@@ -33,7 +33,15 @@ bin/claude-bridge status [job] [-w] | list | answer yes|no [job] | stop [job]
 
 `~` is a git repository for config files only. Its `.gitignore` ignores everything (`/*`); a config
 file is tracked only when listed there with `!`. Project repositories under `~/projects` stay separate
-(ignored by the home repository).
+(ignored by the home repository). Tracked now: `.bashrc`, `.profile`, `.gitconfig`,
+`.claude/settings.json`, and `.claude/CLAUDE.md` once it exists.
+
+Before a job changes a home file the home repository doesn't track yet, the bridge commits that file
+first ("Save ~/<file> before job jN changes it"), so its original can be restored
+(`console/home-guard.ts`, a PreToolUse hook on Write, Edit, MultiEdit and NotebookEdit). It runs
+before the permission check, so allowed edits are covered too. It doesn't copy secrets (`~/.ssh`,
+`~/.gnupg`, the bridge's token and the like) or files over 1 MB into git: those edits are asked about
+instead. It can't see shell commands, so jobs are told to change home files only with the edit tools.
 - State: `~/.claude-bridge/` (jobs.json, events, the owner-only socket); `BRIDGE_STATE_DIR` overrides it.
 
 ## Cloud part (build step 3, local only so far)

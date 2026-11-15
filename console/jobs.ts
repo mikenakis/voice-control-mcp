@@ -28,6 +28,8 @@ export interface RunnerOptions {
   jobsDir?: string;
   /** The shell command a job's PermissionRequest hook runs. */
   permissionHook(jobId: string): string;
+  /** The shell command a job's PreToolUse hook runs to save untracked home files before edits. */
+  homeGuard?(jobId: string): string;
   /** Whether Claude Code saved a transcript for a session id (only then can it be resumed). */
   hasTranscript?(sessionId: string): boolean;
 }
@@ -73,6 +75,7 @@ export function systemPrompt(job: Job): string {
     `You are job ${job.id}, run by Claude Bridge for Alex, who talks to you by voice from his phone.`,
     `Your working folder is ${where}. Use absolute paths under it for every file you create or change; don't guess paths from session or folder names.`,
     git,
+    `Change files in Alex's home folder only with the Write, Edit, MultiEdit or NotebookEdit tools, never with shell commands (sed -i, mv, cp, redirections): before such a tool changes a home file the home config repository doesn't track yet, the bridge commits that file so its original is saved, and it can't see shell commands.`,
     `Keep your final reply short and plain: it is read aloud.`,
     `If you need a decision or information from Alex before you can go on, end your reply with a last line that starts with "QUESTION:" followed by the question.`,
   ].join(' ');
@@ -223,6 +226,7 @@ export class JobRunner {
         prompt,
         eventsFile: path.join(this.o.eventsDir, `${job.id}.jsonl`),
         permissionHook: this.o.permissionHook(job.id),
+        homeGuard: this.o.homeGuard?.(job.id),
         appendSystemPrompt: systemPrompt(job),
       },
       {
