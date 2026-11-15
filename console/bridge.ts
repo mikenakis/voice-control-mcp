@@ -1,0 +1,178 @@
+#!/usr/bin/env node
+// claude-bridge: the console part of Claude Bridge.
+//
+//   claude-bridge daemon                                    run the bridge (keeps jobs' sessions alive)
+//   claude-bridge send [-f folder] [--outside-home] [-w] message...   start a job
+//   claude-bridge send -j <job> [-w] message...             continue a job
+//   claude-bridge status [job] [-w]                         show a job (default: the latest)
+//   claude-bridge list                                      all jobs, newest first
+//   claude-bridge answer yes|no [job]                       answer a permission question
+//   claude-bridge stop [job]                                interrupt the running job
+//
+// -w / --wait follows the job until its turn ends, asking permission questions here in the terminal.
+// --json prints raw JSON instead.
+
+import http from 'node:http';
+import os from 'node:os';
+import readline from 'node:readline/promises';
+import { parseArgs } from 'node:util';
+import { paths, startDaemon } from './daemon.ts';
+import type { Job } from './store.ts';
+
+const USAGE = `usage:
+  claude-bridge daemon
+  claude-bridge send [-f folder] [--outside-home] [-j job] [-w] message...
+  claude-bridge status [job] [-w]
+  claude-bridge list
+  claude-bridge answer yes|no [job]
+  claude-bridge stop [job]
+options: --json for raw output`;
+
+const { values: opt, positionals } = parseArgs({
+  allowPositionals: true,
+  options: {
+    folder: { type: 'string', short: 'f' },
+    job: { type: 'string', short: 'j' },
+    wait: { type: 'boolean', short: 'w' },
+    'outside-home': { type: 'boolean' },
+    json: { type: 'boolean' },
+    help: { type: 'boolean', short: 'h' },
+  },
+});
+const [command, ...rest] = positionals;
+const { socket } = paths();
+
+function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const req = http.request({ socketPath: socket, path, method, headers: { 'content-type': 'application/json' } }, (res) => {
+      let data = '';
+      res.setEncoding('utf8');
+      res.on('data', (c) => (data += c));
+      res.on('end', () => {
+        const parsed = data ? JSON.parse(data) : {};
+        if ((res.statusCode ?? 500) >= 400) reject(new Error(parsed.error ?? `HTTP ${res.statusCode}`));
+        else resolve(parsed as T);
+      });
+    });
+    req.on('error', (e: NodeJS.ErrnoException) =>
+      reject(e.code === 'ENOENT' || e.code === 'ECONNREFUSED' ? new Error('The bridge daemon is not running. Start it with: claude-bridge daemon') : e),
+    );
+    req.end(body === undefined ? undefined : JSON.stringify(body));
+  });
+}
+
+const home = os.homedir();
+const tilde = (p: string) => (p === home || p.startsWith(home + '/') ? '~' + p.slice(home.length) : p);
+
+function show(job: Job, full = true) {
+  if (opt.json) return console.log(JSON.stringify(job, null, 2));
+  const where = job.branch ? `${tilde(job.cwd)} (branch ${job.branch})` : tilde(job.cwd);
+  console.log(`${job.id}  ${job.status.padEnd(10)} ${job.title}  [${where}]`);
+  if (!full) return;
+  if (job.permission) console.log(`  waiting for a yes or no: ${job.permission.summary}`);
+  if (job.error) console.log(`  ${job.error}`);
+  if (job.lastReply && job.status !== 'working') console.log(job.lastReply.replace(/^/gm, '  '));
+}
+
+/** Follow a job until its turn ends; permission questions are asked here. */
+async function follow(id: string) {
+  let last = '';
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  for (;;) {
+    const job = await call<Job>('GET', `/jobs/${id}`);
+    const key = `${job.status}|${job.permission?.askedAt ?? ''}`;
+    if (key !== last) {
+      last = key;
+      if (job.status === 'working') console.log(`${job.id} working...`);
+    }
+    if (['done', 'question', 'failed', 'stopped'].includes(job.status)) return show(job);
+    if (job.status === 'permission' && job.permission) {
+      if (!process.stdin.isTTY) {
+        console.log(`${job.id} waits for a yes or no: ${job.permission.summary}  (claude-bridge answer yes|no)`);
+        await sleep(1000);
+        continue;
+      }
+      // Ask here, but give up the question if it is answered elsewhere (phone, other terminal).
+      const askedAt = job.permission.askedAt;
+      const ac = new AbortController();
+      const watcher = (async () => {
+        while (!ac.signal.aborted) {
+          await sleep(1000);
+          const j = await call<Job>('GET', `/jobs/${id}`).catch(() => undefined);
+          if (j && (j.status !== 'permission' || j.permission?.askedAt !== askedAt)) ac.abort();
+        }
+      })();
+      const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+      try {
+        const a = await rl.question(`${job.id} wants to ${job.permission.summary}\n  Allow? [y/n] `, { signal: ac.signal });
+        const decision = /^y(es)?$/i.test(a.trim()) ? 'yes' : 'no';
+        await call('POST', '/answer', { decision, job: id }).catch((e) => console.log(`  ${e.message}`));
+      } catch {
+        console.log('\n  answered elsewhere');
+      } finally {
+        ac.abort();
+        rl.close();
+        await watcher;
+      }
+      continue;
+    }
+    await sleep(1000);
+  }
+}
+
+async function latestId(): Promise<string> {
+  const jobs = await call<Job[]>('GET', '/jobs');
+  if (!jobs.length) throw new Error('There are no jobs yet.');
+  return jobs[0].id;
+}
+
+async function main() {
+  if (opt.help || !command) return console.log(USAGE);
+  switch (command) {
+    case 'daemon': {
+      const d = await startDaemon();
+      const stop = async () => {
+        await d.close();
+        process.exit(0);
+      };
+      process.on('SIGINT', stop);
+      process.on('SIGTERM', stop);
+      return;
+    }
+    case 'send': {
+      const message = rest.join(' ').trim();
+      if (!message) throw new Error('What should the job do? claude-bridge send <message>');
+      const job = opt.job
+        ? await call<Job>('POST', `/jobs/${encodeURIComponent(opt.job)}/messages`, { message })
+        : await call<Job>('POST', '/jobs', { message, folder: opt.folder, outsideHome: opt['outside-home'] === true });
+      if (opt.wait) return follow(job.id);
+      return show(job, false);
+    }
+    case 'status': {
+      const id = rest[0] ?? (await latestId());
+      if (opt.wait) return follow(id);
+      return show(await call<Job>('GET', `/jobs/${encodeURIComponent(id)}`));
+    }
+    case 'list': {
+      const jobs = await call<Job[]>('GET', '/jobs');
+      if (opt.json) return console.log(JSON.stringify(jobs, null, 2));
+      if (!jobs.length) return console.log('No jobs yet.');
+      for (const j of jobs) show(j, false);
+      return;
+    }
+    case 'answer': {
+      const decision = rest[0]?.toLowerCase();
+      if (decision !== 'yes' && decision !== 'no') throw new Error('claude-bridge answer yes|no [job]');
+      return show(await call<Job>('POST', '/answer', { decision, job: rest[1] }), false);
+    }
+    case 'stop':
+      return show(await call<Job>('POST', `/jobs/${encodeURIComponent(rest[0] ?? (await latestId()))}/stop`), false);
+    default:
+      throw new Error(`Unknown command ${command}.\n${USAGE}`);
+  }
+}
+
+main().catch((e) => {
+  console.error((e as Error).message);
+  process.exit(1);
+});

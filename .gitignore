@@ -1,0 +1,5 @@
+node_modules/
+spike/out/
+spike/long/
+spike/sandbox/
+.claude/settings.local.json

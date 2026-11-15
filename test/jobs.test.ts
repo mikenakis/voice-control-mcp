@@ -1,0 +1,174 @@
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { test } from 'node:test';
+import { JobRunner, questionIn, summarize } from '../console/jobs.ts';
+import { claudeArgs } from '../console/session.ts';
+import { Store } from '../console/store.ts';
+import { fakeFactory, gitRepo, tempDir } from './helpers.ts';
+
+function setup(transcripts = true) {
+  const home = tempDir();
+  const state = tempDir();
+  const { factory, sessions } = fakeFactory();
+  const store = new Store(path.join(state, 'jobs.json'));
+  const runner = new JobRunner({
+    store,
+    factory,
+    home,
+    eventsDir: path.join(state, 'events'),
+    permissionHook: (id) => `hook ${id}`,
+    hasTranscript: () => transcripts,
+  });
+  return { home, state, runner, sessions, store };
+}
+
+test('start: a job runs in home by default, gets an id, and finishes on Stop', () => {
+  const { runner, sessions, home } = setup();
+  const job = runner.start({ message: 'list my files please' });
+  assert.equal(job.id, 'j1');
+  assert.equal(job.status, 'working');
+  assert.equal(job.cwd, home);
+  assert.equal(sessions[0].opts.prompt, 'list my files please');
+  assert.equal(sessions[0].opts.resume, false);
+  assert.match(sessions[0].opts.appendSystemPrompt, new RegExp(`working folder is ${home}`));
+  sessions[0].stop('Here they are.');
+  assert.equal(runner.get('j1').status, 'done');
+  assert.equal(runner.get('j1').lastReply, 'Here they are.');
+});
+
+test('one job at a time: a second start or continue is refused while one works', () => {
+  const { runner, sessions } = setup();
+  runner.start({ message: 'first' });
+  assert.throws(() => runner.start({ message: 'second' }), /Job j1 is still working/);
+  assert.throws(() => runner.send('j1', 'more'), /still working/);
+  sessions[0].stop('ok');
+  assert.equal(runner.start({ message: 'second' }).id, 'j2');
+});
+
+test('continue: types into the live session; resumes when its process is gone', () => {
+  const { runner, sessions } = setup();
+  runner.start({ message: 'first' });
+  sessions[0].stop('ok');
+  runner.send('j1', 'and then this');
+  assert.deepEqual(sessions[0].typed, ['and then this']);
+  assert.equal(runner.get('j1').turns, 2);
+  sessions[0].stop('ok again');
+  sessions[0].exit(0);
+  runner.send('j1', 'later');
+  assert.equal(sessions.length, 2);
+  assert.equal(sessions[1].opts.resume, true);
+  assert.equal(sessions[1].opts.sessionId, runner.get('j1').sessionId);
+});
+
+test('continue without a saved transcript starts the same session id fresh', () => {
+  const { runner, sessions } = setup(false);
+  runner.start({ message: 'first' });
+  sessions[0].exit(1); // failed early
+  assert.equal(runner.get('j1').status, 'failed');
+  runner.send('j1', 'again');
+  assert.equal(sessions[1].opts.resume, false);
+});
+
+test('starting a new job closes the previous live session', () => {
+  const { runner, sessions } = setup();
+  runner.start({ message: 'first' });
+  sessions[0].stop('ok');
+  runner.start({ message: 'second' });
+  assert.equal(sessions[0].closed, true);
+  assert.equal(runner.get('j1').status, 'done'); // closing an idle session doesn't fail it
+});
+
+test('a reply ending in QUESTION: marks the job as asking', () => {
+  const { runner, sessions } = setup();
+  runner.start({ message: 'rename it' });
+  sessions[0].stop('Two functions are called main.\nQUESTION: Which one, the one in app.ts or cli.ts?');
+  assert.equal(runner.get('j1').status, 'question');
+  assert.equal(questionIn('All done.'), undefined);
+  assert.equal(questionIn('Hmm.\n**QUESTION:** Which?'), 'Which?');
+});
+
+test('permission: answered through the bridge', async () => {
+  const { runner, sessions } = setup();
+  runner.start({ message: 'make a file' });
+  const wait = runner.requestPermission('j1', { tool_name: 'Write', tool_input: { file_path: '/home/m/x.txt', content: 'x' } });
+  const job = runner.get('j1');
+  assert.equal(job.status, 'permission');
+  assert.equal(job.permission?.summary, 'create or overwrite /home/m/x.txt');
+  assert.throws(() => runner.start({ message: 'other' }), /waiting for a yes or no \(create or overwrite \/home\/m\/x.txt\)/);
+  runner.answer('no');
+  assert.deepEqual(await wait.decision, { behavior: 'deny', message: 'Alex said no.' });
+  assert.equal(runner.get('j1').status, 'working');
+  assert.throws(() => runner.answer('yes'), /No job is waiting/);
+  sessions[0].stop('ok');
+});
+
+test('permission: answered elsewhere (hook cancelled) drops the question', () => {
+  const { runner } = setup();
+  runner.start({ message: 'make a file' });
+  const wait = runner.requestPermission('j1', { tool_name: 'Bash', tool_input: { command: 'rm -r build' } });
+  assert.equal(runner.get('j1').permission?.summary, 'run the command: rm -r build');
+  wait.cancel();
+  assert.equal(runner.get('j1').status, 'working');
+  assert.equal(runner.get('j1').permission, undefined);
+  assert.throws(() => runner.answer('yes'), /No job is waiting/);
+});
+
+test('stop: interrupts the live session; a later Stop event does not overwrite it', () => {
+  const { runner, sessions } = setup();
+  runner.start({ message: 'long task' });
+  runner.stop();
+  assert.equal(sessions[0].interrupted, 1);
+  sessions[0].stop('Interrupted');
+  assert.equal(runner.get('j1').status, 'stopped');
+  assert.throws(() => runner.stop(), /No job is running/);
+});
+
+test('a refused start does not use up a job id', () => {
+  const { runner, sessions } = setup();
+  assert.throws(() => runner.start({ message: 'x', folder: 'missing' }), /There is no folder/);
+  assert.equal(runner.start({ message: 'x' }).id, 'j1');
+  sessions[0].stop('ok');
+});
+
+test('a job in a repository gets its own worktree', () => {
+  const { runner, sessions, home } = setup();
+  const repo = gitRepo(path.join(home, 'projects/app'));
+  const job = runner.start({ message: 'fix it', folder: '~/projects/app' });
+  assert.equal(job.branch, 'bridge/j1');
+  assert.equal(sessions[0].opts.cwd, path.join(repo, '.claude/worktrees/bridge-j1'));
+  assert.match(sessions[0].opts.appendSystemPrompt, /git worktree of .* on branch bridge\/j1/);
+});
+
+test('trust prompt fails the job with instructions', () => {
+  const { runner, sessions } = setup();
+  runner.start({ message: 'x' });
+  sessions[0].cb.onTrustPrompt();
+  assert.equal(runner.get('j1').status, 'failed');
+  assert.match(runner.get('j1').error!, /trust/);
+});
+
+test('a restart fails turns that were running', () => {
+  const { runner, state } = setup();
+  runner.start({ message: 'x' });
+  const again = new JobRunner({ store: new Store(path.join(state, 'jobs.json')), factory: fakeFactory().factory, home: '/', eventsDir: state, permissionHook: () => '' });
+  assert.equal(again.get('j1').status, 'failed');
+  assert.match(again.get('j1').error!, /restarted/);
+});
+
+test('claudeArgs: explicit permission mode, remote control, hooks, new vs resume', () => {
+  const base = { jobId: 'j1', name: 'j1: x', cwd: '/', sessionId: 'abc', prompt: 'do\nit', eventsFile: "/s/it's.jsonl", permissionHook: 'hook', appendSystemPrompt: 'sys' };
+  const a = claudeArgs({ ...base, resume: false });
+  assert.deepEqual(a.slice(0, 4), ['--remote-control', 'j1: x', '--permission-mode', 'default']);
+  assert.deepEqual(a.slice(-4), ['--session-id', 'abc', '--', 'do it']);
+  const settings = JSON.parse(a[a.indexOf('--settings') + 1]);
+  assert.equal(settings.hooks.PermissionRequest[0].hooks[0].command, 'hook');
+  assert.equal(settings.hooks.Stop[0].hooks[0].command, `cat >> '/s/it'\\''s.jsonl'; echo >> '/s/it'\\''s.jsonl'`);
+  const r = claudeArgs({ ...base, resume: true });
+  assert.deepEqual(r.slice(-4), ['--resume', 'abc', '--', 'do it']);
+});
+
+test('summarize names the full target', () => {
+  assert.equal(summarize('Edit', { file_path: '/a/b.ts' }), 'edit /a/b.ts');
+  assert.equal(summarize('WebFetch', { url: 'https://x.y' }), 'fetch https://x.y');
+  assert.equal(summarize('mcp__x__y', { a: 1 }), 'use mcp__x__y: {"a":1}');
+});

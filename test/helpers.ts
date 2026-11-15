@@ -1,0 +1,63 @@
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type { SessionCallbacks, SessionFactory, SessionHandle, SessionOptions } from '../console/session.ts';
+
+export function tempDir(prefix = 'bridge-test-'): string {
+  return fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
+}
+
+/** A git repository with one commit. */
+export function gitRepo(dir: string): string {
+  fs.mkdirSync(dir, { recursive: true });
+  const g = (...a: string[]) => execFileSync('git', ['-C', dir, ...a], { stdio: 'ignore' });
+  g('init', '-q', '-b', 'main');
+  fs.writeFileSync(path.join(dir, 'README.md'), 'hi\n');
+  g('add', '.');
+  g('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '-m', 'first');
+  return dir;
+}
+
+export class FakeSession implements SessionHandle {
+  opts: SessionOptions;
+  cb: SessionCallbacks;
+  typed: string[] = [];
+  interrupted = 0;
+  closed = false;
+  alive = true;
+  constructor(opts: SessionOptions, cb: SessionCallbacks) {
+    this.opts = opts;
+    this.cb = cb;
+  }
+  type(t: string) {
+    this.typed.push(t);
+  }
+  interrupt() {
+    this.interrupted++;
+  }
+  close() {
+    this.closed = true;
+    this.exit(0);
+  }
+  exit(code: number | null) {
+    if (!this.alive) return;
+    this.alive = false;
+    this.cb.onExit(code, 'screen');
+  }
+  stop(reply: string) {
+    this.cb.onEvent({ hook_event_name: 'Stop', last_assistant_message: reply });
+  }
+}
+
+export function fakeFactory(): { factory: SessionFactory; sessions: FakeSession[] } {
+  const sessions: FakeSession[] = [];
+  return {
+    sessions,
+    factory: (o, cb) => {
+      const s = new FakeSession(o, cb);
+      sessions.push(s);
+      return s;
+    },
+  };
+}

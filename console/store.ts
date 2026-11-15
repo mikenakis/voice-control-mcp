@@ -1,0 +1,93 @@
+// The job list, kept in one small JSON file and saved after every change (write, then rename).
+
+import fs from 'node:fs';
+import path from 'node:path';
+
+export type Status =
+  | 'working' // Claude Code is on a turn
+  | 'permission' // waiting for a yes or no on an action
+  | 'question' // the turn ended with a question for Alex
+  | 'done' // the turn ended
+  | 'failed'
+  | 'stopped';
+
+export interface PermissionAsk {
+  tool: string;
+  summary: string; // what Alex hears: the tool and its target, with the full path or command
+  input: unknown;
+  askedAt: number;
+}
+
+export interface Job {
+  id: string; // "j1", "j2", ...: short enough to say
+  title: string; // first words of the first message
+  folder: string; // the folder asked for
+  cwd: string; // where Claude Code runs (inside the worktree, if any)
+  repo?: string;
+  worktree?: string;
+  branch?: string;
+  sessionId: string; // Claude Code session id, for --resume
+  status: Status;
+  turns: number;
+  lastReply?: string;
+  error?: string;
+  permission?: PermissionAsk;
+  createdAt: number;
+  updatedAt: number;
+}
+
+interface Data {
+  nextId: number;
+  jobs: Job[];
+}
+
+export class Store {
+  private file: string;
+  private data: Data;
+
+  constructor(file: string) {
+    this.file = file;
+    this.data = { nextId: 1, jobs: [] };
+    if (fs.existsSync(file)) {
+      try {
+        this.data = JSON.parse(fs.readFileSync(file, 'utf8')) as Data;
+      } catch {
+        // A broken file must not stop the bridge: keep it aside and start empty.
+        fs.renameSync(file, `${file}.broken-${Date.now()}`);
+      }
+    }
+  }
+
+  /** The id the next job will get; it is taken only when that job is added. */
+  nextId(): string {
+    return `j${this.data.nextId}`;
+  }
+
+  all(): Job[] {
+    return [...this.data.jobs].sort((a, b) => b.createdAt - a.createdAt);
+  }
+
+  get(id: string): Job | undefined {
+    return this.data.jobs.find((j) => j.id === id);
+  }
+
+  add(job: Job) {
+    if (job.id !== this.nextId()) throw new Error(`job id ${job.id} is not the next id ${this.nextId()}`);
+    this.data.nextId++;
+    this.data.jobs.push(job);
+    this.save();
+  }
+
+  /** Apply a change to a job and save. */
+  update(job: Job, change: Partial<Job>) {
+    Object.assign(job, change, { updatedAt: Date.now() });
+    this.save();
+  }
+
+  private save() {
+    fs.mkdirSync(path.dirname(this.file), { recursive: true });
+    const tmp = `${this.file}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(this.data, null, 2), { mode: 0o600 });
+    fs.renameSync(tmp, this.file);
+  }
+}

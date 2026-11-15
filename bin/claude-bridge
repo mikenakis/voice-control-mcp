@@ -1,0 +1,3 @@
+#!/bin/sh
+# Runs the console part with Node (26+ runs TypeScript directly).
+exec node "$(dirname "$(readlink -f "$0")")/../console/bridge.ts" "$@"
