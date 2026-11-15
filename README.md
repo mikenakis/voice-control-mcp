@@ -31,19 +31,24 @@ bin/claude-bridge status [job] [-w] | list | answer yes|no [job] | stop [job]
 
 ## Safeguards (build step 6)
 
-Every job gets allow / ask / deny rules from `deploy/job-permissions.json`, read at each job start (edit
-it and the next job uses it; a missing or broken file stops jobs from starting). Deny beats ask, ask beats
-allow; anything unlisted follows the default mode (reads allowed, everything else asks).
+Every job gets allow / ask rules from `deploy/job-permissions.json`, read at each job start (edit it and
+the next job uses it; a missing or broken file stops jobs from starting). Nothing is prohibited outright
+(Alex's decision): the deny list stays empty, and risky actions ask. Ask beats allow; anything unlisted
+follows the default mode (reads allowed, everything else asks).
 
-- **Deny** (no yes unlocks it; move an entry to ask to unlock): destructive `rm`, force pushes, merges and
-  history rewrites, publishing and deploying, reading secrets (`~/.ssh`, `~/.gnupg`, `~/.claude-bridge`,
-  `.env` files, credentials), and editing permission settings or the bridge's own rules and service.
-- **Ask** (a plain yes is enough): actions that reach the outside world (`git push`, `curl`, `ssh`, GitHub
-  posts, the Gmail, Calendar, Drive, Sheets and Docs connectors), deleting files, `sudo`, commits and
-  branch switches, and the tracked home config files.
+- **Ask:** destructive `rm`, force pushes, merges and history rewrites, publishing and deploying, reading
+  secrets (`~/.ssh`, `~/.gnupg`, `~/.claude-bridge`, `.env` files, credentials), editing permission
+  settings or the bridge's own rules and service; actions that reach the outside world (`git push`,
+  `curl`, `ssh`, GitHub posts, the Gmail, Calendar, Drive, Sheets and Docs connectors); deleting files,
+  `sudo`, commits and branch switches; the tracked home config files.
 - **Allow** (no question): edits under `~/projects` (git is the undo), tests and builds, read-only git.
 
-Bash rules match command prefixes: a reworded command can slip past one, so the deny list is a seatbelt
+**Confirming by voice** (in voice Claude's instructions, `shared/protocol.ts`): for each permission
+question voice Claude says what is about to happen in at most four words, then "please confirm". It
+sends yes only if Alex's reply clearly names that action; a bare "yes", "okay" or "aha" doesn't
+count, and it asks again. The bridge doesn't check this; voice Claude judges it.
+
+Bash rules match command prefixes: a reworded command can slip past one, so the rules are a seatbelt
 and git is the undo.
 
 ## Home config repository
