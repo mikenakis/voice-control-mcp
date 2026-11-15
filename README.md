@@ -44,7 +44,8 @@ follows the default mode (reads allowed, everything else asks).
 - **Allow** (no question): edits under `~/projects` (git is the undo), tests and builds, read-only git.
 
 **Confirming by voice** (in voice Claude's instructions, `shared/protocol.ts`): for each permission
-question voice Claude says what is about to happen in at most four words, then "please confirm". It
+question voice Claude says what is about to happen in as few words as possible, at most eight, naming
+what it affects, then "please confirm". It
 sends yes only if Alex's reply clearly names that action; a bare "yes", "okay" or "aha" doesn't
 count, and it asks again. The bridge doesn't check this; voice Claude judges it.
 

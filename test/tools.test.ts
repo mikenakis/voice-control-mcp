@@ -89,7 +89,7 @@ test('MCP: initialize, tools/list, tools/call, notifications, unknown tool', asy
   const init = (await handleRpc({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } }, run)) as any;
   assert.equal(init.result.protocolVersion, '2025-06-18');
   assert.match(init.result.instructions, /Only answer what Alex himself decided/);
-  assert.match(init.result.instructions, /at\s+most four words, then "please confirm"/);
+  assert.match(init.result.instructions, /as\s+few words as possible, at most eight, naming what it affects, then "please confirm"/);
   assert.match(init.result.instructions, /A bare "yes", "okay", "sure", "aha"/);
   const list = (await handleRpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, run)) as any;
   assert.deepEqual(list.result.tools.map((t: { name: string }) => t.name), TOOLS.map((t) => t.name));
