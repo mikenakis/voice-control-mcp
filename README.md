@@ -65,7 +65,8 @@ first ("Save ~/<file> before job jN changes it"), so its original can be restore
 (`console/home-guard.ts`, a PreToolUse hook on Write, Edit, MultiEdit and NotebookEdit). It runs
 before the permission check, so allowed edits are covered too. It doesn't copy secrets (`~/.ssh`,
 `~/.gnupg`, the bridge's token and the like) or files over 1 MB into git: those edits are asked about
-instead. For shell commands that write (`sed -i`, `mv`, `cp`, `rm`, `tee`, `>`, ...) it saves the untracked home files
+instead. Claude Code's own state (`~/.claude/history.jsonl`, session transcripts, todos and the like) isn't
+config, so it is neither saved nor asked about; memory notes are saved. For shell commands that write (`sed -i`, `mv`, `cp`, `rm`, `tee`, `>`, ...) it saves the untracked home files
 the command names by absolute path; a quick shell check skips it for other commands (35 ms instead of 0.45 s).
 Jobs are still told to change home files with the edit tools.
 - State: `~/.claude-bridge/` (jobs.json, events, the owner-only socket); `BRIDGE_STATE_DIR` overrides it.
