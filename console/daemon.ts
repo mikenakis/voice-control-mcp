@@ -1,0 +1,161 @@
+// The bridge daemon: owns the jobs and serves a small JSON API on a Unix socket (owner-only).
+// The command-line client uses it now; the connection to the cloud part (build step 3) will too.
+//
+//   GET  /jobs                      list           POST /jobs {message, folder?, outsideHome?}  start
+//   GET  /jobs/:id                  one job        POST /jobs/:id/messages {message}            continue
+//   POST /answer {decision, job?}   yes or no      POST /jobs/:id/stop                          interrupt
+//   POST /permission/:id            a job's PermissionRequest hook; the response waits for the answer
+
+import fs from 'node:fs';
+import http from 'node:http';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { BridgeError } from './errors.ts';
+import { JobRunner } from './jobs.ts';
+import { ptySessionFactory, type SessionFactory } from './session.ts';
+import { Store } from './store.ts';
+
+export interface DaemonPaths {
+  stateDir: string;
+  socket: string;
+}
+
+export function paths(stateDir = process.env.BRIDGE_STATE_DIR || path.join(os.homedir(), '.claude-bridge')): DaemonPaths {
+  return { stateDir, socket: path.join(stateDir, 'daemon.sock') };
+}
+
+const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+const HOOK = path.join(import.meta.dirname, 'permission-hook.ts');
+
+function readBody(req: http.IncomingMessage): Promise<Record<string, unknown>> {
+  return new Promise((resolve, reject) => {
+    let data = '';
+    req.setEncoding('utf8');
+    req.on('data', (c) => {
+      data += c;
+      if (data.length > 1_000_000) reject(new BridgeError('Request too large.', 413));
+    });
+    req.on('end', () => {
+      try {
+        resolve(data ? (JSON.parse(data) as Record<string, unknown>) : {});
+      } catch {
+        reject(new BridgeError('The request is not JSON.'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function send(res: http.ServerResponse, status: number, body: unknown) {
+  if (res.writableEnded || res.destroyed) return;
+  res.writeHead(status, { 'content-type': 'application/json' });
+  res.end(JSON.stringify(body));
+}
+
+async function socketInUse(socket: string): Promise<boolean> {
+  if (!fs.existsSync(socket)) return false;
+  return new Promise((resolve) => {
+    const c = net.connect(socket);
+    c.on('connect', () => {
+      c.end();
+      resolve(true);
+    });
+    c.on('error', () => resolve(false));
+  });
+}
+
+export async function startDaemon(opts: { paths?: DaemonPaths; factory?: SessionFactory; home?: string; log?: (m: string) => void } = {}) {
+  const p = opts.paths ?? paths();
+  const log = opts.log ?? ((m: string) => console.log(`${new Date().toISOString()} ${m}`));
+  fs.mkdirSync(p.stateDir, { recursive: true, mode: 0o700 });
+  if (await socketInUse(p.socket)) throw new BridgeError(`A bridge daemon is already running (${p.socket}).`);
+  fs.rmSync(p.socket, { force: true });
+
+  const runner = new JobRunner({
+    store: new Store(path.join(p.stateDir, 'jobs.json')),
+    factory: opts.factory ?? ptySessionFactory,
+    home: opts.home ?? os.homedir(),
+    eventsDir: path.join(p.stateDir, 'events'),
+    // exec: when Claude Code cancels the hook, the signal reaches the hook itself, not just a shell around it.
+    permissionHook: (jobId) => `exec ${shq(process.execPath)} ${shq(HOOK)} ${shq(p.socket)} ${shq(jobId)}`,
+  });
+
+  const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url ?? '/', 'http://bridge');
+    const parts = url.pathname.split('/').filter(Boolean);
+    try {
+      if (req.method === 'GET' && url.pathname === '/jobs') return send(res, 200, runner.list());
+      if (req.method === 'GET' && parts[0] === 'jobs' && parts.length === 2) return send(res, 200, runner.get(parts[1]));
+      if (req.method !== 'POST') throw new BridgeError('Not found.', 404);
+      const body = await readBody(req);
+      if (url.pathname === '/jobs') {
+        const job = runner.start({ message: String(body.message ?? ''), folder: body.folder as string | undefined, outsideHome: body.outsideHome === true });
+        log(`${job.id} started in ${job.cwd}: ${job.title}`);
+        return send(res, 201, job);
+      }
+      if (parts[0] === 'jobs' && parts[2] === 'messages') {
+        const job = runner.send(parts[1], String(body.message ?? ''));
+        log(`${job.id} continued`);
+        return send(res, 200, job);
+      }
+      if (parts[0] === 'jobs' && parts[2] === 'stop') return send(res, 200, runner.stop(parts[1]));
+      if (url.pathname === '/answer') {
+        const d = body.decision;
+        if (d !== 'yes' && d !== 'no') throw new BridgeError('The answer must be yes or no.');
+        const job = runner.answer(d, body.job as string | undefined);
+        log(`${job.id} answered ${d}`);
+        return send(res, 200, job);
+      }
+      if (parts[0] === 'permission' && parts.length === 2) {
+        const wait = runner.requestPermission(parts[1], body as { tool_name?: string; tool_input?: unknown });
+        log(`${parts[1]} asks: ${runner.get(parts[1]).permission?.summary}`);
+        // The hook is cancelled when the dialog is answered elsewhere: the connection closes first.
+        res.on('close', () => {
+          if (!res.writableEnded) {
+            wait.cancel();
+            log(`${parts[1]} question answered elsewhere`);
+          }
+        });
+        return send(res, 200, await wait.decision);
+      }
+      throw new BridgeError('Not found.', 404);
+    } catch (e) {
+      if (e instanceof BridgeError) return send(res, e.status, { error: e.message });
+      log(`error: ${(e as Error).stack ?? e}`);
+      return send(res, 500, { error: String((e as Error).message ?? e) });
+    }
+  });
+  // Permission requests wait for Alex: no request or idle timeouts.
+  server.requestTimeout = 0;
+  server.headersTimeout = 60_000;
+  server.keepAliveTimeout = 5_000;
+  server.timeout = 0;
+
+  if (Buffer.byteLength(p.socket) > 107) {
+    throw new BridgeError(`The socket path is too long for Linux (over 107 bytes): ${p.socket}. Set BRIDGE_STATE_DIR to a shorter folder.`);
+  }
+  const oldMask = process.umask(0o177); // socket readable and writable by the owner only
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(p.socket, () => {
+        server.off('error', reject);
+        resolve();
+      });
+    });
+  } finally {
+    process.umask(oldMask);
+  }
+  log(`bridge daemon listening on ${p.socket}`);
+
+  return {
+    runner,
+    close: () =>
+      new Promise<void>((resolve) => {
+        runner.shutdown();
+        server.close(() => resolve());
+        server.closeAllConnections();
+      }),
+  };
+}
