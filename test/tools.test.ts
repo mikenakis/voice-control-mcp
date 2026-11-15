@@ -8,12 +8,12 @@ import { jobId, runTool } from '../console/tools.ts';
 import { TOOLS } from '../shared/protocol.ts';
 import { fakeFactory, tempDir } from './helpers.ts';
 
-function setup() {
+function setup(waits?: (name: string, args: Record<string, unknown>) => number) {
   const home = tempDir();
   const state = tempDir();
   const { factory, sessions } = fakeFactory();
   const runner = new JobRunner({ store: new Store(path.join(state, 'jobs.json')), factory, home, eventsDir: state, permissionHook: () => 'hook', hasTranscript: () => true });
-  const call = (name: string, args: Record<string, unknown> = {}) => runTool(runner, name, args);
+  const call = (name: string, args: Record<string, unknown> = {}) => runTool(runner, name, args, waits);
   return { runner, sessions, call };
 }
 
@@ -25,11 +25,11 @@ test('jobId understands spoken forms', () => {
 });
 
 test('a whole voice flow: start, waiting, yes, done, follow-up, question, answer', async () => {
-  const { runner, sessions, call } = setup();
+  const { runner, sessions, call } = setup(() => 0);
   assert.equal((await call('anything_waiting')).text, 'Nothing needs you. There are no jobs yet.');
 
   const started = await call('send_to_claude_code', { message: 'tidy my downloads' });
-  assert.equal(started.text, "Started j1 in your home folder. It's working; ask me for its status any time.");
+  assert.equal(started.text, "Started j1 in your home folder. It's still working.");
   assert.match((await call('send_to_claude_code', { message: 'another' })).text, /j1 is still working/);
 
   const wait = runner.requestPermission('j1', { tool_name: 'Bash', tool_input: { command: 'rm ~/Downloads/old.zip' } });
@@ -51,8 +51,26 @@ test('a whole voice flow: start, waiting, yes, done, follow-up, question, answer
   assert.deepEqual(sessions[0].typed, ['and the desktop', 'just the screenshots']);
 });
 
-test('get_job_status waits for the job to finish', async () => {
+test('a quick job comes back finished from send_to_claude_code itself', async () => {
   const { sessions, call } = setup();
+  setTimeout(() => sessions[0].stop('Ten folders.'), 300);
+  const t0 = Date.now();
+  assert.equal((await call('send_to_claude_code', { message: 'which folders?' })).text, 'j1 finished. Ten folders.');
+  assert.ok(Date.now() - t0 < 2000);
+  setTimeout(() => sessions[0].stop('Still ten.'), 300);
+  assert.equal((await call('send_to_claude_code', { message: 'again?', job: 'j1' })).text, 'j1 finished. Still ten.');
+});
+
+test('get_job_status waits by default, and wait_seconds 0 answers at once', async () => {
+  const { sessions, call } = setup((name, args) => (name === 'get_job_status' && args.wait_seconds === undefined ? 5 : 0));
+  await call('send_to_claude_code', { message: 'slow one' });
+  assert.equal((await call('get_job_status', { wait_seconds: 0 })).text, 'j1 is working on: slow one.');
+  setTimeout(() => sessions[0].stop('Done.'), 300);
+  assert.equal((await call('get_job_status')).text, 'j1 finished. Done.');
+});
+
+test('get_job_status waits for the job to finish', async () => {
+  const { sessions, call } = setup((name, args) => (name === 'get_job_status' ? Number(args.wait_seconds) || 0 : 0));
   await call('send_to_claude_code', { message: 'quick one' });
   setTimeout(() => sessions[0].stop('Done quickly.'), 300);
   const t0 = Date.now();

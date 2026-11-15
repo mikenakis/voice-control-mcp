@@ -32,6 +32,13 @@ export interface RunnerOptions {
   homeGuard?(jobId: string): string;
   /** Whether Claude Code saved a transcript for a session id (only then can it be resumed). */
   hasTranscript?(sessionId: string): boolean;
+  /**
+   * Keep a warm session: while no job is busy, one Claude Code session is started in advance for the
+   * next home-folder job (the voice default), so that job skips Claude Code's start-up (about 5 s on
+   * Orion). Started only when idle, after warmDelayMs, so it never competes with a running job.
+   */
+  warm?: boolean;
+  warmDelayMs?: number;
 }
 
 const BUSY = new Set(['working', 'permission']);
@@ -85,6 +92,9 @@ export class JobRunner {
   private o: RunnerOptions;
   private live?: { jobId: string; handle: SessionHandle };
   private pending = new Map<string, { resolve(d: Decision): void }>();
+  private warm?: { job: Job; handle: SessionHandle };
+  private warmTimer?: NodeJS.Timeout;
+  private warmPausedUntil = 0;
 
   constructor(o: RunnerOptions) {
     this.o = o;
@@ -94,6 +104,7 @@ export class JobRunner {
         o.store.update(j, { status: 'failed', permission: undefined, error: 'The bridge restarted during this turn. Send a message to continue the job.' });
       }
     }
+    this.scheduleWarm();
   }
 
   /** The home folder jobs are relative to. */
@@ -130,11 +141,24 @@ export class JobRunner {
     this.refuseIfBusy();
     const folder = resolveFolder(p.folder, this.o.home, p.outsideHome);
     const id = this.o.store.nextId(); // taken only if the job starts
-    const place = prepareWorkplace(folder, this.o.home, this.o.jobsDir ?? path.join(this.o.home, 'jobs'));
+    const place = prepareWorkplace(folder, this.o.home, this.jobsDir());
+    const title = message.split(/\s+/).slice(0, 8).join(' ').slice(0, 60);
+    const warm = this.takeWarm(folder, id);
+    if (warm) {
+      // The warm session was started for exactly this: the next id, in the home folder.
+      const now = Date.now();
+      Object.assign(warm.job, place, { title, status: 'working', createdAt: now, updatedAt: now });
+      this.o.store.add(warm.job);
+      if (this.live?.handle.alive) this.live.handle.close();
+      this.live = { jobId: id, handle: warm.handle };
+      warm.handle.type(message);
+      this.markWorking(warm.job);
+      return warm.job;
+    }
     const now = Date.now();
     const job: Job = {
       id,
-      title: message.split(/\s+/).slice(0, 8).join(' ').slice(0, 60),
+      title,
       folder,
       ...place,
       sessionId: randomUUID(),
@@ -204,9 +228,52 @@ export class JobRunner {
     };
   }
 
-  /** End the live session, if any (the daemon is shutting down). */
+  /** End the live and warm sessions (the daemon is shutting down). */
   shutdown() {
+    clearTimeout(this.warmTimer);
     this.live?.handle.close();
+    this.warm?.handle.close();
+    this.warm = undefined;
+  }
+
+  /** Whether a warm session is ready for the next home-folder job (for status and tests). */
+  get warmFor(): string | undefined {
+    return this.warm?.handle.alive ? this.warm.job.id : undefined;
+  }
+
+  private jobsDir(): string {
+    return this.o.jobsDir ?? path.join(this.o.home, 'jobs');
+  }
+
+  private takeWarm(folder: string, id: string): { job: Job; handle: SessionHandle } | undefined {
+    const w = this.warm;
+    if (!w || !w.handle.alive || w.job.id !== id || folder !== fs.realpathSync(this.o.home)) return undefined;
+    this.warm = undefined;
+    return w;
+  }
+
+  /** Start (or refresh) the warm session after a quiet moment, if warm sessions are on and nothing is busy. */
+  private scheduleWarm() {
+    if (!this.o.warm) return;
+    clearTimeout(this.warmTimer);
+    this.warmTimer = setTimeout(() => this.ensureWarm(), this.o.warmDelayMs ?? 15_000);
+    this.warmTimer.unref?.();
+  }
+
+  private ensureWarm() {
+    if (!this.o.warm || Date.now() < this.warmPausedUntil || this.busy()) return;
+    const id = this.o.store.nextId();
+    if (this.warm?.handle.alive && this.warm.job.id === id) return;
+    this.warm?.handle.close();
+    this.warm = undefined;
+    const home = fs.realpathSync(this.o.home);
+    const now = Date.now();
+    const job: Job = { id, title: '', folder: home, ...prepareWorkplace(home, this.o.home, this.jobsDir()), sessionId: randomUUID(), status: 'done', turns: 0, createdAt: now, updatedAt: now };
+    this.warm = { job, handle: this.launch(job, '', false, `${id}: ready for the next job`) };
+  }
+
+  private adopted(job: Job): boolean {
+    return this.o.store.get(job.id) === job;
   }
 
   private markWorking(job: Job) {
@@ -215,10 +282,16 @@ export class JobRunner {
 
   private spawn(job: Job, prompt: string, resume: boolean) {
     if (this.live?.handle.alive) this.live.handle.close();
+    this.live = { jobId: job.id, handle: this.launch(job, prompt, resume) };
+    this.markWorking(job);
+  }
+
+  /** Start a Claude Code session for a job (or for a warm session's draft job, not yet in the store). */
+  private launch(job: Job, prompt: string, resume: boolean, name = `${job.id}: ${job.title}`): SessionHandle {
     const handle: SessionHandle = this.o.factory(
       {
         jobId: job.id,
-        name: `${job.id}: ${job.title}`.slice(0, 60),
+        name: name.slice(0, 60),
         cwd: job.cwd,
         addDir: job.addDir,
         sessionId: job.sessionId,
@@ -230,24 +303,31 @@ export class JobRunner {
         appendSystemPrompt: systemPrompt(job),
       },
       {
-        onEvent: (e) => this.onEvent(job, e),
+        onEvent: (e) => {
+          if (this.adopted(job)) this.onEvent(job, e);
+        },
         onTrustPrompt: () => {
-          this.o.store.update(job, {
-            status: 'failed',
-            error: `Claude Code asks whether to trust ${job.cwd}. Open claude there once and accept, then send again.`,
-          });
+          if (this.adopted(job)) {
+            this.o.store.update(job, { status: 'failed', error: `Claude Code asks whether to trust ${job.cwd}. Open claude there once and accept, then send again.` });
+          } else {
+            this.warmPausedUntil = Date.now() + 10 * 60_000; // a warm session can't start there: don't retry soon
+          }
           handle.close();
         },
         onExit: (code, tail) => {
           if (this.live?.handle === handle) this.live = undefined;
-          if (BUSY.has(job.status)) {
+          if (this.warm?.handle === handle) {
+            this.warm = undefined;
+            this.warmPausedUntil = Math.max(this.warmPausedUntil, Date.now() + 60_000); // exited unused: back off
+          }
+          if (this.adopted(job) && BUSY.has(job.status)) {
             this.o.store.update(job, { status: 'failed', permission: undefined, error: `Claude Code exited (code ${code}) during the turn. Last screen: ${tail.trim().slice(-300)}` });
           }
+          this.scheduleWarm();
         },
       },
     );
-    this.live = { jobId: job.id, handle };
-    this.markWorking(job);
+    return handle;
   }
 
   private onEvent(job: Job, e: HookEvent) {
@@ -259,6 +339,7 @@ export class JobRunner {
         if (job.status === 'stopped' || job.status === 'failed') return;
         const reply = String(e.last_assistant_message ?? '').trim();
         this.o.store.update(job, { status: questionIn(reply) ? 'question' : 'done', lastReply: reply, permission: undefined });
+        this.scheduleWarm();
         return;
       }
     }

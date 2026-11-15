@@ -106,6 +106,8 @@ export class PtySession implements SessionHandle {
   private timer: NodeJS.Timeout;
   private trustSeen = false;
   private exited = false;
+  private ready = false; // the input prompt has been shown: typing works
+  private queued: string[] = [];
 
   constructor(o: SessionOptions, cb: SessionCallbacks) {
     fs.mkdirSync(path.dirname(o.eventsFile), { recursive: true });
@@ -115,9 +117,16 @@ export class PtySession implements SessionHandle {
     this.proc = spawn('python3', ['-I', PTY, CLAUDE, ...claudeArgs(o)], { cwd: o.cwd, env: jobEnv(process.env), stdio: ['pipe', 'pipe', 'pipe'] });
     const keep = (d: Buffer) => {
       this.screen = (this.screen + d.toString()).slice(-20000);
-      if (!this.trustSeen && /trustthisfolder/i.test(flatText(this.screen))) {
+      const flat = flatText(this.screen);
+      if (!this.trustSeen && /trustthisfolder/i.test(flat)) {
         this.trustSeen = true;
         cb.onTrustPrompt();
+      }
+      if (!this.ready && /\?forshortcuts/.test(flat)) {
+        this.ready = true;
+        // Messages typed before the prompt was ready (a warm session adopted early), one at a time.
+        this.queued.forEach((t, i) => setTimeout(() => this.typeNow(t), 200 + i * 1000));
+        this.queued = [];
       }
     };
     this.proc.stdout!.on('data', keep);
@@ -174,8 +183,14 @@ export class PtySession implements SessionHandle {
     if (!this.exited) this.proc.stdin!.write(k);
   }
 
-  /** Type a message and press Enter (Enter goes separately, or the TUI takes it as a pasted newline). */
+  /** Type a message and press Enter; held until the input prompt is ready. */
   type(text: string) {
+    if (this.ready) this.typeNow(text);
+    else this.queued.push(text);
+  }
+
+  /** Enter goes separately, or the TUI takes it as a pasted newline. */
+  private typeNow(text: string) {
     this.key(text.replace(/\r?\n/g, ' '));
     setTimeout(() => this.key('\r'), 300);
   }
@@ -188,7 +203,7 @@ export class PtySession implements SessionHandle {
   /** End the session: /exit, then SIGTERM if it is still there after 5 s. */
   close() {
     if (this.exited) return;
-    this.type('/exit');
+    this.typeNow('/exit');
     setTimeout(() => {
       if (!this.exited) this.proc.kill('SIGTERM');
     }, 5000).unref();

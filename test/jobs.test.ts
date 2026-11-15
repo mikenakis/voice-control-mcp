@@ -186,3 +186,66 @@ test('summarize names the full target', () => {
   assert.equal(summarize('WebFetch', { url: 'https://x.y' }), 'fetch https://x.y');
   assert.equal(summarize('mcp__x__y', { a: 1 }), 'use mcp__x__y: {"a":1}');
 });
+
+test('warm session: prepared when idle, adopted by the next home-folder job, then prepared again', async () => {
+  const home = tempDir();
+  const state = tempDir();
+  const { factory, sessions } = fakeFactory();
+  const runner = new JobRunner({ store: new Store(path.join(state, 'jobs.json')), factory, home, eventsDir: state, permissionHook: (id) => `hook ${id}`, hasTranscript: () => true, warm: true, warmDelayMs: 0 });
+  const tick = () => new Promise((r) => setTimeout(r, 20));
+  await tick();
+  assert.equal(runner.warmFor, 'j1');
+  assert.equal(sessions.length, 1);
+  assert.equal(sessions[0].opts.prompt, ''); // started with no task
+  assert.equal(sessions[0].opts.cwd, path.join(home, 'jobs'));
+  assert.equal(sessions[0].opts.addDir, home);
+  assert.match(sessions[0].opts.appendSystemPrompt, /You are job j1/);
+
+  const job = runner.start({ message: 'which folders are in my home folder?' });
+  assert.equal(sessions.length, 1); // no new process
+  assert.deepEqual(sessions[0].typed, ['which folders are in my home folder?']);
+  assert.equal(job.id, 'j1');
+  assert.equal(job.sessionId, sessions[0].opts.sessionId);
+  assert.equal(job.title, 'which folders are in my home folder?');
+  assert.equal(runner.get('j1').status, 'working');
+  assert.equal(runner.warmFor, undefined);
+  await tick();
+  assert.equal(sessions.length, 1); // never warms while a job is busy
+
+  sessions[0].stop('Ten folders.');
+  assert.equal(runner.get('j1').status, 'done');
+  await tick();
+  assert.equal(runner.warmFor, 'j2');
+  assert.equal(sessions.length, 2);
+  assert.equal(sessions[0].closed, false); // j1's session stays for follow-ups
+
+  // a job somewhere else starts cold; the warm session for j2 is now stale and gets replaced later
+  const repo = gitRepo(path.join(home, 'projects/app'));
+  const cold = runner.start({ message: 'fix it', folder: repo });
+  assert.equal(cold.id, 'j2');
+  assert.equal(sessions.length, 3);
+  assert.equal(sessions[2].opts.prompt, 'fix it');
+  sessions[2].stop('Fixed.');
+  await tick();
+  assert.equal(runner.warmFor, 'j3');
+  assert.equal(sessions[1].closed, true); // the stale warm session for j2 was closed
+  runner.shutdown();
+});
+
+test('warm session: events before adoption are ignored, and an unused exit backs off', async () => {
+  const home = tempDir();
+  const state = tempDir();
+  const { factory, sessions } = fakeFactory();
+  const store = new Store(path.join(state, 'jobs.json'));
+  const runner = new JobRunner({ store, factory, home, eventsDir: state, permissionHook: () => 'hook', warm: true, warmDelayMs: 0 });
+  await new Promise((r) => setTimeout(r, 20));
+  sessions[0].stop('stray');
+  assert.equal(runner.list().length, 0);
+  sessions[0].exit(1);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(runner.warmFor, undefined); // backed off, not restarted in a loop
+  assert.equal(sessions.length, 1);
+  assert.equal(runner.start({ message: 'cold then' }).id, 'j1');
+  assert.equal(sessions[1].opts.prompt, 'cold then');
+  runner.shutdown();
+});

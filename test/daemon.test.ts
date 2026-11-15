@@ -15,7 +15,7 @@ const state = tempDir();
 const home = tempDir();
 const socket = path.join(state, 'daemon.sock');
 const { factory, sessions } = fakeFactory();
-const daemon = await startDaemon({ paths: { stateDir: state, socket }, factory, home, log: () => {} });
+const daemon = await startDaemon({ paths: { stateDir: state, socket }, factory, home, log: () => {}, warm: false });
 after(() => daemon.close());
 
 function call(method: string, p: string, body?: unknown): Promise<{ status: number; body: any }> {

@@ -1,7 +1,7 @@
 // The MCP tools (shared/protocol.ts), run on Orion against the job runner. Every reply is a few short
 // plain sentences, because voice Claude reads it aloud.
 
-import { MAX_WAIT_SECONDS, type ToolResult } from '../shared/protocol.ts';
+import { type ToolResult, toolWaitSeconds } from '../shared/protocol.ts';
 import { BridgeError } from './errors.ts';
 import { type JobRunner, questionIn } from './jobs.ts';
 import type { Job } from './store.ts';
@@ -40,16 +40,28 @@ const NO = /^(no|nope|nah|deny|don'?t|do not|stop|cancel)\b/i;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-export async function runTool(runner: JobRunner, name: string, args: Record<string, unknown>): Promise<ToolResult> {
+/** Wait while the job works, up to `seconds`; then the job as it is. */
+async function settle(runner: JobRunner, id: string, seconds: number): Promise<Job> {
+  const until = Date.now() + seconds * 1000;
+  let job = runner.get(id);
+  while (job.status === 'working' && Date.now() < until) {
+    await sleep(250);
+    job = runner.get(id);
+  }
+  return job;
+}
+
+/** `waits` is how long each tool may wait for the job (tests shorten it). */
+export async function runTool(runner: JobRunner, name: string, args: Record<string, unknown>, waits = toolWaitSeconds): Promise<ToolResult> {
   try {
-    return await run(runner, name, args);
+    return await run(runner, name, args, waits);
   } catch (e) {
     if (e instanceof BridgeError) return { text: e.message, isError: true };
     throw e;
   }
 }
 
-async function run(runner: JobRunner, name: string, args: Record<string, unknown>): Promise<ToolResult> {
+async function run(runner: JobRunner, name: string, args: Record<string, unknown>, waits: typeof toolWaitSeconds): Promise<ToolResult> {
   const latest = () => runner.list()[0];
   const pick = (raw: unknown): Job => {
     const id = jobId(raw);
@@ -62,22 +74,18 @@ async function run(runner: JobRunner, name: string, args: Record<string, unknown
   switch (name) {
     case 'send_to_claude_code': {
       const message = String(args.message ?? '');
+      const wait = waits(name, args);
       if (args.job) {
-        const job = runner.send(jobId(args.job)!, message);
-        return { text: `Sent to ${job.id}. It's working on it.` };
+        const job = await settle(runner, runner.send(jobId(args.job)!, message).id, wait);
+        return { text: job.status === 'working' ? `Sent to ${job.id}. It's working on it.` : describe(job) };
       }
-      const job = runner.start({ message, folder: args.folder ? String(args.folder) : undefined });
-      return { text: `Started ${job.id} in ${where(job, runner.home)}. It's working; ask me for its status any time.` };
+      const started = runner.start({ message, folder: args.folder ? String(args.folder) : undefined });
+      const job = await settle(runner, started.id, wait);
+      return { text: job.status === 'working' ? `Started ${job.id} in ${where(job, runner.home)}. It's still working.` : describe(job) };
     }
 
     case 'get_job_status': {
-      let job = pick(args.job);
-      const wait = Math.min(Math.max(Number(args.wait_seconds) || 0, 0), MAX_WAIT_SECONDS) * 1000;
-      const until = Date.now() + wait;
-      while (job.status === 'working' && Date.now() < until) {
-        await sleep(250);
-        job = runner.get(job.id);
-      }
+      const job = await settle(runner, pick(args.job).id, waits(name, args));
       return { text: describe(job) };
     }
 
@@ -98,11 +106,14 @@ async function run(runner: JobRunner, name: string, args: Record<string, unknown
         const decision = YES.test(answer) ? 'yes' : NO.test(answer) ? 'no' : undefined;
         if (!decision) return { text: `${job.id} needs a plain yes or no. It wants to ${job.permission?.summary}.`, isError: true };
         runner.answer(decision, job.id);
-        return { text: decision === 'yes' ? `Told ${job.id} yes. It's carrying on.` : `Told ${job.id} no. It won't do that.` };
+        const after = await settle(runner, job.id, waits(name, args));
+        const told = decision === 'yes' ? `Told ${job.id} yes.` : `Told ${job.id} no.`;
+        return { text: after.status === 'working' ? `${told} ${decision === 'yes' ? "It's carrying on." : "It won't do that."}` : `${told} ${describe(after)}` };
       }
       if (job.status === 'question') {
         runner.send(job.id, answer);
-        return { text: `Sent your answer to ${job.id}. It's working on it.` };
+        const after = await settle(runner, job.id, waits(name, args));
+        return { text: after.status === 'working' ? `Sent your answer to ${job.id}. It's working on it.` : describe(after) };
       }
       return { text: `${job.id} isn't waiting for an answer. ${describe(job)}`, isError: true };
     }
