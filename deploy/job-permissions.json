@@ -2,7 +2,7 @@
   "//": [
     "Permission rules for every Claude Bridge job (build step 6), read at each job start: edit and the next job uses it.",
     "Nothing is prohibited outright (Alex's decision, 2026-11-15): deny stays empty, and risky actions are on ask.",
-    "ask: voice Claude says what will happen in at most four words and \"please confirm\"; it sends yes only when Alex's reply names the action.",
+    "ask: voice Claude says what will happen in as few words as possible (at most eight, naming what it affects) and \"please confirm\"; it sends yes only when Alex's reply names the action.",
     "allow: runs without asking. Ask beats allow. Anything not listed follows the default mode: reads are allowed, other actions ask.",
     "Bash rules match command prefixes; a reworded command (rm -r -f instead of rm -rf) can slip past one, so git is the undo."
   ],
