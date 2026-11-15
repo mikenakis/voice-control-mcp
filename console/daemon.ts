@@ -41,6 +41,7 @@ export function agentToken(p: DaemonPaths, create = false): string | undefined {
 
 const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 const HOOK = path.join(import.meta.dirname, 'permission-hook.ts');
+const HOME_GUARD = path.join(import.meta.dirname, 'home-guard.ts');
 
 function readBody(req: http.IncomingMessage): Promise<Record<string, unknown>> {
   return new Promise((resolve, reject) => {
@@ -95,6 +96,8 @@ export async function startDaemon(
     eventsDir: path.join(p.stateDir, 'events'),
     // exec: when Claude Code cancels the hook, the signal reaches the hook itself, not just a shell around it.
     permissionHook: (jobId) => `exec ${shq(process.execPath)} ${shq(HOOK)} ${shq(p.socket)} ${shq(jobId)}`,
+    // Alex's rule: save an untracked home file in the home repository before a job changes it.
+    homeGuard: (jobId) => `exec ${shq(process.execPath)} ${shq(HOME_GUARD)} ${shq(opts.home ?? os.homedir())} ${shq(jobId)}`,
   });
 
   const server = http.createServer(async (req, res) => {

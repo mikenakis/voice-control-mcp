@@ -36,6 +36,7 @@ export interface SessionOptions {
   prompt: string;
   eventsFile: string;
   permissionHook: string; // shell command for the PermissionRequest hook
+  homeGuard?: string; // shell command for the PreToolUse hook that saves home files before edits
   appendSystemPrompt: string;
   permissionMode?: string;
 }
@@ -68,6 +69,7 @@ export function claudeArgs(o: SessionOptions): string[] {
       Notification: log,
       Stop: log,
       PermissionRequest: [{ matcher: '*', hooks: [{ type: 'command', command: o.permissionHook, timeout: PERMISSION_HOOK_TIMEOUT_S }] }],
+      ...(o.homeGuard ? { PreToolUse: [{ matcher: 'Write|Edit|MultiEdit|NotebookEdit', hooks: [{ type: 'command', command: o.homeGuard, timeout: 60 }] }] } : {}),
     },
   };
   const args = [
