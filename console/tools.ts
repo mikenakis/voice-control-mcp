@@ -17,15 +17,26 @@ export function where(job: Job, home: string): string {
   return folder === home ? 'your home folder' : folder.startsWith(home + '/') ? '~' + folder.slice(home.length) : folder;
 }
 
+/** The name of the question a job is waiting on, like "j1.3", which `answer` must quote; else undefined. */
+export function questionId(job: Job): string | undefined {
+  return job.status === 'permission' || job.status === 'question' ? `${job.id}.${job.asks ?? 0}` : undefined;
+}
+
+/** "j1.3", "1.3", "J1 .3" → "j1.3". */
+function normalQuestionId(raw: unknown): string | undefined {
+  const m = String(raw ?? '').trim().match(/^j?\s*(\d+)\s*\.\s*(\d+)$/i);
+  return m ? `j${m[1]}.${m[2]}` : undefined;
+}
+
 /** One job, spoken. */
 export function describe(job: Job): string {
   switch (job.status) {
     case 'working':
       return `${job.id} is working on: ${job.title}.`;
     case 'permission':
-      return `${job.id} is waiting for a yes or no. It wants to ${job.permission?.summary ?? 'do something'}.`;
+      return `${job.id} is waiting for a yes or no. It wants to ${job.permission?.summary ?? 'do something'}. (Question ${questionId(job)}.)`;
     case 'question':
-      return `${job.id} asked: ${questionIn(job.lastReply ?? '') ?? job.lastReply}`;
+      return `${job.id} asked: ${questionIn(job.lastReply ?? '') ?? job.lastReply} (Question ${questionId(job)}.)`;
     case 'done':
       return `${job.id} finished. ${job.lastReply ?? ''}`.trim();
     case 'failed':
@@ -100,13 +111,17 @@ async function run(runner: JobRunner, name: string, args: Record<string, unknown
     }
 
     case 'answer': {
+      // Idempotent, because the app may send the same call again: an answer names the question it
+      // answers, and one that doesn't match the job's current question is ignored.
       const answer = String(args.answer ?? '').trim();
       if (!answer) throw new BridgeError('The answer is empty.');
-      const job = args.job ? pick(args.job) : (runner.busy() ?? latest());
-      if (!job) throw new BridgeError('No job is waiting for an answer.');
+      const asked = normalQuestionId(args.question);
+      if (!asked) throw new BridgeError('Say which question this answers: its name, like j1.3, as the job status gave it.');
+      const job = runner.get(asked.slice(0, asked.indexOf('.')));
+      if (questionId(job) !== asked) return { text: `Ignored: question ${asked} is already answered or no longer asked. ${describe(job)}` };
       if (job.status === 'permission') {
         const decision = YES.test(answer) ? 'yes' : NO.test(answer) ? 'no' : undefined;
-        if (!decision) return { text: `${job.id} needs a plain yes or no. It wants to ${job.permission?.summary}.`, isError: true };
+        if (!decision) return { text: `${job.id} needs a plain yes or no. It wants to ${job.permission?.summary}. (Question ${asked}.)`, isError: true };
         runner.answer(decision, job.id);
         const after = await settle(runner, job.id, waits(name, args));
         const told = decision === 'yes' ? `Told ${job.id} yes.` : `Told ${job.id} no.`;
@@ -117,7 +132,7 @@ async function run(runner: JobRunner, name: string, args: Record<string, unknown
         const after = await settle(runner, job.id, waits(name, args));
         return { text: after.status === 'working' ? `Sent your answer to ${job.id}. It's working on it.` : describe(after) };
       }
-      return { text: `${job.id} isn't waiting for an answer. ${describe(job)}`, isError: true };
+      return { text: `Ignored: ${job.id} isn't waiting for an answer. ${describe(job)}` };
     }
 
     default:
