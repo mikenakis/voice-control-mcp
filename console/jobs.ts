@@ -64,14 +64,15 @@ export function questionIn(reply: string): string | undefined {
 }
 
 export function systemPrompt(job: Job): string {
-  const where = job.worktree
-    ? `${job.cwd}, inside a git worktree of ${job.repo} on branch ${job.branch} (made for this job; it is thrown away if the job goes wrong)`
-    : job.addDir
-      ? `${job.addDir} (you start in ${job.cwd}, a scratch folder for jobs; work in ${job.addDir}, and cd there before running commands)`
-      : job.cwd;
+  const folder = job.addDir ?? job.cwd;
+  const where = job.addDir ? `${folder} (you start in ${job.cwd}, a scratch folder for jobs; work in ${folder}, and cd there before running commands)` : folder;
+  const git = job.repo
+    ? `It is in the git repository ${job.repo}${job.branch ? `, on branch ${job.branch}` : ''}. You work directly there, on the current branch: git is how Alex undoes a job, so leave your changes visible to git. Don't rewrite history, switch branches, stash, or discard changes you didn't make.`
+    : `It is not in a git repository, so your changes there can't be undone: be careful with deletes and overwrites.`;
   return [
     `You are job ${job.id}, run by Claude Bridge for Alex, who talks to you by voice from his phone.`,
     `Your working folder is ${where}. Use absolute paths under it for every file you create or change; don't guess paths from session or folder names.`,
+    git,
     `Keep your final reply short and plain: it is read aloud.`,
     `If you need a decision or information from Alex before you can go on, end your reply with a last line that starts with "QUESTION:" followed by the question.`,
   ].join(' ');
@@ -90,6 +91,11 @@ export class JobRunner {
         o.store.update(j, { status: 'failed', permission: undefined, error: 'The bridge restarted during this turn. Send a message to continue the job.' });
       }
     }
+  }
+
+  /** The home folder jobs are relative to. */
+  get home(): string {
+    return this.o.home;
   }
 
   list(): Job[] {
@@ -121,7 +127,7 @@ export class JobRunner {
     this.refuseIfBusy();
     const folder = resolveFolder(p.folder, this.o.home, p.outsideHome);
     const id = this.o.store.nextId(); // taken only if the job starts
-    const place = prepareWorkplace(folder, id, this.o.jobsDir ?? path.join(this.o.home, 'jobs'));
+    const place = prepareWorkplace(folder, this.o.home, this.o.jobsDir ?? path.join(this.o.home, 'jobs'));
     const now = Date.now();
     const job: Job = {
       id,

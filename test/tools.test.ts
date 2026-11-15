@@ -1,0 +1,84 @@
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { test } from 'node:test';
+import { handleMcpHttp, handleRpc, sameSecret } from '../cloud/mcp.ts';
+import { JobRunner } from '../console/jobs.ts';
+import { Store } from '../console/store.ts';
+import { jobId, runTool } from '../console/tools.ts';
+import { TOOLS } from '../shared/protocol.ts';
+import { fakeFactory, tempDir } from './helpers.ts';
+
+function setup() {
+  const home = tempDir();
+  const state = tempDir();
+  const { factory, sessions } = fakeFactory();
+  const runner = new JobRunner({ store: new Store(path.join(state, 'jobs.json')), factory, home, eventsDir: state, permissionHook: () => 'hook', hasTranscript: () => true });
+  const call = (name: string, args: Record<string, unknown> = {}) => runTool(runner, name, args);
+  return { runner, sessions, call };
+}
+
+test('jobId understands spoken forms', () => {
+  assert.equal(jobId('3'), 'j3');
+  assert.equal(jobId('J3'), 'j3');
+  assert.equal(jobId('job 12'), 'j12');
+  assert.equal(jobId(undefined), undefined);
+});
+
+test('a whole voice flow: start, waiting, yes, done, follow-up, question, answer', async () => {
+  const { runner, sessions, call } = setup();
+  assert.equal((await call('anything_waiting')).text, 'Nothing needs you. There are no jobs yet.');
+
+  const started = await call('send_to_claude_code', { message: 'tidy my downloads' });
+  assert.equal(started.text, "Started j1 in your home folder. It's working; ask me for its status any time.");
+  assert.match((await call('send_to_claude_code', { message: 'another' })).text, /j1 is still working/);
+
+  const wait = runner.requestPermission('j1', { tool_name: 'Bash', tool_input: { command: 'rm ~/Downloads/old.zip' } });
+  const waiting = await call('anything_waiting');
+  assert.equal(waiting.text, 'j1 is waiting for a yes or no. It wants to run the command: rm ~/Downloads/old.zip.');
+  const unclear = await call('answer', { answer: 'hmm, maybe' });
+  assert.equal(unclear.isError, true);
+  assert.equal((await call('answer', { answer: 'Yes, go ahead' })).text, "Told j1 yes. It's carrying on.");
+  assert.deepEqual(await wait.decision, { behavior: 'allow' });
+
+  sessions[0].stop('Removed one old file.');
+  assert.equal((await call('get_job_status')).text, 'j1 finished. Removed one old file.');
+  assert.match((await call('answer', { answer: 'yes' })).text, /isn't waiting for an answer/);
+
+  assert.equal((await call('send_to_claude_code', { message: 'and the desktop', job: '1' })).text, "Sent to j1. It's working on it.");
+  sessions[0].stop('Which folder on the desktop?\nQUESTION: The screenshots folder or all of it?');
+  assert.equal((await call('anything_waiting')).text, 'j1 asked: The screenshots folder or all of it?');
+  assert.equal((await call('answer', { answer: 'just the screenshots' })).text, "Sent your answer to j1. It's working on it.");
+  assert.deepEqual(sessions[0].typed, ['and the desktop', 'just the screenshots']);
+});
+
+test('get_job_status waits for the job to finish', async () => {
+  const { sessions, call } = setup();
+  await call('send_to_claude_code', { message: 'quick one' });
+  setTimeout(() => sessions[0].stop('Done quickly.'), 300);
+  const t0 = Date.now();
+  assert.equal((await call('get_job_status', { wait_seconds: 5 })).text, 'j1 finished. Done quickly.');
+  assert.ok(Date.now() - t0 < 2000);
+});
+
+test('errors are spoken, not thrown', async () => {
+  const { call } = setup();
+  assert.deepEqual(await call('get_job_status', { job: 'j9' }), { text: 'There is no job j9.', isError: true });
+  assert.equal((await call('send_to_claude_code', { message: 'x', folder: '/etc' })).isError, true);
+});
+
+test('MCP: initialize, tools/list, tools/call, notifications, unknown tool', async () => {
+  const run = async (name: string) => ({ text: `ran ${name}` });
+  const init = (await handleRpc({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } }, run)) as any;
+  assert.equal(init.result.protocolVersion, '2025-06-18');
+  assert.match(init.result.instructions, /Only answer what Alex himself decided/);
+  const list = (await handleRpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, run)) as any;
+  assert.deepEqual(list.result.tools.map((t: { name: string }) => t.name), TOOLS.map((t) => t.name));
+  const callRes = (await handleRpc({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'anything_waiting' } }, run)) as any;
+  assert.deepEqual(callRes.result.content, [{ type: 'text', text: 'ran anything_waiting' }]);
+  assert.equal(await handleRpc({ jsonrpc: '2.0', method: 'notifications/initialized' }, run), null);
+  const bad = (await handleRpc({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'rm_rf' } }, run)) as any;
+  assert.equal(bad.error.code, -32602);
+  const http = await handleMcpHttp(new Request('http://x/mcp', { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) }), run);
+  assert.equal(http.status, 202);
+  assert.ok(sameSecret('abc', 'abc') && !sameSecret('abc', 'abd') && !sameSecret('', ''));
+});

@@ -3,3 +3,6 @@ spike/out/
 spike/long/
 spike/sandbox/
 .claude/settings.local.json
+cloud/.dev.vars
+cloud/.wrangler/
+.wrangler/
