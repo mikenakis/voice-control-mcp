@@ -135,6 +135,17 @@ async function run(runner: JobRunner, name: string, args: Record<string, unknown
       return { text: `Ignored: ${job.id} isn't waiting for an answer. ${describe(job)}` };
     }
 
+    case 'stop_job': {
+      // Idempotent like answer, because the app may send the same call again.
+      const id = jobId(args.job);
+      const job = id ? runner.get(id) : runner.busy();
+      if (!job) return { text: 'No job is running, so there is nothing to stop.' };
+      if (job.status === 'stopped') return { text: `${job.id} is already stopped.` };
+      if (job.status !== 'working' && job.status !== 'permission') return { text: `${job.id} isn't running, so there is nothing to stop. ${describe(job)}` };
+      runner.stop(job.id);
+      return { text: `Stopped ${job.id}. New jobs can start now, and ${job.id} can be continued with a new message.` };
+    }
+
     default:
       return { text: `Unknown tool ${name}.`, isError: true };
   }

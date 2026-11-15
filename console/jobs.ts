@@ -203,6 +203,10 @@ export class JobRunner {
     const job = id ? this.get(id) : this.busy();
     if (!job || !BUSY.has(job.status)) throw new BridgeError(id ? `Job ${id} isn't running.` : 'No job is running.', 409);
     this.o.store.update(job, { status: 'stopped', permission: undefined, lastReply: 'Stopped on request.' });
+    // A permission question it was waiting on is answered no, so its hook doesn't hang on.
+    const waiting = this.pending.get(job.id);
+    this.pending.delete(job.id);
+    waiting?.resolve({ behavior: 'deny', message: 'Alex stopped this job.' });
     if (this.live?.jobId === job.id) this.live.handle.interrupt();
     return job;
   }

@@ -132,3 +132,20 @@ test('checkVersion: first run records, a change gives a notice, the same version
   assert.equal(checkVersion(file, '2.1.330'), undefined);
   assert.equal(checkVersion(file, undefined), undefined);
 });
+
+test('stop_job: stops the running job (answering no to its question), frees the bridge, and is safe to repeat', async () => {
+  const { runner, sessions, call } = setup(() => 0);
+  assert.equal((await call('stop_job')).text, 'No job is running, so there is nothing to stop.');
+  await call('send_to_claude_code', { message: 'something slow' });
+  const wait = runner.requestPermission('j1', { tool_name: 'Bash', tool_input: { command: 'sudo reboot' } });
+  assert.equal((await call('stop_job')).text, 'Stopped j1. New jobs can start now, and j1 can be continued with a new message.');
+  assert.deepEqual(await wait.decision, { behavior: 'deny', message: 'Alex stopped this job.' });
+  assert.equal(sessions[0].interrupted, 1);
+  assert.equal((await call('stop_job', { job: 'j1' })).text, 'j1 is already stopped.');
+  assert.equal(sessions[0].interrupted, 1);
+  sessions[0].stop('Interrupted.'); // the Stop hook after Esc doesn't undo "stopped"
+  assert.equal((await call('get_job_status', { job: 'j1' })).text, 'j1 was stopped.');
+  assert.match((await call('send_to_claude_code', { message: 'something else' })).text, /^Started j2/);
+  sessions.at(-1)!.stop('Done.');
+  assert.match((await call('stop_job', { job: '2' })).text, /^j2 isn't running/);
+});
