@@ -335,6 +335,14 @@ export class JobRunner {
           }
           handle.close();
         },
+        onUndelivered: (why) => {
+          if (this.adopted(job) && BUSY.has(job.status)) {
+            this.o.store.update(job, { status: 'failed', permission: undefined, error: `${why} Send the message again.` });
+          }
+          // [Claude] Close the session, because the message may still sit in its input box, or Claude Code is working on
+          // [Claude] a different one; the next message for the job then resumes it in a new session.
+          handle.close();
+        },
         onExit: (code, tail) => {
           if (this.live?.handle === handle) this.live = undefined;
           if (this.warm?.handle === handle) {

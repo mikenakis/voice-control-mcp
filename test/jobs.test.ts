@@ -160,6 +160,20 @@ test('trust prompt fails the job with instructions', () => {
   assert.match(runner.get('j1').error!, /trust/);
 });
 
+test('an undelivered message fails the job and closes its session; the next message resumes it', () => {
+  const { runner, sessions } = setup();
+  runner.start({ message: 'first' });
+  sessions[0].stop('ok');
+  runner.send('j1', 'more');
+  sessions[0].cb.onUndelivered("Claude Code didn't take the message within 30 s.");
+  assert.equal(runner.get('j1').status, 'failed');
+  assert.equal(runner.get('j1').error, "Claude Code didn't take the message within 30 s. Send the message again.");
+  assert.equal(sessions[0].closed, true);
+  runner.send('j1', 'more');
+  assert.equal(sessions[1].opts.resume, true);
+  assert.equal(sessions[1].opts.prompt, 'more');
+});
+
 test('a restart fails turns that were running', () => {
   const { runner, state } = setup();
   runner.start({ message: 'x' });
@@ -175,6 +189,7 @@ test('claudeArgs: explicit permission mode, remote control, hooks, new vs resume
   assert.deepEqual(a.slice(-4), ['--session-id', 'abc', '--', 'do it']);
   const settings = JSON.parse(a[a.indexOf('--settings') + 1]);
   assert.equal(settings.hooks.PermissionRequest[0].hooks[0].command, 'hook');
+  assert.deepEqual(settings.hooks.SessionStart, settings.hooks.Stop);
   assert.equal(settings.hooks.Stop[0].hooks[0].command, `cat >> '/s/it'\\''s.jsonl'; echo >> '/s/it'\\''s.jsonl'`);
   const d = claudeArgs({ ...base, resume: false, addDir: '/home/m' });
   assert.deepEqual(d.slice(-6), ['--add-dir', '/home/m', '--session-id', 'abc', '--', 'do it']);
