@@ -1,0 +1,76 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { DELIVERY_TIMEOUT_MS, Typist } from '../console/typist.ts';
+
+function setup() {
+  let clock = 0;
+  const keys: string[] = [];
+  const failures: string[] = [];
+  const t = new Typist((k) => keys.push(k), (why) => failures.push(why), () => clock);
+  return { t, keys, failures, advance: (ms: number) => (clock += ms) };
+}
+
+test('typist: waits for SessionStart, types once, presses Enter until UserPromptSubmit', () => {
+  const { t, keys, failures } = setup();
+  t.type('list my\nfiles');
+  t.tick();
+  t.tick();
+  assert.deepEqual(keys, []); // [Claude] Claude Code hasn't started yet
+  t.sessionStarted();
+  t.tick();
+  t.tick();
+  t.tick();
+  t.tick();
+  assert.deepEqual(keys, ['list my files', '\r', '\r', '\r']);
+  t.submitted('list my files');
+  assert.equal(t.busy, false);
+  t.tick();
+  assert.equal(keys.length, 4);
+  assert.deepEqual(failures, []);
+});
+
+test('typist: a prompt that is not the typed message fails the delivery', () => {
+  const { t, failures } = setup();
+  t.sessionStarted();
+  t.type('delete the build folder');
+  t.tick();
+  t.submitted('delete the');
+  assert.equal(t.busy, false);
+  assert.match(failures[0], /received a different message than the one typed: "delete the"/);
+});
+
+test('typist: a prompt before the message is typed (phone, command line) is not taken as the message', () => {
+  const { t, failures } = setup();
+  t.type('hello');
+  t.submitted('from the phone');
+  assert.equal(t.busy, true);
+  assert.deepEqual(failures, []);
+});
+
+test('typist: gives up after the time limit, whether or not Claude Code started', () => {
+  const late = setup();
+  late.t.sessionStarted();
+  late.t.type('hello');
+  late.t.tick();
+  late.advance(DELIVERY_TIMEOUT_MS + 1);
+  late.t.tick();
+  assert.equal(late.t.busy, false);
+  assert.match(late.failures[0], /didn't take the message within 30 s/);
+
+  const never = setup();
+  never.t.type('hello');
+  never.advance(DELIVERY_TIMEOUT_MS + 1);
+  never.t.tick();
+  assert.match(never.failures[0], /didn't finish starting within 30 s/);
+  assert.deepEqual(never.keys, []);
+});
+
+test('typist: cancel drops the message', () => {
+  const { t, keys } = setup();
+  t.sessionStarted();
+  t.type('hello');
+  t.cancel();
+  t.tick();
+  assert.deepEqual(keys, []);
+  assert.equal(t.busy, false);
+});

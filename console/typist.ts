@@ -1,0 +1,86 @@
+// [Claude] Types messages into a live Claude Code session and makes sure Claude Code takes each one.
+// [Claude] Hook events tell when typing works and when a message was taken; the screen is never read for that.
+// [Claude] Findings this relies on (2026-11-15, 20 runs in auto mode with Remote Control):
+// [Claude] - Text typed once the SessionStart hook has fired lands whole in the input box.
+// [Claude] - Enter is ignored for about 5 s after SessionStart, while Remote Control connects, so Enter is pressed
+// [Claude]   again every 200 ms until the UserPromptSubmit hook fires (23 to 27 Enters when typed at SessionStart).
+// [Claude] - The prompt in UserPromptSubmit is exactly the typed text, so comparing the two catches a garbled message.
+
+/** [Claude] How long a message may take from type() until Claude Code takes it. */
+export const DELIVERY_TIMEOUT_MS = 30_000;
+/** [Claude] How often Enter is pressed until Claude Code takes the message. */
+export const ENTER_INTERVAL_MS = 200;
+
+interface Outgoing {
+  text: string;
+  deadline: number;
+  typed: boolean;
+}
+
+export class Typist {
+  private started = false;
+  private outbox: Outgoing[] = [];
+  private key: (k: string) => void;
+  private onFail: (why: string) => void;
+  private now: () => number;
+
+  constructor(key: (k: string) => void, onFail: (why: string) => void, now: () => number = Date.now) {
+    this.key = key;
+    this.onFail = onFail;
+    this.now = now;
+  }
+
+  /** [Claude] Whether a message is still waiting to be taken (the owner then calls tick() every ENTER_INTERVAL_MS). */
+  get busy(): boolean {
+    return this.outbox.length > 0;
+  }
+
+  /** [Claude] Queues a message; newlines become spaces, because the TUI takes a typed newline as Enter. */
+  type(text: string) {
+    this.outbox.push({ text: text.replace(/\r?\n/g, ' '), deadline: this.now() + DELIVERY_TIMEOUT_MS, typed: false });
+  }
+
+  /** [Claude] Called for the SessionStart hook. */
+  sessionStarted() {
+    this.started = true;
+  }
+
+  /** [Claude] Called for the UserPromptSubmit hook; a prompt that isn't the typed message fails the delivery. */
+  submitted(prompt: string | undefined) {
+    const next = this.outbox[0];
+    if (!next?.typed) return; // [Claude] a prompt typed on the phone, or the one given on the command line
+    this.outbox.shift();
+    if ((prompt ?? '').trim() !== next.text.trim()) {
+      this.fail(`Claude Code received a different message than the one typed: "${String(prompt ?? '').slice(0, 200)}".`);
+    }
+  }
+
+  /** [Claude] Types the next message, or presses Enter again, or gives up once the deadline has passed. */
+  tick() {
+    const next = this.outbox[0];
+    if (!next) return;
+    if (this.now() > next.deadline) {
+      this.fail(next.typed
+        ? `Claude Code didn't take the message within ${DELIVERY_TIMEOUT_MS / 1000} s.`
+        : `Claude Code didn't finish starting within ${DELIVERY_TIMEOUT_MS / 1000} s.`);
+      return;
+    }
+    if (!this.started) return;
+    // [Claude] Press the first Enter one tick after the text, because the TUI takes an Enter that arrives with the
+    // [Claude] text as a pasted newline.
+    if (!next.typed) {
+      this.key(next.text);
+      next.typed = true;
+    } else this.key('\r');
+  }
+
+  /** [Claude] Drops every message not yet taken (the turn is interrupted, or the session ends). */
+  cancel() {
+    this.outbox = [];
+  }
+
+  private fail(why: string) {
+    this.outbox = [];
+    this.onFail(why);
+  }
+}

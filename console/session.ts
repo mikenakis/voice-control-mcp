@@ -5,6 +5,7 @@
 //   (a turn ends; carries last_assistant_message). They append JSON lines to an events file we tail.
 // - A PermissionRequest hook asks the daemon. The normal dialog stays open meanwhile (phone, terminal);
 //   if it is answered there first, Claude Code cancels the hook.
+// [Claude] - Typed messages wait for the SessionStart hook and are confirmed by UserPromptSubmit (typist.ts).
 // - --permission-mode is explicit, so jobs don't depend on the user's default. Jobs run in auto mode,
 //   as Alex does; ask rules still reach the PermissionRequest hook there (checked 2026-11-15).
 
@@ -12,6 +13,7 @@ import { type ChildProcess, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { ENTER_INTERVAL_MS, Typist } from './typist.ts';
 
 const PTY = path.join(import.meta.dirname, 'pty.py');
 const CLAUDE = [path.join(os.homedir(), '.local/bin/claude')].find((p) => fs.existsSync(p)) ?? 'claude';
@@ -46,6 +48,7 @@ export interface SessionOptions {
 export interface SessionCallbacks {
   onEvent(e: HookEvent): void;
   onTrustPrompt(): void; // Claude Code asks whether to trust the folder: the bridge doesn't answer that
+  onUndelivered(why: string): void; // [Claude] a typed message wasn't taken, or arrived different
   onExit(code: number | null, screenTail: string): void;
 }
 
@@ -73,6 +76,7 @@ export function claudeArgs(o: SessionOptions): string[] {
   const log = [{ hooks: [{ type: 'command', command: append }] }];
   const settings = {
     hooks: {
+      SessionStart: log,
       UserPromptSubmit: log,
       Notification: log,
       Stop: log,
@@ -115,13 +119,18 @@ export class PtySession implements SessionHandle {
   private timer: NodeJS.Timeout;
   private trustSeen = false;
   private exited = false;
-  private ready = false; // the input prompt has been shown: typing works
-  private queued: string[] = [];
+  private typist: Typist;
+  private typing?: NodeJS.Timeout;
+  private eventsFile: string;
+  private cb: SessionCallbacks;
 
   constructor(o: SessionOptions, cb: SessionCallbacks) {
     fs.mkdirSync(path.dirname(o.eventsFile), { recursive: true });
     if (!fs.existsSync(o.eventsFile)) fs.writeFileSync(o.eventsFile, '');
     this.offset = fs.statSync(o.eventsFile).size;
+    this.eventsFile = o.eventsFile;
+    this.cb = cb;
+    this.typist = new Typist((k) => this.key(k), (why) => cb.onUndelivered(why));
 
     this.proc = spawn('python3', ['-I', PTY, CLAUDE, ...claudeArgs(o)], { cwd: o.cwd, env: jobEnv(process.env), stdio: ['pipe', 'pipe', 'pipe'] });
     const keep = (d: Buffer) => {
@@ -131,20 +140,15 @@ export class PtySession implements SessionHandle {
         this.trustSeen = true;
         cb.onTrustPrompt();
       }
-      if (!this.ready && /\?forshortcuts/.test(flat)) {
-        this.ready = true;
-        // Messages typed before the prompt was ready (a warm session adopted early), one at a time.
-        this.queued.forEach((t, i) => setTimeout(() => this.typeNow(t), 200 + i * 1000));
-        this.queued = [];
-      }
     };
     this.proc.stdout!.on('data', keep);
     this.proc.stderr!.on('data', keep);
-    this.timer = setInterval(() => this.poll(o.eventsFile, cb), 300);
+    this.timer = setInterval(() => this.poll(), 300);
     this.proc.on('exit', (code) => {
       this.exited = true;
       clearInterval(this.timer);
-      this.poll(o.eventsFile, cb);
+      this.stopTyping();
+      this.poll();
       cb.onExit(code, this.screenText().slice(-600));
     });
   }
@@ -153,7 +157,8 @@ export class PtySession implements SessionHandle {
     return !this.exited;
   }
 
-  private poll(file: string, cb: SessionCallbacks) {
+  private poll() {
+    const file = this.eventsFile;
     let size: number;
     try {
       size = fs.statSync(file).size;
@@ -171,11 +176,15 @@ export class PtySession implements SessionHandle {
     this.offset += Buffer.byteLength(text.slice(0, end + 1));
     for (const line of text.slice(0, end).split('\n')) {
       if (!line.trim()) continue;
+      let e: HookEvent;
       try {
-        cb.onEvent(JSON.parse(line) as HookEvent);
+        e = JSON.parse(line) as HookEvent;
       } catch {
-        // not one JSON line: skip it
+        continue; // not one JSON line: skip it
       }
+      if (e.hook_event_name === 'SessionStart') this.typist.sessionStarted();
+      this.cb.onEvent(e);
+      if (e.hook_event_name === 'UserPromptSubmit') this.typist.submitted(e.prompt);
     }
   }
 
@@ -192,27 +201,37 @@ export class PtySession implements SessionHandle {
     if (!this.exited) this.proc.stdin!.write(k);
   }
 
-  /** Type a message and press Enter; held until the input prompt is ready. */
+  /** [Claude] Types a message and presses Enter until Claude Code takes it (typist.ts). */
   type(text: string) {
-    if (this.ready) this.typeNow(text);
-    else this.queued.push(text);
+    if (this.exited) return;
+    this.typist.type(text);
+    // [Claude] Read the events file before each keystroke, so that Enter stops as soon as UserPromptSubmit is written.
+    this.typing ??= setInterval(() => {
+      this.poll();
+      this.typist.tick();
+      if (!this.typist.busy) this.stopTyping();
+    }, ENTER_INTERVAL_MS);
   }
 
-  /** Enter goes separately, or the TUI takes it as a pasted newline. */
-  private typeNow(text: string) {
-    this.key(text.replace(/\r?\n/g, ' '));
-    setTimeout(() => this.key('\r'), 300);
+  private stopTyping() {
+    clearInterval(this.typing);
+    this.typing = undefined;
+    this.typist.cancel();
   }
 
   /** Esc, like in the terminal: interrupts the turn; the session stays open. */
   interrupt() {
+    this.stopTyping();
     this.key('\x1b');
   }
 
   /** End the session: /exit, then SIGTERM if it is still there after 5 s. */
   close() {
     if (this.exited) return;
-    this.typeNow('/exit');
+    this.stopTyping();
+    // [Claude] Press Enter separately, because the TUI takes an Enter that arrives with the text as a pasted newline.
+    this.key('/exit');
+    setTimeout(() => this.key('\r'), 300);
     setTimeout(() => {
       if (!this.exited) this.proc.kill('SIGTERM');
     }, 5000).unref();
