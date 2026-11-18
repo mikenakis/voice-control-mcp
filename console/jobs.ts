@@ -8,7 +8,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { BridgeError } from './errors.ts';
 import { prepareWorkplace, resolveFolder } from './folders.ts';
-import type { HookEvent, PermissionRules, SessionFactory, SessionHandle } from './session.ts';
+import { START_TIMEOUT_MS, type HookEvent, type PermissionRules, type SessionFactory, type SessionHandle } from './session.ts';
 import type { Job, Store } from './store.ts';
 
 export type Decision = { behavior: 'allow' } | { behavior: 'deny'; message: string };
@@ -24,6 +24,8 @@ export interface RunnerOptions {
   factory: SessionFactory;
   home: string;
   eventsDir: string;
+  /** [Claude] Where each job's terminal output is kept, one file per job (`<id>.log`). */
+  screensDir: string;
   /** Where jobs outside repositories start (default ~/jobs; trusted once in Claude Code). */
   jobsDir?: string;
   /** The shell command a job's PermissionRequest hook runs. */
@@ -318,6 +320,7 @@ export class JobRunner {
         resume,
         prompt,
         eventsFile: path.join(this.o.eventsDir, `${job.id}.jsonl`),
+        screenFile: path.join(this.o.screensDir, `${job.id}.log`),
         permissionHook: this.o.permissionHook(job.id),
         homeGuard: this.o.homeGuard?.(job.id),
         permissions: this.o.permissions?.(),
@@ -333,6 +336,23 @@ export class JobRunner {
           } else {
             this.warmPausedUntil = Date.now() + 10 * 60_000; // a warm session can't start there: don't retry soon
           }
+          handle.close();
+        },
+        onNoStart: (screenTail) => {
+          const file = path.join(this.o.screensDir, `${job.id}.log`);
+          if (this.adopted(job)) {
+            if (BUSY.has(job.status)) {
+              this.o.store.update(job, {
+                status: 'failed',
+                permission: undefined,
+                error: `Claude Code didn't start within ${START_TIMEOUT_MS / 1000} s, probably because it asks something in its terminal. Its screen is in ${file}. Last screen: ${screenTail.trim().slice(-600)}`,
+              });
+            }
+          } else {
+            this.warmPausedUntil = Date.now() + 10 * 60_000; // [Claude] a warm session can't start: don't retry soon
+          }
+          // [Claude] Close the session, because nobody can answer the question in its terminal; the next message for
+          // [Claude] the job starts it again.
           handle.close();
         },
         onUndelivered: (why) => {

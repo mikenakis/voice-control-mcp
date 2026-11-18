@@ -139,6 +139,7 @@ export async function startDaemon(
     factory: opts.factory ?? ptySessionFactory,
     home: opts.home ?? os.homedir(),
     eventsDir: path.join(p.stateDir, 'events'),
+    screensDir: path.join(p.stateDir, 'screens'),
     // exec: when Claude Code cancels the hook, the signal reaches the hook itself, not just a shell around it.
     // Safeguards (build step 6): read at each job start, so an edit applies to the next job.
     permissions: () => (opts.permissions ?? loadPermissions)(),

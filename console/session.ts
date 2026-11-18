@@ -6,6 +6,8 @@
 // - A PermissionRequest hook asks the daemon. The normal dialog stays open meanwhile (phone, terminal);
 //   if it is answered there first, Claude Code cancels the hook.
 // [Claude] - Typed messages wait for the SessionStart hook and are confirmed by UserPromptSubmit (typist.ts).
+// [Claude] - A session whose SessionStart hook doesn't fire within START_TIMEOUT_MS is reported (onNoStart), because
+// [Claude]   it is waiting on a question in its terminal; the terminal output of each job goes to its screen file.
 // - --permission-mode is explicit, so jobs don't depend on the user's default. Jobs run in auto mode,
 //   as Alex does; ask rules still reach the PermissionRequest hook there (checked 2026-11-15).
 
@@ -19,6 +21,17 @@ const PTY = path.join(import.meta.dirname, 'pty.py');
 const CLAUDE = [path.join(os.homedir(), '.local/bin/claude')].find((p) => fs.existsSync(p)) ?? 'claude';
 /** A PermissionRequest hook waits for Alex; this is only an upper bound (24 h). */
 export const PERMISSION_HOOK_TIMEOUT_S = 86400;
+/**
+ * [Claude] How long Claude Code may take to reach the SessionStart hook.
+ * [Claude] It takes about 5 s on Orion; a session that takes longer is almost always waiting on a question in its
+ * [Claude] terminal, which nobody sees (j31 on 2026-11-17: the "Adding a new directory" question of Claude Code 2.1.326).
+ */
+export const START_TIMEOUT_MS = 60_000;
+/**
+ * [Claude] The size at which a screen file stops growing.
+ * [Claude] The TUI repaints its spinner many times a second, so a job that runs for hours would otherwise fill the disk.
+ */
+export const SCREEN_FILE_MAX_BYTES = 20_000_000;
 
 export interface HookEvent {
   hook_event_name: string;
@@ -33,11 +46,13 @@ export interface SessionOptions {
   jobId: string;
   name: string; // Remote Control name, e.g. "j3: fix the login bug"
   cwd: string;
-  addDir?: string; // passed as --add-dir
+  addDir?: string; // [Claude] passed as permissions.additionalDirectories in --settings (see claudeArgs)
   sessionId: string;
   resume: boolean; // continue an existing Claude Code session
   prompt: string;
   eventsFile: string;
+  screenFile: string; // [Claude] everything the terminal shows is appended here, escape codes included
+  startTimeoutMs?: number; // [Claude] how long to wait for the SessionStart hook (default START_TIMEOUT_MS)
   permissionHook: string; // shell command for the PermissionRequest hook
   homeGuard?: string; // shell command for the PreToolUse hook that saves home files before edits
   permissions?: PermissionRules; // allow / ask / deny rules for the job (deploy/job-permissions.json)
@@ -49,6 +64,7 @@ export interface SessionCallbacks {
   onEvent(e: HookEvent): void;
   onTrustPrompt(): void; // Claude Code asks whether to trust the folder: the bridge doesn't answer that
   onUndelivered(why: string): void; // [Claude] a typed message wasn't taken, or arrived different
+  onNoStart(screenTail: string): void; // [Claude] no SessionStart hook within the start timeout
   onExit(code: number | null, screenTail: string): void;
 }
 
@@ -83,7 +99,10 @@ export function claudeArgs(o: SessionOptions): string[] {
       PermissionRequest: [{ matcher: '*', hooks: [{ type: 'command', command: o.permissionHook, timeout: PERMISSION_HOOK_TIMEOUT_S }] }],
       ...(o.homeGuard ? { PreToolUse: [{ matcher: 'Write|Edit|MultiEdit|NotebookEdit|Bash', hooks: [{ type: 'command', command: o.homeGuard, timeout: 60 }] }] } : {}),
     },
-    ...(o.permissions ? { permissions: o.permissions } : {}),
+    // [Claude] Give the extra folder through the settings, because since Claude Code 2.1.326 --add-dir asks in the
+    // [Claude] terminal whether to trust the folder, and for the home folder the answer holds for one session only.
+    // [Claude] Alex chose this on 2026-11-18.
+    ...(o.permissions || o.addDir ? { permissions: { ...o.permissions, ...(o.addDir ? { additionalDirectories: [o.addDir] } : {}) } } : {}),
   };
   const args = [
     '--remote-control', o.name,
@@ -91,7 +110,6 @@ export function claudeArgs(o: SessionOptions): string[] {
     '--settings', JSON.stringify(settings),
     '--append-system-prompt', o.appendSystemPrompt,
   ];
-  if (o.addDir) args.push('--add-dir', o.addDir);
   args.push(o.resume ? '--resume' : '--session-id', o.sessionId);
   if (o.prompt) args.push('--', o.prompt.replace(/\r?\n/g, ' '));
   return args;
@@ -123,6 +141,9 @@ export class PtySession implements SessionHandle {
   private typing?: NodeJS.Timeout;
   private eventsFile: string;
   private cb: SessionCallbacks;
+  private screenFd?: number;
+  private screenBytes: number;
+  private startTimer?: NodeJS.Timeout;
 
   constructor(o: SessionOptions, cb: SessionCallbacks) {
     fs.mkdirSync(path.dirname(o.eventsFile), { recursive: true });
@@ -132,8 +153,19 @@ export class PtySession implements SessionHandle {
     this.cb = cb;
     this.typist = new Typist((k) => this.key(k), (why) => cb.onUndelivered(why));
 
+    // [Claude] Append to the screen file, because a job that is continued later (--resume) starts a new process.
+    fs.mkdirSync(path.dirname(o.screenFile), { recursive: true });
+    this.screenFd = fs.openSync(o.screenFile, 'a', 0o600);
+    this.screenBytes = fs.fstatSync(this.screenFd).size;
+    this.writeScreenFile(`\r\n=== ${new Date().toISOString()} ${o.resume ? 'resumed' : 'started'} ${o.name} ===\r\n`);
+
     this.proc = spawn('python3', ['-I', PTY, CLAUDE, ...claudeArgs(o)], { cwd: o.cwd, env: jobEnv(process.env), stdio: ['pipe', 'pipe', 'pipe'] });
+    this.startTimer = setTimeout(() => {
+      this.startTimer = undefined;
+      if (!this.exited) cb.onNoStart(this.screenText().slice(-1500));
+    }, o.startTimeoutMs ?? START_TIMEOUT_MS);
     const keep = (d: Buffer) => {
+      this.writeScreenFile(d);
       this.screen = (this.screen + d.toString()).slice(-20000);
       const flat = flatText(this.screen);
       if (!this.trustSeen && /trustthisfolder/i.test(flat)) {
@@ -147,14 +179,27 @@ export class PtySession implements SessionHandle {
     this.proc.on('exit', (code) => {
       this.exited = true;
       clearInterval(this.timer);
+      clearTimeout(this.startTimer);
       this.stopTyping();
       this.poll();
+      this.writeScreenFile(`\r\n=== ${new Date().toISOString()} exited (code ${code}) ===\r\n`);
+      fs.closeSync(this.screenFd!);
+      // [Claude] Forget the closed file, because output still buffered in the pipe can arrive after 'exit'.
+      this.screenFd = undefined;
       cb.onExit(code, this.screenText().slice(-600));
     });
   }
 
   get alive() {
     return !this.exited;
+  }
+
+  private writeScreenFile(data: Buffer | string) {
+    if (this.screenFd === undefined || this.screenBytes >= SCREEN_FILE_MAX_BYTES) return;
+    const bytes = typeof data === 'string' ? Buffer.from(data) : data;
+    fs.writeSync(this.screenFd, bytes);
+    this.screenBytes += bytes.length;
+    if (this.screenBytes >= SCREEN_FILE_MAX_BYTES) fs.writeSync(this.screenFd, `\r\n=== screen file full (${SCREEN_FILE_MAX_BYTES} bytes): nothing more is written ===\r\n`);
   }
 
   private poll() {
@@ -182,7 +227,11 @@ export class PtySession implements SessionHandle {
       } catch {
         continue; // not one JSON line: skip it
       }
-      if (e.hook_event_name === 'SessionStart') this.typist.sessionStarted();
+      if (e.hook_event_name === 'SessionStart') {
+        clearTimeout(this.startTimer);
+        this.startTimer = undefined;
+        this.typist.sessionStarted();
+      }
       this.cb.onEvent(e);
       if (e.hook_event_name === 'UserPromptSubmit') this.typist.submitted(e.prompt);
     }

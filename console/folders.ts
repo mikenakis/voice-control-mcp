@@ -43,7 +43,7 @@ export function repoRoot(folder: string): string | null {
 
 export interface Workplace {
   cwd: string; // where Claude Code runs
-  addDir?: string; // a folder given to the session with --add-dir (when Claude Code runs in ~/jobs)
+  addDir?: string; // [Claude] a folder given to the session as an additional directory (when Claude Code runs in ~/jobs)
   repo?: string; // the git repository the folder is in, if any
   branch?: string; // its branch when the job started
   startCommit?: string; // its commit when the job started: where an undo goes back to
@@ -63,7 +63,8 @@ function gitOrNothing(cwd: string, args: string[]): string | undefined {
  * - In a project repository (any repository other than the home folder's own): Claude Code runs in the
  *   folder itself. The repository must be trusted in Claude Code once; its subfolders inherit that.
  * - Anywhere else, home included: Claude Code runs in `jobsDir` (~/jobs, trusted once) with the folder
- *   added by --add-dir. Claude Code never saves trust for the home folder ("home trust is
+ * [Claude]   added as an additional directory (claudeArgs in session.ts says how).
+ *   Claude Code never saves trust for the home folder ("home trust is
  *   session-only"), and the home config repository covers every folder under home that isn't a project.
  */
 export function prepareWorkplace(folder: string, home: string, jobsDir: string): Workplace {
