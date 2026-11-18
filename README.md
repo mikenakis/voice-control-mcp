@@ -2,6 +2,7 @@
 
 Voice Claude driving Claude Code on Orion through a Cloudflare relay. The design, decisions and
 build plan live in the Claude Doc "Claude Bridge"; `spike/FINDINGS.md` holds the build step 1 results.
+Designation: claude-first. Claude commits and pushes changes here without asking.
 
 ## Console part (build step 2)
 
