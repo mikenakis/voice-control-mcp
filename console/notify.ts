@@ -43,13 +43,27 @@ export function ensureTopic(file: string): string {
  */
 export function ntfyNotifier(topic: string, log: (m: string) => void, post: typeof fetch = fetch): Notifier {
   return (n) => {
-    const body = n.message.slice(0, 1000);
+    const body = truncateUtf8(n.message, MAX_BODY_BYTES);
     post(`${NTFY_SERVER}/${topic}`, { method: 'POST', body, headers: { Title: asciiHeader(n.title), Priority: String(n.priority) } })
       .then((r) => {
         if (!r.ok) log(`ntfy refused "${n.title}": HTTP ${r.status}`);
       })
       .catch((e: Error) => log(`ntfy could not send "${n.title}": ${e.message}`));
   };
+}
+
+// [Claude] ntfy delivers a body longer than 4,096 bytes as an attached file instead of as text, so the body is cut to that
+// [Claude] many bytes.
+const MAX_BODY_BYTES = 4096;
+
+/** [Claude] Returns the longest start of `s` whose UTF-8 encoding fits in `maxBytes`, without splitting a character. */
+export function truncateUtf8(s: string, maxBytes: number): string {
+  const bytes = Buffer.from(s, 'utf8');
+  if (bytes.length <= maxBytes) return s;
+  let end = maxBytes;
+  // [Claude] Back off over continuation bytes (10xxxxxx), so that the cut falls at the start of a character.
+  while (end > 0 && (bytes[end] & 0xc0) === 0x80) end--;
+  return bytes.subarray(0, end).toString('utf8');
 }
 
 /** [Claude] A header value as ASCII, because fetch refuses other characters in headers. */
