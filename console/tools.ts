@@ -3,8 +3,8 @@
 
 import { type ToolResult, toolWaitSeconds } from '../shared/protocol.ts';
 import { BridgeError } from './errors.ts';
-import { type JobRunner, questionIn } from './jobs.ts';
-import type { Job } from './store.ts';
+import { type JobRunner, latestStep, questionIn } from './jobs.ts';
+import type { Job, ProgressStep } from './store.ts';
 
 /** "3", "j3", "J3", "job 3" → "j3". */
 export function jobId(raw: unknown): string | undefined {
@@ -39,18 +39,69 @@ export function spokenDuration(ms: number): string {
   return rest ? `${count(hours, 'hour')} and ${count(rest, 'minute')}` : count(hours, 'hour');
 }
 
-/** [Claude] The latest progress note of a working job and how long ago it last showed signs of life. */
-export function activity(job: Job, now: number): string {
-  const note = job.progress ? ` Latest step: ${job.progress.note.replace(/[.!?]*$/, '')}.` : '';
-  const since = job.activityAt ?? job.updatedAt;
-  return `${note} Last activity ${spokenDuration(now - since)} ago.`;
+/** [Claude] "4", "step 4", 4 → 4; anything else → undefined. */
+export function stepNumber(raw: unknown): number | undefined {
+  const m = String(raw ?? '').trim().match(/^(?:step\s*)?(\d+)$/i);
+  return m ? Number(m[1]) : undefined;
 }
 
-/** One job, spoken. */
-export function describe(job: Job, now = Date.now()): string {
+/**
+ * [Claude] The steps of a working job that voice Claude has not heard yet: every note after step `after`, and the
+ * [Claude] latest automatic step if it is newer than those notes.
+ * [Claude] An automatic step older than the latest note is left out, because a later note already says more.
+ * [Claude] Without `after`, only the latest step.
+ */
+export function newSteps(job: Job, after?: number): ProgressStep[] {
+  if (after === undefined) {
+    const step = latestStep(job);
+    return step ? [step] : [];
+  }
+  const notes = (job.notes ?? []).filter((s) => s.n > after);
+  const auto = job.autoStep;
+  const fresh = auto && auto.n > after && auto.n > (notes.at(-1)?.n ?? 0) ? [auto] : [];
+  return [...notes, ...fresh];
+}
+
+/** [Claude] Whether a working job gave a bridge-progress note after step `after`. */
+function hasNewNote(job: Job, after: number | undefined): boolean {
+  return after !== undefined && (job.notes ?? []).some((s) => s.n > after);
+}
+
+/** [Claude] A step as a spoken sentence: "reading jobs.ts" → "Reading jobs.ts." */
+function sentence(note: string): string {
+  const bare = note.replace(/[.!?]*$/, '');
+  return `${bare.charAt(0).toUpperCase()}${bare.slice(1)}.`;
+}
+
+/** [Claude] The steps voice Claude has not heard, as spoken sentences, or an empty string. */
+function spokenSteps(job: Job, after?: number): string {
+  const steps = newSteps(job, after);
+  if (!steps.length) return '';
+  return ` ${steps.length === 1 ? 'Latest step' : 'New steps'}: ${steps.map((s) => sentence(s.note)).join(' ')}`;
+}
+
+/**
+ * [Claude] The name of the latest step, like "(Heard up to step 7.)", which voice Claude passes back as `after`;
+ * [Claude] empty while the job has no steps.
+ */
+function heardMarker(job: Job): string {
+  return job.lastStep ? ` (Heard up to step ${job.lastStep}.)` : '';
+}
+
+/**
+ * [Claude] The steps of a working job that voice Claude has not heard (after step `after`), and how long ago it last
+ * [Claude] showed signs of life.
+ */
+export function activity(job: Job, now: number, after?: number): string {
+  const since = job.activityAt ?? job.updatedAt;
+  return `${spokenSteps(job, after)} Last activity ${spokenDuration(now - since)} ago.${heardMarker(job)}`;
+}
+
+/** One job, spoken; for a working job, only the steps after step `after` (default: only the latest step). */
+export function describe(job: Job, now = Date.now(), after?: number): string {
   switch (job.status) {
     case 'working':
-      return `${job.id} is working on: ${job.title}.${activity(job, now)}`;
+      return `${job.id} is working on: ${job.title}.${activity(job, now, after)}`;
     case 'permission':
       return `${job.id} is waiting for a yes or no. It wants to ${job.permission?.summary ?? 'do something'}. (Question ${questionId(job)}.)`;
     case 'question':
@@ -69,11 +120,15 @@ const NO = /^(no|nope|nah|deny|don'?t|do not|stop|cancel)\b/i;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** Wait while the job works, up to `seconds`; then the job as it is. */
-async function settle(runner: JobRunner, id: string, seconds: number): Promise<Job> {
+/**
+ * Wait while the job works, up to `seconds`; then the job as it is.
+ * [Claude] A bridge-progress note after step `after` ends the wait too, so that voice Claude reads it out as it comes;
+ * [Claude] an automatic step does not, so that voice Claude hears at most one of those per wait.
+ */
+async function settle(runner: JobRunner, id: string, seconds: number, after?: number): Promise<Job> {
   const until = Date.now() + seconds * 1000;
   let job = runner.get(id);
-  while (job.status === 'working' && Date.now() < until) {
+  while (job.status === 'working' && Date.now() < until && !hasNewNote(job, after)) {
     await sleep(250);
     job = runner.get(id);
   }
@@ -105,17 +160,21 @@ async function run(runner: JobRunner, name: string, args: Record<string, unknown
       const message = String(args.message ?? '');
       const wait = waits(name, args);
       if (args.job) {
-        const job = await settle(runner, runner.send(jobId(args.job)!, message).id, wait);
-        return { text: job.status === 'working' ? `Sent to ${job.id}. It's working on it.` : describe(job) };
+        const id = jobId(args.job)!;
+        const before = runner.get(id).lastStep ?? 0;
+        const sent = runner.send(id, message);
+        const job = await settle(runner, sent.id, wait, before);
+        return { text: job.status === 'working' ? `Sent to ${job.id}. It's working on it.${spokenSteps(job, before)}${heardMarker(job)}` : describe(job) };
       }
       const started = runner.start({ message, folder: args.folder ? String(args.folder) : undefined });
-      const job = await settle(runner, started.id, wait);
-      return { text: job.status === 'working' ? `Started ${job.id} in ${where(job, runner.home)}. It's still working.` : describe(job) };
+      const job = await settle(runner, started.id, wait, 0);
+      return { text: job.status === 'working' ? `Started ${job.id} in ${where(job, runner.home)}. It's still working.${spokenSteps(job, 0)}${heardMarker(job)}` : describe(job) };
     }
 
     case 'get_job_status': {
-      const job = await settle(runner, pick(args.job).id, waits(name, args));
-      return { text: describe(job) };
+      const after = stepNumber(args.after);
+      const job = await settle(runner, pick(args.job).id, waits(name, args), after);
+      return { text: describe(job, Date.now(), after) };
     }
 
     case 'anything_waiting': {
@@ -140,15 +199,18 @@ async function run(runner: JobRunner, name: string, args: Record<string, unknown
       if (job.status === 'permission') {
         const decision = YES.test(answer) ? 'yes' : NO.test(answer) ? 'no' : undefined;
         if (!decision) return { text: `${job.id} needs a plain yes or no. It wants to ${job.permission?.summary}. (Question ${asked}.)`, isError: true };
+        const before = job.lastStep ?? 0;
         runner.answer(decision, job.id);
-        const after = await settle(runner, job.id, waits(name, args));
+        const after = await settle(runner, job.id, waits(name, args), before);
         const told = decision === 'yes' ? `Told ${job.id} yes.` : `Told ${job.id} no.`;
-        return { text: after.status === 'working' ? `${told} ${decision === 'yes' ? "It's carrying on." : "It won't do that."}` : `${told} ${describe(after)}` };
+        const carrying = `${told} ${decision === 'yes' ? "It's carrying on." : "It won't do that."}${spokenSteps(after, before)}${heardMarker(after)}`;
+        return { text: after.status === 'working' ? carrying : `${told} ${describe(after)}` };
       }
       if (job.status === 'question') {
+        const before = job.lastStep ?? 0;
         runner.send(job.id, answer);
-        const after = await settle(runner, job.id, waits(name, args));
-        return { text: after.status === 'working' ? `Sent your answer to ${job.id}. It's working on it.` : describe(after) };
+        const after = await settle(runner, job.id, waits(name, args), before);
+        return { text: after.status === 'working' ? `Sent your answer to ${job.id}. It's working on it.${spokenSteps(after, before)}${heardMarker(after)}` : describe(after) };
       }
       return { text: `Ignored: ${job.id} isn't waiting for an answer. ${describe(job)}` };
     }

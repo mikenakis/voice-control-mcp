@@ -18,9 +18,16 @@ export interface PermissionAsk {
   askedAt: number;
 }
 
-export interface ProgressNote {
+/**
+ * [Claude] One step of a working job, as voice Claude reads it out: a note the job gave with bridge-progress, or a step
+ * [Claude] the bridge derived from a tool call (auto).
+ * [Claude] Steps are numbered across all the turns of a job, so that voice Claude can say which steps it has heard.
+ */
+export interface ProgressStep {
+  n: number;
   note: string;
   at: number;
+  auto?: true;
 }
 
 export interface Job {
@@ -39,7 +46,9 @@ export interface Job {
   error?: string;
   permission?: PermissionAsk;
   asks?: number; // how many times it has asked Alex (a yes or no, or a question): numbers each question
-  progress?: ProgressNote; // [Claude] the latest note the job gave with bridge-progress
+  notes?: ProgressStep[]; // [Claude] the bridge-progress notes of the current turn, oldest first (the last NOTES_KEPT)
+  autoStep?: ProgressStep; // [Claude] the latest step derived from a tool call in the current turn
+  lastStep?: number; // [Claude] the number of the latest step of any kind, counting on across turns
   activityAt?: number; // [Claude] the last sign of life of the job: a turn started, a hook event or a progress note
   createdAt: number;
   updatedAt: number;

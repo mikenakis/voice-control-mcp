@@ -10,7 +10,7 @@ import { BridgeError } from './errors.ts';
 import { prepareWorkplace, resolveFolder } from './folders.ts';
 import { START_TIMEOUT_MS, type HookEvent, type PermissionRules, type SessionFactory, type SessionHandle } from './session.ts';
 import type { Notifier } from './notify.ts';
-import type { Job, Store } from './store.ts';
+import type { Job, ProgressStep, Store } from './store.ts';
 
 export type Decision = { behavior: 'allow' } | { behavior: 'deny'; message: string };
 
@@ -59,7 +59,60 @@ export const STUCK_CHECK_MS = 60_000;
 const BUSY = new Set(['working', 'permission']);
 /** [Claude] The longest progress note kept, because voice Claude reads it aloud. */
 export const PROGRESS_NOTE_MAX_LENGTH = 200;
+/** [Claude] How many bridge-progress notes of a turn are kept; older ones are dropped, so the job file stays small. */
+export const NOTES_KEPT = 20;
 const NO = 'Alex said no.';
+
+/**
+ * [Claude] A step for voice Claude derived from a tool call (a PreToolUse hook event), or undefined for a tool not worth
+ * [Claude] mentioning.
+ * [Claude] It names only a file name, never a path or a command, because it is read aloud, and the command line of
+ * [Claude] Bash is replaced by the one-line description that Claude Code writes for every command.
+ */
+export function autoStepFrom(tool: string, input: unknown): string | undefined {
+  const i = (input ?? {}) as Record<string, unknown>;
+  const text = (v: unknown) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '');
+  const file = (v: unknown) => path.basename(text(v));
+  switch (tool) {
+    case 'Bash':
+      return text(i.description) || 'running a command';
+    case 'Read':
+      return i.file_path ? `reading ${file(i.file_path)}` : undefined;
+    case 'Write':
+      return i.file_path ? `writing ${file(i.file_path)}` : undefined;
+    case 'Edit':
+    case 'MultiEdit':
+    case 'NotebookEdit':
+      return i.file_path || i.notebook_path ? `editing ${file(i.file_path ?? i.notebook_path)}` : undefined;
+    case 'Grep':
+    case 'Glob':
+      return 'searching the files';
+    case 'WebFetch':
+      return 'reading a web page';
+    case 'WebSearch':
+      return 'searching the web';
+    case 'Task':
+    case 'Agent':
+      return text(i.description) ? `a subagent: ${text(i.description)}` : 'starting a subagent';
+    case 'TodoWrite': {
+      // [Claude] Use the item in progress, because Claude Code marks exactly one item of its to-do list in progress
+      // [Claude] and gives it a present-tense form ("Writing the tests") meant for showing while it works.
+      const todos = Array.isArray(i.todos) ? (i.todos as Record<string, unknown>[]) : [];
+      const current = todos.find((t) => t.status === 'in_progress');
+      return current ? text(current.activeForm) || text(current.content) || undefined : undefined;
+    }
+    default:
+      return undefined;
+  }
+}
+
+/** [Claude] The latest step of a job, of either kind, if the current turn has one. */
+export function latestStep(job: Job): ProgressStep | undefined {
+  const note = job.notes?.at(-1);
+  const auto = job.autoStep;
+  if (!note || !auto) return note ?? auto;
+  return note.n > auto.n ? note : auto;
+}
 
 export function hasTranscript(sessionId: string, projectsDir = path.join(os.homedir(), '.claude/projects')): boolean {
   try {
@@ -164,7 +217,8 @@ export class JobRunner {
       const since = job.activityAt ?? job.updatedAt;
       if (now - since < after || this.stuckAlerted.get(job.id) === since) continue;
       this.stuckAlerted.set(job.id, since);
-      const note = job.progress ? ` Latest step: ${job.progress.note}` : '';
+      const step = latestStep(job);
+      const note = step ? ` Latest step: ${step.note}` : '';
       this.o.notify?.({ title: `${job.id} looks stuck`, message: `No activity for ${Math.floor((now - since) / 60_000)} minutes on: ${job.title}.${note}`, priority: 4 });
     }
   }
@@ -358,7 +412,7 @@ export class JobRunner {
   }
 
   private markWorking(job: Job) {
-    this.update(job, { status: 'working', turns: job.turns + 1, error: undefined, permission: undefined, progress: undefined, activityAt: Date.now() });
+    this.update(job, { status: 'working', turns: job.turns + 1, error: undefined, permission: undefined, notes: undefined, autoStep: undefined, activityAt: Date.now() });
   }
 
   /** [Claude] Records a progress note from a running job (the bridge-progress command). */
@@ -368,8 +422,23 @@ export class JobRunner {
     if (!text) throw new BridgeError('The progress note is empty.');
     if (!BUSY.has(job.status)) throw new BridgeError(`Job ${id} isn't running, so it can't report progress.`, 409);
     const now = Date.now();
-    this.update(job, { progress: { note: text.slice(0, PROGRESS_NOTE_MAX_LENGTH), at: now }, activityAt: now });
+    const n = (job.lastStep ?? 0) + 1;
+    const step: ProgressStep = { n, note: text.slice(0, PROGRESS_NOTE_MAX_LENGTH), at: now };
+    this.update(job, { notes: [...(job.notes ?? []), step].slice(-NOTES_KEPT), lastStep: n, activityAt: now });
     return job;
+  }
+
+  /**
+   * [Claude] Records a step derived from a tool call of a running job.
+   * [Claude] A step that repeats the latest automatic step (e.g. several edits of the same file) is not recorded again,
+   * [Claude] so that voice Claude does not hear it twice.
+   */
+  private autoProgress(job: Job, tool: string, input: unknown) {
+    if (!BUSY.has(job.status)) return;
+    const note = autoStepFrom(tool, input)?.slice(0, PROGRESS_NOTE_MAX_LENGTH);
+    if (!note || note === job.autoStep?.note) return;
+    const n = (job.lastStep ?? 0) + 1;
+    this.update(job, { autoStep: { n, note, at: Date.now(), auto: true }, lastStep: n });
   }
 
   private spawn(job: Job, prompt: string, resume: boolean) {
@@ -454,6 +523,9 @@ export class JobRunner {
     switch (e.hook_event_name) {
       case 'UserPromptSubmit': // also when Alex types on the phone or at claude.ai/code
         if (job.status !== 'working') this.markWorking(job);
+        return;
+      case 'PreToolUse':
+        this.autoProgress(job, String(e.tool_name ?? ''), e.tool_input);
         return;
       case 'Stop': {
         if (job.status === 'stopped' || job.status === 'failed') return;

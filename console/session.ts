@@ -3,6 +3,7 @@
 // - Remote Control needs an interactive session; messages are typed in as keystrokes.
 // - Hooks report progress: UserPromptSubmit (a turn starts, also when typed on the phone) and Stop
 //   (a turn ends; carries last_assistant_message). They append JSON lines to an events file we tail.
+// [Claude] - PreToolUse is logged the same way for every tool, so that the job runner can tell what the job is doing.
 // - A PermissionRequest hook asks the daemon. The normal dialog stays open meanwhile (phone, terminal);
 //   if it is answered there first, Claude Code cancels the hook.
 // [Claude] - Typed messages wait for the SessionStart hook and are confirmed by UserPromptSubmit (typist.ts).
@@ -41,6 +42,8 @@ export interface HookEvent {
   last_assistant_message?: string;
   message?: string;
   notification_type?: string;
+  tool_name?: string; // [Claude] PreToolUse
+  tool_input?: unknown; // [Claude] PreToolUse
 }
 
 export interface SessionOptions {
@@ -98,7 +101,11 @@ export function claudeArgs(o: SessionOptions): string[] {
       Notification: log,
       Stop: log,
       PermissionRequest: [{ matcher: '*', hooks: [{ type: 'command', command: o.permissionHook, timeout: PERMISSION_HOOK_TIMEOUT_S }] }],
-      ...(o.homeGuard ? { PreToolUse: [{ matcher: 'Write|Edit|MultiEdit|NotebookEdit|Bash', hooks: [{ type: 'command', command: o.homeGuard, timeout: 60 }] }] } : {}),
+      // [Claude] Log every tool call, because the job runner turns tool calls into steps that voice Claude reads out.
+      PreToolUse: [
+        { matcher: '*', hooks: [{ type: 'command', command: append }] },
+        ...(o.homeGuard ? [{ matcher: 'Write|Edit|MultiEdit|NotebookEdit|Bash', hooks: [{ type: 'command', command: o.homeGuard, timeout: 60 }] }] : []),
+      ],
     },
     // [Claude] Give the extra folder through the settings, because since Claude Code 2.1.326 --add-dir asks in the
     // [Claude] terminal whether to trust the folder, and for the home folder the answer holds for one session only.

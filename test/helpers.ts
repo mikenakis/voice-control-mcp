@@ -48,6 +48,10 @@ export class FakeSession implements SessionHandle {
   stop(reply: string) {
     this.cb.onEvent({ hook_event_name: 'Stop', last_assistant_message: reply });
   }
+  /** [Claude] The PreToolUse hook event of a tool call. */
+  tool(name: string, input: unknown) {
+    this.cb.onEvent({ hook_event_name: 'PreToolUse', tool_name: name, tool_input: input });
+  }
 }
 
 export function fakeFactory(): { factory: SessionFactory; sessions: FakeSession[] } {

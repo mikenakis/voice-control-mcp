@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { handleMcpHttp, handleRpc, sameSecret } from '../cloud/mcp.ts';
 import { JobRunner } from '../console/jobs.ts';
 import { Store } from '../console/store.ts';
-import { describe, jobId, runTool, spokenDuration } from '../console/tools.ts';
+import { describe, jobId, newSteps, runTool, spokenDuration, stepNumber } from '../console/tools.ts';
 import { TOOLS } from '../shared/protocol.ts';
 import { fakeFactory, tempDir } from './helpers.ts';
 
@@ -96,10 +96,56 @@ test('a working job is described with its latest progress note and the time sinc
   const job = runner.start({ message: 'build it' });
   runner.progress('j1', 'Built the parser.');
   const at = job.activityAt!;
-  assert.equal(describe(job, at + 30_000), 'j1 is working on: build it. Latest step: Built the parser. Last activity less than a minute ago.');
-  assert.equal(describe(job, at + 60_000), 'j1 is working on: build it. Latest step: Built the parser. Last activity 1 minute ago.');
+  assert.equal(describe(job, at + 30_000), 'j1 is working on: build it. Latest step: Built the parser. Last activity less than a minute ago. (Heard up to step 1.)');
+  assert.equal(describe(job, at + 60_000), 'j1 is working on: build it. Latest step: Built the parser. Last activity 1 minute ago. (Heard up to step 1.)');
   assert.equal(spokenDuration(125 * 60_000), '2 hours and 5 minutes');
   assert.equal(spokenDuration(60 * 60_000), '1 hour');
+});
+
+test('steps: only those not heard yet, notes in full, an automatic step only when newer than the notes', () => {
+  const { runner, sessions } = setup();
+  const job = runner.start({ message: 'build it' });
+  sessions[0].tool('Read', { file_path: '/p/spec.md' }); // 1
+  runner.progress('j1', 'Read the spec'); // 2
+  runner.progress('j1', 'Planned the work'); // 3
+  const notes = (after?: number) => newSteps(job, after).map((s) => s.note);
+  assert.deepEqual(notes(), ['Planned the work']);
+  assert.deepEqual(notes(0), ['Read the spec', 'Planned the work']); // [Claude] the older automatic step is left out
+  assert.deepEqual(notes(2), ['Planned the work']);
+  sessions[0].tool('Edit', { file_path: '/p/parser.ts' }); // 4
+  assert.deepEqual(notes(2), ['Planned the work', 'editing parser.ts']);
+  assert.deepEqual(notes(4), []);
+  assert.equal(describe(job, job.activityAt!, 2), 'j1 is working on: build it. New steps: Planned the work. Editing parser.ts. Last activity less than a minute ago. (Heard up to step 4.)');
+  assert.equal(describe(job, job.activityAt!, 4), 'j1 is working on: build it. Last activity less than a minute ago. (Heard up to step 4.)');
+  assert.equal(stepNumber('step 7'), 7);
+  assert.equal(stepNumber(7), 7);
+  assert.equal(stepNumber(undefined), undefined);
+});
+
+test('get_job_status with after: a new note ends the wait at once, an automatic step does not', async () => {
+  const { runner, sessions, call } = setup((name, args) => (name === 'get_job_status' ? Number(args.wait_seconds) || 0 : 0));
+  await call('send_to_claude_code', { message: 'slow one' });
+  runner.progress('j1', 'Read the spec'); // 1
+  setTimeout(() => runner.progress('j1', 'Wrote the parser'), 300); // 2
+  let t0 = Date.now();
+  assert.equal((await call('get_job_status', { wait_seconds: 5, after: 1 })).text, 'j1 is working on: slow one. Latest step: Wrote the parser. Last activity less than a minute ago. (Heard up to step 2.)');
+  assert.ok(Date.now() - t0 < 2000);
+  setTimeout(() => sessions[0].tool('Bash', { command: 'npm test', description: 'Run the tests' }), 300); // 3
+  t0 = Date.now();
+  assert.equal((await call('get_job_status', { wait_seconds: 1, after: 2 })).text, 'j1 is working on: slow one. Latest step: Run the tests. Last activity less than a minute ago. (Heard up to step 3.)');
+  assert.ok(Date.now() - t0 >= 1000);
+  assert.equal((await call('get_job_status', { wait_seconds: 0, after: 3 })).text, 'j1 is working on: slow one. Last activity less than a minute ago. (Heard up to step 3.)');
+});
+
+test('a follow-up that is still working reports its new steps', async () => {
+  const { runner, sessions, call } = setup(() => 0);
+  await call('send_to_claude_code', { message: 'first' });
+  runner.progress('j1', 'Old step');
+  sessions[0].stop('Done.');
+  const reply = call('send_to_claude_code', { message: 'more', job: 'j1' });
+  assert.equal((await reply).text, "Sent to j1. It's working on it. (Heard up to step 1.)");
+  runner.progress('j1', 'New step');
+  assert.equal((await call('get_job_status', { after: 1 })).text, 'j1 is working on: first. Latest step: New step. Last activity less than a minute ago. (Heard up to step 2.)');
 });
 
 test('errors are spoken, not thrown', async () => {
