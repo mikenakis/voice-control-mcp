@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { handleMcpHttp, handleRpc, sameSecret } from '../cloud/mcp.ts';
 import { JobRunner } from '../console/jobs.ts';
 import { Store } from '../console/store.ts';
-import { jobId, runTool } from '../console/tools.ts';
+import { describe, jobId, runTool, spokenDuration } from '../console/tools.ts';
 import { TOOLS } from '../shared/protocol.ts';
 import { fakeFactory, tempDir } from './helpers.ts';
 
@@ -41,7 +41,7 @@ test('a whole voice flow: start, waiting, yes, done, follow-up, question, answer
   assert.equal((await call('answer', { question: 'j1.1', answer: 'Yes, go ahead' })).text, "Told j1 yes. It's carrying on.");
   assert.deepEqual(await wait.decision, { behavior: 'allow' });
   // The app sends the same call again: ignored.
-  assert.equal((await call('answer', { question: 'j1.1', answer: 'Yes, go ahead' })).text, 'Ignored: question j1.1 is already answered or no longer asked. j1 is working on: tidy my downloads.');
+  assert.equal((await call('answer', { question: 'j1.1', answer: 'Yes, go ahead' })).text, 'Ignored: question j1.1 is already answered or no longer asked. j1 is working on: tidy my downloads. Last activity less than a minute ago.');
 
   // A yes meant for an earlier question doesn't answer the next one.
   const second = runner.requestPermission('j1', { tool_name: 'Bash', tool_input: { command: 'rm -r ~/Downloads/tmp' } });
@@ -77,7 +77,7 @@ test('a quick job comes back finished from send_to_claude_code itself', async ()
 test('get_job_status waits by default, and wait_seconds 0 answers at once', async () => {
   const { sessions, call } = setup((name, args) => (name === 'get_job_status' && args.wait_seconds === undefined ? 5 : 0));
   await call('send_to_claude_code', { message: 'slow one' });
-  assert.equal((await call('get_job_status', { wait_seconds: 0 })).text, 'j1 is working on: slow one.');
+  assert.equal((await call('get_job_status', { wait_seconds: 0 })).text, 'j1 is working on: slow one. Last activity less than a minute ago.');
   setTimeout(() => sessions[0].stop('Done.'), 300);
   assert.equal((await call('get_job_status')).text, 'j1 finished. Done.');
 });
@@ -89,6 +89,17 @@ test('get_job_status waits for the job to finish', async () => {
   const t0 = Date.now();
   assert.equal((await call('get_job_status', { wait_seconds: 5 })).text, 'j1 finished. Done quickly.');
   assert.ok(Date.now() - t0 < 2000);
+});
+
+test('a working job is described with its latest progress note and the time since its last activity', () => {
+  const { runner } = setup();
+  const job = runner.start({ message: 'build it' });
+  runner.progress('j1', 'Built the parser.');
+  const at = job.activityAt!;
+  assert.equal(describe(job, at + 30_000), 'j1 is working on: build it. Latest step: Built the parser. Last activity less than a minute ago.');
+  assert.equal(describe(job, at + 60_000), 'j1 is working on: build it. Latest step: Built the parser. Last activity 1 minute ago.');
+  assert.equal(spokenDuration(125 * 60_000), '2 hours and 5 minutes');
+  assert.equal(spokenDuration(60 * 60_000), '1 hour');
 });
 
 test('errors are spoken, not thrown', async () => {

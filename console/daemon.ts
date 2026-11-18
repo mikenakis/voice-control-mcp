@@ -5,6 +5,7 @@
 //   GET  /jobs/:id                  one job        POST /jobs/:id/messages {message}            continue
 //   POST /answer {decision, job?}   yes or no      POST /jobs/:id/stop                          interrupt
 //   POST /permission/:id            a job's PermissionRequest hook; the response waits for the answer
+//   POST /jobs/:id/progress {note}  [Claude] a progress note from a running job (bridge-progress)
 
 import fs from 'node:fs';
 import http from 'node:http';
@@ -14,6 +15,7 @@ import path from 'node:path';
 import { BridgeError } from './errors.ts';
 import { randomBytes } from 'node:crypto';
 import { JobRunner } from './jobs.ts';
+import { type Notifier, ntfyNotifier, readTopic } from './notify.ts';
 import { Relay } from './relay.ts';
 import { runTool } from './tools.ts';
 import { checkVersion, claudeVersion } from './version.ts';
@@ -126,6 +128,7 @@ export async function startDaemon(
     warm?: boolean;
     claudeVersion?: () => string | undefined;
     permissions?: () => { allow: string[]; ask: string[]; deny: string[] };
+    notify?: Notifier;
   } = {},
 ) {
   const p = opts.paths ?? paths();
@@ -134,7 +137,13 @@ export async function startDaemon(
   if (await socketInUse(p.socket)) throw new BridgeError(`A bridge daemon is already running (${p.socket}).`);
   fs.rmSync(p.socket, { force: true });
 
+  // [Claude] Turn on push notifications when `claude-bridge ntfy` has created a topic.
+  const topic = readTopic(path.join(p.stateDir, 'ntfy-topic'));
+  const notify = opts.notify ?? (topic ? ntfyNotifier(topic, log) : undefined);
+  log(notify ? 'push notifications on (ntfy)' : 'push notifications off: no ntfy topic (claude-bridge ntfy creates one)');
+
   const runner = new JobRunner({
+    notify,
     store: new Store(path.join(p.stateDir, 'jobs.json')),
     factory: opts.factory ?? ptySessionFactory,
     home: opts.home ?? os.homedir(),
@@ -169,6 +178,7 @@ export async function startDaemon(
         return send(res, 200, job);
       }
       if (parts[0] === 'jobs' && parts[2] === 'stop') return send(res, 200, runner.stop(parts[1]));
+      if (parts[0] === 'jobs' && parts[2] === 'progress') return send(res, 200, runner.progress(parts[1], String(body.note ?? '')));
       if (url.pathname === '/answer') {
         const d = body.decision;
         if (d !== 'yes' && d !== 'no') throw new BridgeError('The answer must be yes or no.');

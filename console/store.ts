@@ -18,6 +18,11 @@ export interface PermissionAsk {
   askedAt: number;
 }
 
+export interface ProgressNote {
+  note: string;
+  at: number;
+}
+
 export interface Job {
   id: string; // "j1", "j2", ...: short enough to say
   title: string; // first words of the first message
@@ -34,6 +39,8 @@ export interface Job {
   error?: string;
   permission?: PermissionAsk;
   asks?: number; // how many times it has asked Alex (a yes or no, or a question): numbers each question
+  progress?: ProgressNote; // [Claude] the latest note the job gave with bridge-progress
+  activityAt?: number; // [Claude] the last sign of life of the job: a turn started, a hook event or a progress note
   createdAt: number;
   updatedAt: number;
 }
