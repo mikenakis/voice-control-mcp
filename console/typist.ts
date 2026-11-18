@@ -5,6 +5,8 @@
 // [Claude] - Enter is ignored for about 5 s after SessionStart, while Remote Control connects, so Enter is pressed
 // [Claude]   again every 200 ms until the UserPromptSubmit hook fires (23 to 27 Enters when typed at SessionStart).
 // [Claude] - The prompt in UserPromptSubmit is exactly the typed text, so comparing the two catches a garbled message.
+// [Claude]   The exception is a long message (j30, 1,176 characters, Claude Code 2.1.326):
+// [Claude]   Claude Code takes it as a paste and wraps it in a <pasted_content> element, which is removed before comparing.
 
 /** [Claude] How long a message may take from type() until Claude Code takes it. */
 export const DELIVERY_TIMEOUT_MS = 30_000;
@@ -50,7 +52,8 @@ export class Typist {
     const next = this.outbox[0];
     if (!next?.typed) return; // [Claude] a prompt typed on the phone, or the one given on the command line
     this.outbox.shift();
-    if ((prompt ?? '').trim() !== next.text.trim()) {
+    const received = unwrappedPrompt((prompt ?? '').trim());
+    if (received !== next.text.trim()) {
       this.fail(`Claude Code received a different message than the one typed: "${String(prompt ?? '').slice(0, 200)}".`);
     }
   }
@@ -83,4 +86,18 @@ export class Typist {
     this.outbox = [];
     this.onFail(why);
   }
+}
+
+/**
+ * [Claude] Matches a prompt that Claude Code took as a paste, as j30 received it:
+ * [Claude] `<pasted_content id="c2b3">`, a newline, the text, a newline, `</pasted_content id="c2b3">`.
+ * [Claude] The closing id must repeat the opening one, so text that merely contains such tags is not unwrapped.
+ */
+const PASTED_CONTENT = /^<pasted_content id="([^"]+)">\n([\s\S]*)\n<\/pasted_content id="\1">$/;
+
+/** [Claude] Returns the trimmed text inside a <pasted_content> element, or `prompt` itself when it isn't one. */
+export function unwrappedPrompt(prompt: string): string {
+  const match = PASTED_CONTENT.exec(prompt);
+  if (!match) return prompt;
+  return match[2].trim();
 }

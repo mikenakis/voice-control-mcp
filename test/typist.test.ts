@@ -39,6 +39,33 @@ test('typist: a prompt that is not the typed message fails the delivery', () => 
   assert.match(failures[0], /received a different message than the one typed: "delete the"/);
 });
 
+test('typist: a long message that Claude Code wrapped as a paste counts as the typed message', () => {
+  const { t, failures } = setup();
+  t.sessionStarted();
+  t.type('Test whether typing `/rename` works.\nDon\'t commit anything.');
+  t.tick();
+  // [Claude] The wrapped form as j30 received it.
+  t.submitted('\n\n<pasted_content id="c2b3">\nTest whether typing `/rename` works. Don\'t commit anything.\n</pasted_content id="c2b3">\n');
+  assert.equal(t.busy, false);
+  assert.deepEqual(failures, []);
+});
+
+test('typist: a garbled message inside a paste wrapper, or a wrapper with mismatched ids, fails the delivery', () => {
+  const garbled = setup();
+  garbled.t.sessionStarted();
+  garbled.t.type('delete the build folder');
+  garbled.t.tick();
+  garbled.t.submitted('<pasted_content id="a1">\ndelete the\n</pasted_content id="a1">');
+  assert.match(garbled.failures[0], /received a different message/);
+
+  const mismatched = setup();
+  mismatched.t.sessionStarted();
+  mismatched.t.type('hello');
+  mismatched.t.tick();
+  mismatched.t.submitted('<pasted_content id="a1">\nhello\n</pasted_content id="b2">');
+  assert.match(mismatched.failures[0], /received a different message/);
+});
+
 test('typist: a prompt before the message is typed (phone, command line) is not taken as the message', () => {
   const { t, failures } = setup();
   t.type('hello');
