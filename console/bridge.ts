@@ -9,6 +9,7 @@
 //   claude-bridge list                                      all jobs, newest first
 //   claude-bridge answer yes|no [job]                       answer a permission question
 //   claude-bridge stop [job]                                interrupt the running job
+//   claude-bridge progress [-j job] note...                 [Claude] a progress note from a running job
 //
 // -w / --wait follows the job until its turn ends, asking permission questions here in the terminal.
 // --json prints raw JSON instead.
@@ -18,16 +19,21 @@ import os from 'node:os';
 import readline from 'node:readline/promises';
 import { parseArgs } from 'node:util';
 import { agentToken, paths, startDaemon } from './daemon.ts';
+import path from 'node:path';
+import { NTFY_SERVER, ensureTopic, ntfyNotifier } from './notify.ts';
 import type { Job } from './store.ts';
+import { activity } from './tools.ts';
 
 const USAGE = `usage:
   claude-bridge daemon [--relay <hub agent URL>]   (or BRIDGE_RELAY_URL)
   claude-bridge token
+  claude-bridge ntfy                        (the push notification topic, and a test notification)
   claude-bridge send [-f folder] [--outside-home] [-j job] [-w] message...
   claude-bridge status [job] [-w]
   claude-bridge list
   claude-bridge answer yes|no [job]
   claude-bridge stop [job]
+  claude-bridge progress [-j job] note...   (also: bridge-progress note...)
 options: --json for raw output`;
 
 const { values: opt, positionals } = parseArgs({
@@ -72,6 +78,7 @@ function show(job: Job, full = true) {
   const where = tilde(job.addDir ?? job.cwd) + (job.branch && job.repo !== home ? ` (branch ${job.branch})` : '');
   console.log(`${job.id}  ${job.status.padEnd(10)} ${job.title}  [${where}]`);
   if (!full) return;
+  if (job.status === 'working') console.log(` ${activity(job, Date.now())}`);
   if (job.permission) console.log(`  waiting for a yes or no: ${job.permission.summary}`);
   if (job.error) console.log(`  ${job.error}`);
   if (job.lastReply && job.status !== 'working') console.log(job.lastReply.replace(/^/gm, '  '));
@@ -144,6 +151,16 @@ async function main() {
     }
     case 'token':
       return console.log(agentToken(paths(), true));
+    case 'ntfy': {
+      // [Claude] Create the topic if needed and send a test notification straight to ntfy, not through the daemon.
+      const topic = ensureTopic(path.join(paths().stateDir, 'ntfy-topic'));
+      console.log(`Subscribe to this in the ntfy app: ${NTFY_SERVER}/${topic}`);
+      let failure = '';
+      ntfyNotifier(topic, (m) => (failure = m))({ title: 'Claude Bridge test', message: 'Notifications from Claude Bridge arrive here.', priority: 3 });
+      await new Promise((r) => setTimeout(r, 5000));
+      console.log(failure || 'Test notification sent. Restart the daemon (systemctl --user restart claude-bridge) if it ran without a topic.');
+      return;
+    }
     case 'send': {
       const message = rest.join(' ').trim();
       if (!message) throw new Error('What should the job do? claude-bridge send <message>');
@@ -172,6 +189,15 @@ async function main() {
     }
     case 'stop':
       return show(await call<Job>('POST', `/jobs/${encodeURIComponent(rest[0] ?? (await latestId()))}/stop`), false);
+    case 'progress': {
+      // [Claude] Take the job from BRIDGE_JOB, because the daemon puts it in the environment of every job.
+      const id = opt.job ?? process.env.BRIDGE_JOB;
+      if (!id) throw new Error('Which job? BRIDGE_JOB is not set, so this is not run by a bridge job; use -j <job>.');
+      const note = rest.join(' ').trim();
+      if (!note) throw new Error('What was done? claude-bridge progress <short note>');
+      await call<Job>('POST', `/jobs/${encodeURIComponent(id)}/progress`, { note });
+      return;
+    }
     default:
       throw new Error(`Unknown command ${command}.\n${USAGE}`);
   }

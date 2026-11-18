@@ -18,6 +18,7 @@ import path from 'node:path';
 import { ENTER_INTERVAL_MS, Typist } from './typist.ts';
 
 const PTY = path.join(import.meta.dirname, 'pty.py');
+const BIN = path.join(import.meta.dirname, '..', 'bin');
 const CLAUDE = [path.join(os.homedir(), '.local/bin/claude')].find((p) => fs.existsSync(p)) ?? 'claude';
 /** A PermissionRequest hook waits for Alex; this is only an upper bound (24 h). */
 export const PERMISSION_HOOK_TIMEOUT_S = 86400;
@@ -159,7 +160,10 @@ export class PtySession implements SessionHandle {
     this.screenBytes = fs.fstatSync(this.screenFd).size;
     this.writeScreenFile(`\r\n=== ${new Date().toISOString()} ${o.resume ? 'resumed' : 'started'} ${o.name} ===\r\n`);
 
-    this.proc = spawn('python3', ['-I', PTY, CLAUDE, ...claudeArgs(o)], { cwd: o.cwd, env: jobEnv(process.env), stdio: ['pipe', 'pipe', 'pipe'] });
+    // [Claude] Tell the job its id and put bin/ first on its PATH, so that the bridge-progress command in its shell
+    // [Claude] reaches the daemon and names the job.
+    const env = { ...jobEnv(process.env), BRIDGE_JOB: o.jobId, PATH: `${BIN}:${process.env.PATH ?? ''}` };
+    this.proc = spawn('python3', ['-I', PTY, CLAUDE, ...claudeArgs(o)], { cwd: o.cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
     this.startTimer = setTimeout(() => {
       this.startTimer = undefined;
       if (!this.exited) cb.onNoStart(this.screenText().slice(-1500));

@@ -9,6 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { BridgeError } from './errors.ts';
 import { prepareWorkplace, resolveFolder } from './folders.ts';
 import { START_TIMEOUT_MS, type HookEvent, type PermissionRules, type SessionFactory, type SessionHandle } from './session.ts';
+import type { Notifier } from './notify.ts';
 import type { Job, Store } from './store.ts';
 
 export type Decision = { behavior: 'allow' } | { behavior: 'deny'; message: string };
@@ -43,9 +44,21 @@ export interface RunnerOptions {
    */
   warm?: boolean;
   warmDelayMs?: number;
+  /** [Claude] Sends a push notification to Alex: a job finished, failed, needs him, or looks stuck. */
+  notify?: Notifier;
+  /** [Claude] How long a working job may go without activity before it looks stuck (default STUCK_AFTER_MS). */
+  stuckAfterMs?: number;
+  /** [Claude] How often working jobs are checked for being stuck (default STUCK_CHECK_MS). */
+  stuckCheckMs?: number;
 }
 
+/** [Claude] How long a working job may go without activity before Alex is told it looks stuck (his plan: about 10 minutes). */
+export const STUCK_AFTER_MS = 10 * 60_000;
+export const STUCK_CHECK_MS = 60_000;
+
 const BUSY = new Set(['working', 'permission']);
+/** [Claude] The longest progress note kept, because voice Claude reads it aloud. */
+export const PROGRESS_NOTE_MAX_LENGTH = 200;
 const NO = 'Alex said no.';
 
 export function hasTranscript(sessionId: string, projectsDir = path.join(os.homedir(), '.claude/projects')): boolean {
@@ -100,6 +113,8 @@ export class JobRunner {
   private notices: string[] = [];
   private warmTimer?: NodeJS.Timeout;
   private warmPausedUntil = 0;
+  private stuckTimer?: NodeJS.Timeout;
+  private stuckAlerted = new Map<string, number>(); // [Claude] job id → the activityAt it was reported stuck for
 
   constructor(o: RunnerOptions) {
     this.o = o;
@@ -110,6 +125,48 @@ export class JobRunner {
       }
     }
     this.scheduleWarm();
+    if (o.notify) {
+      this.stuckTimer = setInterval(() => this.checkStuck(Date.now()), o.stuckCheckMs ?? STUCK_CHECK_MS);
+      this.stuckTimer.unref?.();
+    }
+  }
+
+  /**
+   * [Claude] Applies a change to a job and tells Alex about a change of status he cares about (Alex's plan of
+   * [Claude] 2026-11-17: a job finished, or waits for his answer).
+   */
+  private update(job: Job, change: Partial<Job>) {
+    const before = job.status;
+    this.o.store.update(job, change);
+    if (!this.o.notify || !this.adopted(job) || job.status === before) return;
+    const reply = (job.lastReply ?? '').trim();
+    switch (job.status) {
+      case 'done':
+        return this.o.notify({ title: `${job.id} finished`, message: reply || job.title, priority: 3 });
+      case 'question':
+        return this.o.notify({ title: `${job.id} asks you something`, message: questionIn(reply) ?? reply, priority: 4 });
+      case 'permission':
+        return this.o.notify({ title: `${job.id} needs a yes or no`, message: `It wants to ${job.permission?.summary ?? 'do something'}.`, priority: 4 });
+      case 'failed':
+        return this.o.notify({ title: `${job.id} failed`, message: job.error ?? job.title, priority: 4 });
+    }
+  }
+
+  /**
+   * [Claude] Tells Alex once about a working job that has shown no activity for stuckAfterMs, and never stops it
+   * [Claude] (Alex's plan: alert only, he decides).
+   * [Claude] A job that becomes active again and then goes quiet again is reported again.
+   */
+  checkStuck(now: number) {
+    const after = this.o.stuckAfterMs ?? STUCK_AFTER_MS;
+    for (const job of this.o.store.all()) {
+      if (job.status !== 'working') continue;
+      const since = job.activityAt ?? job.updatedAt;
+      if (now - since < after || this.stuckAlerted.get(job.id) === since) continue;
+      this.stuckAlerted.set(job.id, since);
+      const note = job.progress ? ` Latest step: ${job.progress.note}` : '';
+      this.o.notify?.({ title: `${job.id} looks stuck`, message: `No activity for ${Math.floor((now - since) / 60_000)} minutes on: ${job.title}.${note}`, priority: 4 });
+    }
   }
 
   /** The home folder jobs are relative to. */
@@ -196,7 +253,7 @@ export class JobRunner {
     const waiting = job && this.pending.get(job.id);
     if (!job || !waiting) throw new BridgeError(id ? `Job ${id} isn't waiting for a yes or no.` : 'No job is waiting for a yes or no.', 409);
     this.pending.delete(job.id);
-    this.o.store.update(job, { status: 'working', permission: undefined });
+    this.update(job, { status: 'working', permission: undefined });
     waiting.resolve(decision === 'yes' ? { behavior: 'allow' } : { behavior: 'deny', message: NO });
     return job;
   }
@@ -204,7 +261,7 @@ export class JobRunner {
   stop(id?: string): Job {
     const job = id ? this.get(id) : this.busy();
     if (!job || !BUSY.has(job.status)) throw new BridgeError(id ? `Job ${id} isn't running.` : 'No job is running.', 409);
-    this.o.store.update(job, { status: 'stopped', permission: undefined, lastReply: 'Stopped on request.' });
+    this.update(job, { status: 'stopped', permission: undefined, lastReply: 'Stopped on request.' });
     // A permission question it was waiting on is answered no, so its hook doesn't hang on.
     const waiting = this.pending.get(job.id);
     this.pending.delete(job.id);
@@ -223,17 +280,18 @@ export class JobRunner {
       entry = { resolve };
     });
     this.pending.set(jobId, entry);
-    this.o.store.update(job, {
+    this.update(job, {
       status: 'permission',
       asks: (job.asks ?? 0) + 1,
       permission: { tool, summary: summarize(tool, hook.tool_input), input: hook.tool_input, askedAt: Date.now() },
+      activityAt: Date.now(),
     });
     return {
       decision,
       cancel: () => {
         if (this.pending.get(jobId) !== entry) return; // already answered here
         this.pending.delete(jobId);
-        if (job.status === 'permission') this.o.store.update(job, { status: 'working', permission: undefined });
+        if (job.status === 'permission') this.update(job, { status: 'working', permission: undefined });
       },
     };
   }
@@ -253,6 +311,7 @@ export class JobRunner {
   /** End the live and warm sessions (the daemon is shutting down). */
   shutdown() {
     clearTimeout(this.warmTimer);
+    clearInterval(this.stuckTimer);
     this.live?.handle.close();
     this.warm?.handle.close();
     this.warm = undefined;
@@ -299,7 +358,18 @@ export class JobRunner {
   }
 
   private markWorking(job: Job) {
-    this.o.store.update(job, { status: 'working', turns: job.turns + 1, error: undefined, permission: undefined });
+    this.update(job, { status: 'working', turns: job.turns + 1, error: undefined, permission: undefined, progress: undefined, activityAt: Date.now() });
+  }
+
+  /** [Claude] Records a progress note from a running job (the bridge-progress command). */
+  progress(id: string, note: string): Job {
+    const job = this.get(id);
+    const text = note.replace(/\s+/g, ' ').trim();
+    if (!text) throw new BridgeError('The progress note is empty.');
+    if (!BUSY.has(job.status)) throw new BridgeError(`Job ${id} isn't running, so it can't report progress.`, 409);
+    const now = Date.now();
+    this.update(job, { progress: { note: text.slice(0, PROGRESS_NOTE_MAX_LENGTH), at: now }, activityAt: now });
+    return job;
   }
 
   private spawn(job: Job, prompt: string, resume: boolean) {
@@ -332,7 +402,7 @@ export class JobRunner {
         },
         onTrustPrompt: () => {
           if (this.adopted(job)) {
-            this.o.store.update(job, { status: 'failed', error: `Claude Code asks whether to trust ${job.cwd}. Open claude there once and accept, then send again.` });
+            this.update(job, { status: 'failed', error: `Claude Code asks whether to trust ${job.cwd}. Open claude there once and accept, then send again.` });
           } else {
             this.warmPausedUntil = Date.now() + 10 * 60_000; // a warm session can't start there: don't retry soon
           }
@@ -342,7 +412,7 @@ export class JobRunner {
           const file = path.join(this.o.screensDir, `${job.id}.log`);
           if (this.adopted(job)) {
             if (BUSY.has(job.status)) {
-              this.o.store.update(job, {
+              this.update(job, {
                 status: 'failed',
                 permission: undefined,
                 error: `Claude Code didn't start within ${START_TIMEOUT_MS / 1000} s, probably because it asks something in its terminal. Its screen is in ${file}. Last screen: ${screenTail.trim().slice(-600)}`,
@@ -357,7 +427,7 @@ export class JobRunner {
         },
         onUndelivered: (why) => {
           if (this.adopted(job) && BUSY.has(job.status)) {
-            this.o.store.update(job, { status: 'failed', permission: undefined, error: `${why} Send the message again.` });
+            this.update(job, { status: 'failed', permission: undefined, error: `${why} Send the message again.` });
           }
           // [Claude] Close the session, because the message may still sit in its input box, or Claude Code is working on
           // [Claude] a different one; the next message for the job then resumes it in a new session.
@@ -370,7 +440,7 @@ export class JobRunner {
             this.warmPausedUntil = Math.max(this.warmPausedUntil, Date.now() + 60_000); // exited unused: back off
           }
           if (this.adopted(job) && BUSY.has(job.status)) {
-            this.o.store.update(job, { status: 'failed', permission: undefined, error: `Claude Code exited (code ${code}) during the turn. Last screen: ${tail.trim().slice(-300)}` });
+            this.update(job, { status: 'failed', permission: undefined, error: `Claude Code exited (code ${code}) during the turn. Last screen: ${tail.trim().slice(-300)}` });
           }
           this.scheduleWarm();
         },
@@ -380,6 +450,7 @@ export class JobRunner {
   }
 
   private onEvent(job: Job, e: HookEvent) {
+    if (BUSY.has(job.status)) this.update(job, { activityAt: Date.now() });
     switch (e.hook_event_name) {
       case 'UserPromptSubmit': // also when Alex types on the phone or at claude.ai/code
         if (job.status !== 'working') this.markWorking(job);
@@ -388,7 +459,7 @@ export class JobRunner {
         if (job.status === 'stopped' || job.status === 'failed') return;
         const reply = String(e.last_assistant_message ?? '').trim();
         const asked = questionIn(reply) !== undefined;
-        this.o.store.update(job, { status: asked ? 'question' : 'done', lastReply: reply, permission: undefined, ...(asked ? { asks: (job.asks ?? 0) + 1 } : {}) });
+        this.update(job, { status: asked ? 'question' : 'done', lastReply: reply, permission: undefined, ...(asked ? { asks: (job.asks ?? 0) + 1 } : {}) });
         this.scheduleWarm();
         return;
       }

@@ -28,11 +28,29 @@ function normalQuestionId(raw: unknown): string | undefined {
   return m ? `j${m[1]}.${m[2]}` : undefined;
 }
 
+/** [Claude] A length of time as voice Claude says it: "less than a minute", "3 minutes", "1 hour and 5 minutes". */
+export function spokenDuration(ms: number): string {
+  const minutes = Math.floor(ms / 60_000);
+  if (minutes < 1) return 'less than a minute';
+  const count = (n: number, unit: string) => `${n} ${unit}${n === 1 ? '' : 's'}`;
+  if (minutes < 60) return count(minutes, 'minute');
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return rest ? `${count(hours, 'hour')} and ${count(rest, 'minute')}` : count(hours, 'hour');
+}
+
+/** [Claude] The latest progress note of a working job and how long ago it last showed signs of life. */
+export function activity(job: Job, now: number): string {
+  const note = job.progress ? ` Latest step: ${job.progress.note.replace(/[.!?]*$/, '')}.` : '';
+  const since = job.activityAt ?? job.updatedAt;
+  return `${note} Last activity ${spokenDuration(now - since)} ago.`;
+}
+
 /** One job, spoken. */
-export function describe(job: Job): string {
+export function describe(job: Job, now = Date.now()): string {
   switch (job.status) {
     case 'working':
-      return `${job.id} is working on: ${job.title}.`;
+      return `${job.id} is working on: ${job.title}.${activity(job, now)}`;
     case 'permission':
       return `${job.id} is waiting for a yes or no. It wants to ${job.permission?.summary ?? 'do something'}. (Question ${questionId(job)}.)`;
     case 'question':

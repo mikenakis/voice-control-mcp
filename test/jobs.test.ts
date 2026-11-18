@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { JobRunner, questionIn, summarize } from '../console/jobs.ts';
+import { JobRunner, questionIn, STUCK_AFTER_MS, summarize } from '../console/jobs.ts';
+import type { Notice } from '../console/notify.ts';
 import { claudeArgs } from '../console/session.ts';
 import { Store } from '../console/store.ts';
 import { fakeFactory, gitRepo, tempDir } from './helpers.ts';
@@ -159,6 +160,71 @@ test('trust prompt fails the job with instructions', () => {
   sessions[0].cb.onTrustPrompt();
   assert.equal(runner.get('j1').status, 'failed');
   assert.match(runner.get('j1').error!, /trust/);
+});
+
+test('progress: a running job records its latest note; a new turn clears it', () => {
+  const { runner, sessions } = setup();
+  runner.start({ message: 'x' });
+  const started = runner.get('j1').activityAt!;
+  assert.ok(started > 0);
+  runner.progress('j1', '  Read   the spec\n');
+  assert.equal(runner.get('j1').progress?.note, 'Read the spec');
+  assert.ok(runner.get('j1').activityAt! >= started);
+  assert.throws(() => runner.progress('j1', ' '), /empty/);
+  runner.progress('j1', 'x'.repeat(500));
+  assert.equal(runner.get('j1').progress?.note.length, 200);
+  sessions[0].stop('ok');
+  assert.throws(() => runner.progress('j1', 'late'), /isn't running/);
+  runner.send('j1', 'more');
+  assert.equal(runner.get('j1').progress, undefined);
+});
+
+function notifying() {
+  const home = tempDir();
+  const state = tempDir();
+  const { factory, sessions } = fakeFactory();
+  const sent: Notice[] = [];
+  const runner = new JobRunner({ store: new Store(path.join(state, 'jobs.json')), factory, home, eventsDir: state, screensDir: state, permissionHook: () => 'hook', hasTranscript: () => true, notify: (n) => sent.push(n), stuckCheckMs: 3_600_000 });
+  return { runner, sessions, sent };
+}
+
+test('notifications: finished, a question, a yes or no, and a failure; a stop sends none', () => {
+  const { runner, sessions, sent } = notifying();
+  runner.start({ message: 'tidy up' });
+  assert.equal(sent.length, 0);
+  sessions[0].stop('Tidied.');
+  assert.deepEqual(sent.pop(), { title: 'j1 finished', message: 'Tidied.', priority: 3 });
+  runner.send('j1', 'more');
+  sessions[0].stop('Hmm.\nQUESTION: Which folder?');
+  assert.deepEqual(sent.pop(), { title: 'j1 asks you something', message: 'Which folder?', priority: 4 });
+  runner.send('j1', 'Downloads');
+  runner.requestPermission('j1', { tool_name: 'Bash', tool_input: { command: 'rm x' } });
+  assert.deepEqual(sent.pop(), { title: 'j1 needs a yes or no', message: 'It wants to run the command: rm x.', priority: 4 });
+  runner.stop('j1');
+  assert.equal(sent.length, 0);
+  runner.send('j1', 'again');
+  sessions[0].cb.onUndelivered('Lost.');
+  assert.equal(sent.pop()?.title, 'j1 failed');
+  runner.shutdown();
+});
+
+test('stuck: a quiet working job is reported once per quiet spell, and never stopped', () => {
+  const { runner, sessions, sent } = notifying();
+  runner.start({ message: 'long build' });
+  runner.progress('j1', 'Started the build');
+  const at = runner.get('j1').activityAt!;
+  runner.checkStuck(at + STUCK_AFTER_MS - 1);
+  assert.equal(sent.length, 0);
+  runner.checkStuck(at + STUCK_AFTER_MS);
+  assert.deepEqual(sent.pop(), { title: 'j1 looks stuck', message: 'No activity for 10 minutes on: long build. Latest step: Started the build', priority: 4 });
+  runner.checkStuck(at + 2 * STUCK_AFTER_MS);
+  assert.equal(sent.length, 0); // [Claude] once per quiet spell
+  assert.equal(runner.get('j1').status, 'working');
+  assert.equal(sessions[0].interrupted, 0);
+  runner.progress('j1', 'Linked');
+  runner.checkStuck(runner.get('j1').activityAt! + STUCK_AFTER_MS);
+  assert.equal(sent.pop()?.title, 'j1 looks stuck');
+  runner.shutdown();
 });
 
 test('a session that never starts fails the job with its screen, and is closed', () => {
