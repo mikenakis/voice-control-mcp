@@ -23,7 +23,7 @@ export interface Job {
   title: string; // first words of the first message
   folder: string; // the folder asked for
   cwd: string; // where Claude Code runs: the folder itself in a project repository, else ~/jobs
-  addDir?: string; // the folder asked for, given with --add-dir when Claude Code runs in ~/jobs
+  addDir?: string; // [Claude] the folder asked for, given as an additional directory when Claude Code runs in ~/jobs
   repo?: string; // the git repository the folder is in, if any
   branch?: string; // its branch when the job started
   startCommit?: string; // its commit when the job started (git is the undo)

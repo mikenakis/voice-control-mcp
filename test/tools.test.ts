@@ -12,7 +12,7 @@ function setup(waits?: (name: string, args: Record<string, unknown>) => number) 
   const home = tempDir();
   const state = tempDir();
   const { factory, sessions } = fakeFactory();
-  const runner = new JobRunner({ store: new Store(path.join(state, 'jobs.json')), factory, home, eventsDir: state, permissionHook: () => 'hook', hasTranscript: () => true });
+  const runner = new JobRunner({ store: new Store(path.join(state, 'jobs.json')), factory, home, eventsDir: state, screensDir: state, permissionHook: () => 'hook', hasTranscript: () => true });
   const call = (name: string, args: Record<string, unknown> = {}) => runTool(runner, name, args, waits);
   return { runner, sessions, call };
 }

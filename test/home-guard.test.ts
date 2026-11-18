@@ -89,7 +89,7 @@ test('as a hook script: silent when it saved, an "ask" decision when it won\'t',
 });
 
 test('every job gets the guard as a PreToolUse hook on the file tools', () => {
-  const a = claudeArgs({ jobId: 'j1', name: 'n', cwd: '/', sessionId: 's', resume: false, prompt: 'p', eventsFile: '/e', permissionHook: 'ph', homeGuard: 'guard', appendSystemPrompt: 'x' });
+  const a = claudeArgs({ jobId: 'j1', name: 'n', cwd: '/', sessionId: 's', resume: false, prompt: 'p', eventsFile: '/e', screenFile: '/s', permissionHook: 'ph', homeGuard: 'guard', appendSystemPrompt: 'x' });
   const settings = JSON.parse(a[a.indexOf('--settings') + 1]);
   assert.deepEqual(settings.hooks.PreToolUse, [{ matcher: 'Write|Edit|MultiEdit|NotebookEdit|Bash', hooks: [{ type: 'command', command: 'guard', timeout: 60 }] }]);
 });

@@ -17,6 +17,7 @@ function setup(transcripts = true) {
     factory,
     home,
     eventsDir: path.join(state, 'events'),
+    screensDir: path.join(state, 'screens'),
     permissionHook: (id) => `hook ${id}`,
     hasTranscript: () => transcripts,
   });
@@ -160,6 +161,33 @@ test('trust prompt fails the job with instructions', () => {
   assert.match(runner.get('j1').error!, /trust/);
 });
 
+test('a session that never starts fails the job with its screen, and is closed', () => {
+  const { runner, sessions, state } = setup();
+  runner.start({ message: 'x' });
+  assert.equal(sessions[0].opts.screenFile, path.join(state, 'screens', 'j1.log'));
+  sessions[0].cb.onNoStart('Adding a new directory: /home/alex');
+  const job = runner.get('j1');
+  assert.equal(job.status, 'failed');
+  assert.match(job.error!, /didn't start within 60 s/);
+  assert.match(job.error!, /screens\/j1\.log/);
+  assert.match(job.error!, /Adding a new directory/);
+  assert.equal(sessions[0].closed, true);
+});
+
+test('a warm session that never starts is closed and not restarted soon', async () => {
+  const home = tempDir();
+  const state = tempDir();
+  const { factory, sessions } = fakeFactory();
+  const runner = new JobRunner({ store: new Store(path.join(state, 'jobs.json')), factory, home, eventsDir: state, screensDir: state, permissionHook: () => 'hook', warm: true, warmDelayMs: 0 });
+  await new Promise((r) => setTimeout(r, 20));
+  sessions[0].cb.onNoStart('a question');
+  assert.equal(sessions[0].closed, true);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(sessions.length, 1);
+  assert.equal(runner.list().length, 0);
+  runner.shutdown();
+});
+
 test('an undelivered message fails the job and closes its session; the next message resumes it', () => {
   const { runner, sessions } = setup();
   runner.start({ message: 'first' });
@@ -177,13 +205,13 @@ test('an undelivered message fails the job and closes its session; the next mess
 test('a restart fails turns that were running', () => {
   const { runner, state } = setup();
   runner.start({ message: 'x' });
-  const again = new JobRunner({ store: new Store(path.join(state, 'jobs.json')), factory: fakeFactory().factory, home: '/', eventsDir: state, permissionHook: () => '' });
+  const again = new JobRunner({ store: new Store(path.join(state, 'jobs.json')), factory: fakeFactory().factory, home: '/', eventsDir: state, screensDir: state, permissionHook: () => '' });
   assert.equal(again.get('j1').status, 'failed');
   assert.match(again.get('j1').error!, /restarted/);
 });
 
 test('claudeArgs: explicit permission mode, remote control, hooks, new vs resume', () => {
-  const base = { jobId: 'j1', name: 'j1: x', cwd: '/', sessionId: 'abc', prompt: 'do\nit', eventsFile: "/s/it's.jsonl", permissionHook: 'hook', appendSystemPrompt: 'sys' };
+  const base = { jobId: 'j1', name: 'j1: x', cwd: '/', sessionId: 'abc', prompt: 'do\nit', eventsFile: "/s/it's.jsonl", screenFile: '/s/j1.log', permissionHook: 'hook', appendSystemPrompt: 'sys' };
   const a = claudeArgs({ ...base, resume: false });
   assert.deepEqual(a.slice(0, 4), ['--remote-control', 'j1: x', '--permission-mode', 'auto']);
   assert.deepEqual(a.slice(-4), ['--session-id', 'abc', '--', 'do it']);
@@ -191,8 +219,12 @@ test('claudeArgs: explicit permission mode, remote control, hooks, new vs resume
   assert.equal(settings.hooks.PermissionRequest[0].hooks[0].command, 'hook');
   assert.deepEqual(settings.hooks.SessionStart, settings.hooks.Stop);
   assert.equal(settings.hooks.Stop[0].hooks[0].command, `cat >> '/s/it'\\''s.jsonl'; echo >> '/s/it'\\''s.jsonl'`);
-  const d = claudeArgs({ ...base, resume: false, addDir: '/home/m' });
-  assert.deepEqual(d.slice(-6), ['--add-dir', '/home/m', '--session-id', 'abc', '--', 'do it']);
+  assert.equal(settings.permissions, undefined);
+  const rules = { allow: ['Read'], ask: [], deny: [] };
+  const d = claudeArgs({ ...base, resume: false, addDir: '/home/m', permissions: rules });
+  assert.ok(!d.includes('--add-dir')); // [Claude] since Claude Code 2.1.326, --add-dir asks in the terminal
+  assert.deepEqual(d.slice(-4), ['--session-id', 'abc', '--', 'do it']);
+  assert.deepEqual(JSON.parse(d[d.indexOf('--settings') + 1]).permissions, { ...rules, additionalDirectories: ['/home/m'] });
   const r = claudeArgs({ ...base, resume: true });
   assert.deepEqual(r.slice(-4), ['--resume', 'abc', '--', 'do it']);
 });
@@ -207,7 +239,7 @@ test('warm session: prepared when idle, adopted by the next home-folder job, the
   const home = tempDir();
   const state = tempDir();
   const { factory, sessions } = fakeFactory();
-  const runner = new JobRunner({ store: new Store(path.join(state, 'jobs.json')), factory, home, eventsDir: state, permissionHook: (id) => `hook ${id}`, hasTranscript: () => true, warm: true, warmDelayMs: 0 });
+  const runner = new JobRunner({ store: new Store(path.join(state, 'jobs.json')), factory, home, eventsDir: state, screensDir: state, permissionHook: (id) => `hook ${id}`, hasTranscript: () => true, warm: true, warmDelayMs: 0 });
   const tick = () => new Promise((r) => setTimeout(r, 20));
   await tick();
   assert.equal(runner.warmFor, 'j1');
@@ -253,7 +285,7 @@ test('warm session: events before adoption are ignored, and an unused exit backs
   const state = tempDir();
   const { factory, sessions } = fakeFactory();
   const store = new Store(path.join(state, 'jobs.json'));
-  const runner = new JobRunner({ store, factory, home, eventsDir: state, permissionHook: () => 'hook', warm: true, warmDelayMs: 0 });
+  const runner = new JobRunner({ store, factory, home, eventsDir: state, screensDir: state, permissionHook: () => 'hook', warm: true, warmDelayMs: 0 });
   await new Promise((r) => setTimeout(r, 20));
   sessions[0].stop('stray');
   assert.equal(runner.list().length, 0);
@@ -271,10 +303,10 @@ test('every job gets the permission rules in its settings, read fresh at each st
   const state = tempDir();
   const { factory, sessions } = fakeFactory();
   let rules = { allow: ['Bash(npm test:*)'], ask: ['Bash(git push:*)'], deny: ['Bash(rm -rf:*)'] };
-  const runner = new JobRunner({ store: new Store(path.join(state, 'jobs.json')), factory, home, eventsDir: state, permissionHook: () => 'hook', permissions: () => rules });
+  const runner = new JobRunner({ store: new Store(path.join(state, 'jobs.json')), factory, home, eventsDir: state, screensDir: state, permissionHook: () => 'hook', permissions: () => rules });
   runner.start({ message: 'one' });
   const s1 = JSON.parse(claudeArgs(sessions[0].opts)[claudeArgs(sessions[0].opts).indexOf('--settings') + 1]);
-  assert.deepEqual(s1.permissions, rules);
+  assert.deepEqual(s1.permissions, { ...rules, additionalDirectories: [home] });
   sessions[0].stop('ok');
   rules = { ...rules, deny: [...rules.deny, 'Bash(git merge:*)'] };
   runner.start({ message: 'two' });
@@ -288,7 +320,7 @@ test('no job starts without readable permission rules', async () => {
   fs.writeFileSync(path.join(dir, 'bad.json'), JSON.stringify({ deny: ['x'], ask: 'oops', allow: [] }));
   assert.throws(() => loadPermissions(path.join(dir, 'bad.json')), /"ask" as a list/);
   const { factory } = fakeFactory();
-  const runner = new JobRunner({ store: new Store(path.join(dir, 'jobs.json')), factory, home: tempDir(), eventsDir: dir, permissionHook: () => '', permissions: () => loadPermissions(path.join(dir, 'missing.json')) });
+  const runner = new JobRunner({ store: new Store(path.join(dir, 'jobs.json')), factory, home: tempDir(), eventsDir: dir, screensDir: dir, permissionHook: () => '', permissions: () => loadPermissions(path.join(dir, 'missing.json')) });
   assert.throws(() => runner.start({ message: 'x' }), /no job starts/);
 });
 
