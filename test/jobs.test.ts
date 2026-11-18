@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { JobRunner, questionIn, STUCK_AFTER_MS, summarize } from '../console/jobs.ts';
+import { autoStepFrom, JobRunner, latestStep, NOTES_KEPT, questionIn, STUCK_AFTER_MS, summarize } from '../console/jobs.ts';
 import type { Notice } from '../console/notify.ts';
 import { claudeArgs } from '../console/session.ts';
 import { Store } from '../console/store.ts';
@@ -162,21 +162,59 @@ test('trust prompt fails the job with instructions', () => {
   assert.match(runner.get('j1').error!, /trust/);
 });
 
-test('progress: a running job records its latest note; a new turn clears it', () => {
+test('progress: a running job records its numbered notes; a new turn clears them and numbering goes on', () => {
   const { runner, sessions } = setup();
   runner.start({ message: 'x' });
   const started = runner.get('j1').activityAt!;
   assert.ok(started > 0);
   runner.progress('j1', '  Read   the spec\n');
-  assert.equal(runner.get('j1').progress?.note, 'Read the spec');
+  assert.deepEqual(runner.get('j1').notes?.map((s) => [s.n, s.note]), [[1, 'Read the spec']]);
   assert.ok(runner.get('j1').activityAt! >= started);
   assert.throws(() => runner.progress('j1', ' '), /empty/);
   runner.progress('j1', 'x'.repeat(500));
-  assert.equal(runner.get('j1').progress?.note.length, 200);
+  assert.equal(runner.get('j1').notes?.at(-1)?.note.length, 200);
+  for (let i = 0; i < NOTES_KEPT; i++) runner.progress('j1', `step ${i}`);
+  assert.equal(runner.get('j1').notes?.length, NOTES_KEPT);
+  assert.equal(runner.get('j1').notes?.at(-1)?.n, NOTES_KEPT + 2);
   sessions[0].stop('ok');
   assert.throws(() => runner.progress('j1', 'late'), /isn't running/);
   runner.send('j1', 'more');
-  assert.equal(runner.get('j1').progress, undefined);
+  assert.equal(runner.get('j1').notes, undefined);
+  runner.progress('j1', 'Again');
+  assert.equal(runner.get('j1').notes?.[0].n, NOTES_KEPT + 3);
+});
+
+test('automatic steps: tool calls of a running job become steps, repeats and unknown tools are skipped', () => {
+  const { runner, sessions } = setup();
+  runner.start({ message: 'x' });
+  sessions[0].tool('Read', { file_path: '/home/m/projects/app/jobs.ts' });
+  assert.deepEqual(runner.get('j1').autoStep, { n: 1, note: 'reading jobs.ts', at: runner.get('j1').autoStep!.at, auto: true });
+  sessions[0].tool('Read', { file_path: '/home/m/projects/app/jobs.ts' });
+  sessions[0].tool('ToolSearch', { query: 'x' });
+  assert.equal(runner.get('j1').lastStep, 1);
+  runner.progress('j1', 'Read the code');
+  sessions[0].tool('Bash', { command: 'npm test', description: 'Run the tests' });
+  assert.deepEqual([runner.get('j1').autoStep?.n, runner.get('j1').autoStep?.note], [3, 'Run the tests']);
+  assert.equal(latestStep(runner.get('j1'))?.note, 'Run the tests');
+  runner.progress('j1', 'Tests pass');
+  assert.equal(latestStep(runner.get('j1'))?.note, 'Tests pass');
+  sessions[0].stop('ok');
+  sessions[0].tool('Read', { file_path: '/a/b.ts' }); // [Claude] after the turn: not a step
+  assert.equal(runner.get('j1').lastStep, 4);
+});
+
+test('autoStepFrom: what each tool call is called aloud', () => {
+  assert.equal(autoStepFrom('Bash', { command: 'rm -rf x', description: 'Remove the build folder' }), 'Remove the build folder');
+  assert.equal(autoStepFrom('Bash', { command: 'ls' }), 'running a command');
+  assert.equal(autoStepFrom('Edit', { file_path: '/a/b/c.ts' }), 'editing c.ts');
+  assert.equal(autoStepFrom('Write', { file_path: '/a/new.md' }), 'writing new.md');
+  assert.equal(autoStepFrom('Grep', { pattern: 'x' }), 'searching the files');
+  assert.equal(autoStepFrom('WebSearch', { query: 'x' }), 'searching the web');
+  assert.equal(autoStepFrom('Task', { description: 'Find the tests', prompt: '...' }), 'a subagent: Find the tests');
+  const todos = [{ content: 'Write tests', status: 'completed', activeForm: 'Writing tests' }, { content: 'Run tests', status: 'in_progress', activeForm: 'Running tests' }];
+  assert.equal(autoStepFrom('TodoWrite', { todos }), 'Running tests');
+  assert.equal(autoStepFrom('TodoWrite', { todos: [todos[0]] }), undefined);
+  assert.equal(autoStepFrom('mcp__x__y', {}), undefined);
 });
 
 function notifying() {
@@ -286,6 +324,7 @@ test('claudeArgs: explicit permission mode, remote control, hooks, new vs resume
   assert.deepEqual(settings.hooks.SessionStart, settings.hooks.Stop);
   assert.equal(settings.hooks.Stop[0].hooks[0].command, `cat >> '/s/it'\\''s.jsonl'; echo >> '/s/it'\\''s.jsonl'`);
   assert.equal(settings.permissions, undefined);
+  assert.deepEqual(settings.hooks.PreToolUse, [{ matcher: '*', ...settings.hooks.Stop[0] }]); // [Claude] every tool call is logged
   const rules = { allow: ['Read'], ask: [], deny: [] };
   const d = claudeArgs({ ...base, resume: false, addDir: '/home/m', permissions: rules });
   assert.ok(!d.includes('--add-dir')); // [Claude] since Claude Code 2.1.326, --add-dir asks in the terminal

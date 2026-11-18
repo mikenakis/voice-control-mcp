@@ -28,8 +28,12 @@ Work is done in jobs, named j1, j2, ... One job works at a time; each takes minu
   job comes back finished: then just tell him the answer.
 - More for the same job: send_to_claude_code with job set.
 - If a job is still working, tell him in a few words, then call get_job_status straight away. It waits by itself
-  until the job finishes or needs him (up to ${MAX_WAIT_SECONDS} s); keep calling it while the job works, with a
-  short word to him in between, so he never has to ask.
+  until the job finishes, needs him, or reports a new step (up to ${MAX_WAIT_SECONDS} s); keep calling it while the
+  job works, with a short word to him in between, so he never has to ask.
+- Replies about a working job carry its latest steps ("Latest step: ..." or "New steps: ...") and end with a
+  name like "(Heard up to step 7.)": pass that number as after in the next get_job_status call, so that it
+  brings only steps he hasn't heard. Read each step to him in a few words as it comes, like "Now it's running
+  the tests", and never repeat one. Don't say the step numbers.
 - At the start of a call, or when he asks whether anything needs him: anything_waiting.
 - A job waiting for a yes or no on an action (a permission question): say what is about to happen in as
   few words as possible, at most eight, naming what it affects, then "please confirm". Examples: "Delete
@@ -89,8 +93,12 @@ export const TOOLS: ToolDef[] = [
   {
     name: 'get_job_status',
     title: 'Job status',
-    description: `A job in short: working, waiting for a yes or no (and on what), asking a question, done (with its reply), failed or stopped. If the job is working, it first waits up to ${MAX_WAIT_SECONDS} s for it to finish or need Alex. Call it again while the job works.`,
-    inputSchema: obj({ job, wait_seconds: { type: 'integer', minimum: 0, maximum: MAX_WAIT_SECONDS, description: `How long to wait for the job to finish or need him. Default ${MAX_WAIT_SECONDS}; 0 answers at once.` } }),
+    description: `A job in short: working (with the steps he hasn't heard), waiting for a yes or no (and on what), asking a question, done (with its reply), failed or stopped. If the job is working, it first waits up to ${MAX_WAIT_SECONDS} s for it to finish, need Alex, or report a new step. Call it again while the job works.`,
+    inputSchema: obj({
+      job,
+      wait_seconds: { type: 'integer', minimum: 0, maximum: MAX_WAIT_SECONDS, description: `How long to wait for the job to finish, need him, or report a new step. Default ${MAX_WAIT_SECONDS}; 0 answers at once.` },
+      after: { type: 'integer', minimum: 0, description: 'The step number from "(Heard up to step N.)" in the last reply about this job: only later steps are told. Leave it out if there was none.' },
+    }),
     annotations: READ,
   },
   {
