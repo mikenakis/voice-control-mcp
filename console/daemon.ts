@@ -102,10 +102,15 @@ function readBody(req: http.IncomingMessage): Promise<Record<string, unknown>> {
   });
 }
 
+// [Claude] The text of each reply is kept here, so that the request handler can log the reply in full when it finishes.
+const replies = new WeakMap<http.ServerResponse, string>();
+
 function send(res: http.ServerResponse, status: number, body: unknown) {
   if (res.writableEnded || res.destroyed) return;
+  const text = JSON.stringify(body);
+  replies.set(res, text);
   res.writeHead(status, { 'content-type': 'application/json' });
-  res.end(JSON.stringify(body));
+  res.end(text);
 }
 
 async function socketInUse(socket: string): Promise<boolean> {
@@ -163,14 +168,25 @@ export async function startDaemon(
     homeGuard: (jobId) => homeGuardCommand(process.execPath, HOME_GUARD, opts.home ?? os.homedir(), jobId),
   });
 
+  let calls = 0;
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://bridge');
     const parts = url.pathname.split('/').filter(Boolean);
+    // [Claude] Log every call in full when it arrives and when it finishes.
+    // The arrival is logged after the body is read, because the body holds the arguments of the call.
+    const call = `call ${++calls} (${req.method} ${url.pathname})`;
+    const t0 = Date.now();
+    res.on('close', () => {
+      const took = `in ${Date.now() - t0} ms`;
+      if (!res.writableEnded) log(`${call} closed by the caller ${took}, without a reply`);
+      else log(`${call} finished ${took}: ${res.statusCode} ${replies.get(res) ?? ''}`);
+    });
     try {
+      const body = req.method === 'POST' ? await readBody(req) : {};
+      log(`${call} arrived${req.method === 'POST' ? `: ${JSON.stringify(body)}` : ''}`);
       if (req.method === 'GET' && url.pathname === '/jobs') return send(res, 200, runner.list());
       if (req.method === 'GET' && parts[0] === 'jobs' && parts.length === 2) return send(res, 200, runner.get(parts[1]));
       if (req.method !== 'POST') throw new BridgeError('Not found.', 404);
-      const body = await readBody(req);
       if (url.pathname === '/jobs') {
         const job = runner.start({ message: String(body.message ?? ''), folder: body.folder as string | undefined, outsideHome: body.outsideHome === true });
         log(`${job.id} started in ${job.cwd}: ${job.title}`);
