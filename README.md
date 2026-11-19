@@ -174,9 +174,10 @@ read-only job took 16 s, of which about 5 s was Claude Code starting, 2 s prepar
 8.5 s two model calls (Opus 5.5, medium effort). Voice Claude also heard late, up to 28 s after a job
 finished. Fixes:
 
-- `send_to_claude_code`, `get_job_status` and `answer` wait up to 12 s for the job (`toolWaitSeconds`
-  in `shared/protocol.ts`), so a quick job answers in the same turn; voice Claude keeps checking while
-  a job works.
+- `get_job_status` waits up to 12 s for the job (`toolWaitSeconds` in `shared/protocol.ts`), and voice
+  Claude keeps checking while a job works. `send_to_claude_code` and `answer` answer at once (2026-11-19):
+  they used to wait up to 12 s too, and the Claude app moves a call that takes more than about 10 s to the
+  background, which broke the status loop of voice Claude.
 - A warm session: while nothing is busy (after 15 s of quiet), the daemon keeps one Claude Code
   session started in `~/jobs` for the next home-folder job, which types into it. `BRIDGE_WARM=0` turns
   it off. The same job now takes about 10 s.
