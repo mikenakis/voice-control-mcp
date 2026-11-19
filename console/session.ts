@@ -42,8 +42,9 @@ export interface HookEvent {
   last_assistant_message?: string;
   message?: string;
   notification_type?: string;
-  tool_name?: string; // [Claude] PreToolUse
-  tool_input?: unknown; // [Claude] PreToolUse
+  tool_name?: string; // [Claude] PreToolUse, PostToolUse
+  tool_input?: unknown; // [Claude] PreToolUse, PostToolUse
+  tool_response?: unknown; // [Claude] PostToolUse
   error?: string; // [Claude] StopFailure: authentication_failed, rate_limit, server_error and the like
   error_details?: string; // [Claude] StopFailure
 }
@@ -114,6 +115,9 @@ export function claudeArgs(o: SessionOptions): string[] {
         { matcher: '*', hooks: [{ type: 'command', command: append }] },
         ...(o.homeGuard ? [{ matcher: 'Write|Edit|MultiEdit|NotebookEdit|Bash', hooks: [{ type: 'command', command: o.homeGuard, timeout: 60 }] }] : []),
       ],
+      // [Claude] Log the tool calls that start or stop background tasks, because a job finishes only once its
+      // [Claude] background tasks have ended, and only the result of the call carries the id of the task it started.
+      PostToolUse: [{ matcher: 'Bash|Agent|Task|TaskStop|KillShell', hooks: [{ type: 'command', command: append }] }],
     },
     // [Claude] Give the extra folder through the settings, because since Claude Code 2.1.326 --add-dir asks in the
     // [Claude] terminal whether to trust the folder, and for the home folder the answer holds for one session only.
