@@ -62,6 +62,9 @@ are in `~/.claude/settings.json`, which jobs load too.
   Bash rules, so no Bash rule catches a redirection that overwrites a permission file; instead, the
   PreToolUse hook `~/.claude/hooks/block-permission-file-redirects.py`, registered in `~/.claude/settings.json`
   (which jobs load too), denies those commands.
+- **Scripts never ask** (2026-11-19), with or without `sudo`: `python`, `node`, `perl`, `bash -c`,
+  `sudo env`, `sudo su`, `sudo -i`, `sudo -s` and `find -exec sh` go through. Alex accepts that the
+  rules cannot see what a script does inside.
 
 **Confirming by voice** (in voice Claude's instructions, `shared/protocol.ts`): for each permission
 question voice Claude says what is about to happen in as few words as possible, at most eight, naming
