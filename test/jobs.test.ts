@@ -487,6 +487,26 @@ test('an idle prompt after a finished turn changes nothing', () => {
   assert.equal(sessions[0].closed, false);
 });
 
+test('a background task that ends after the turn finished does not finish the job again (j55)', () => {
+  const { runner, sessions, sent } = withNotices();
+  runner.start({ message: 'x' });
+  sessions[0].cb.onEvent({ hook_event_name: 'UserPromptSubmit', prompt: 'x' });
+  // [Claude] A background task that ends during the turn is part of the turn.
+  sessions[0].cb.onEvent({ hook_event_name: 'UserPromptSubmit', prompt: '<task-notification>\n<task-id>a</task-id>' });
+  sessions[0].cb.onEvent({ hook_event_name: 'Stop', last_assistant_message: 'the real report' });
+  sessions[0].cb.onEvent({ hook_event_name: 'UserPromptSubmit', prompt: '<task-notification>\n<task-id>b</task-id>' });
+  sessions[0].cb.onEvent({ hook_event_name: 'Stop', last_assistant_message: 'the server stopped' });
+  const job = runner.get('j1');
+  assert.equal(job.status, 'done');
+  assert.equal(job.lastReply, 'the real report');
+  assert.equal(job.turns, 1);
+  assert.deepEqual(sent.filter((n) => n.title === 'j1 finished').map((n) => n.message), ['the real report']);
+  // [Claude] A prompt typed at claude.ai/code still starts a new turn.
+  sessions[0].cb.onEvent({ hook_event_name: 'UserPromptSubmit', prompt: 'more' });
+  assert.equal(runner.get('j1').status, 'working');
+  runner.shutdown();
+});
+
 function withNotices() {
   const home = tempDir();
   const state = tempDir();

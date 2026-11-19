@@ -573,6 +573,11 @@ export class JobRunner {
     if (BUSY.has(job.status)) this.update(job, { activityAt: Date.now() });
     switch (e.hook_event_name) {
       case 'UserPromptSubmit': // also when Alex types on the phone or at claude.ai/code
+        // [Claude] Ignore the report of a background task that ends after the turn has finished, because Claude Code
+        // [Claude] submits that report as a prompt of its own and answers it in a turn that nobody asked for.
+        // [Claude] Taking that turn as a new one finished the job a second time, and the short answer replaced the real
+        // [Claude] reply (j55 on 2026-11-19, when the Hugo server it had started in the background stopped).
+        if (!BUSY.has(job.status) && String(e.prompt ?? '').trimStart().startsWith('<task-notification>')) return;
         if (job.status !== 'working') this.markWorking(job);
         this.submitted.add(job.id);
         return;
@@ -596,7 +601,9 @@ export class JobRunner {
         this.autoProgress(job, String(e.tool_name ?? ''), e.tool_input);
         return;
       case 'Stop': {
-        if (job.status === 'stopped' || job.status === 'failed') return;
+        // [Claude] Ignore the end of a turn that the bridge did not take as one (a stopped or failed job, or the
+        // [Claude] answer to the report of a background task), so that a job finishes only once per turn.
+        if (!BUSY.has(job.status)) return;
         const reply = String(e.last_assistant_message ?? '').trim();
         const asked = questionIn(reply) !== undefined;
         this.update(job, { status: asked ? 'question' : 'done', lastReply: reply, permission: undefined, ...(asked ? { asks: (job.asks ?? 0) + 1 } : {}) });
