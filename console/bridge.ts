@@ -10,6 +10,7 @@
 //   claude-bridge answer yes|no [job]                       answer a permission question
 //   claude-bridge stop [job]                                interrupt the running job
 //   claude-bridge progress [-j job] note...                 [Claude] a progress note from a running job
+//   claude-bridge restart                                   [Claude] restart the daemon once no job is busy
 //
 // -w / --wait follows the job until its turn ends, asking permission questions here in the terminal.
 // --json prints raw JSON instead.
@@ -34,6 +35,7 @@ const USAGE = `usage:
   claude-bridge answer yes|no [job]
   claude-bridge stop [job]
   claude-bridge progress [-j job] note...   (also: bridge-progress note...)
+  claude-bridge restart                     (once no job is busy; systemd starts the daemon again)
 options: --json for raw output`;
 
 const { values: opt, positionals } = parseArgs({
@@ -140,7 +142,7 @@ async function main() {
   if (opt.help || !command) return console.log(USAGE);
   switch (command) {
     case 'daemon': {
-      const d = await startDaemon({ relayUrl: opt.relay ?? process.env.BRIDGE_RELAY_URL });
+      const d = await startDaemon({ relayUrl: opt.relay ?? process.env.BRIDGE_RELAY_URL, exit: () => void stop() });
       const stop = async () => {
         await d.close();
         process.exit(0);
@@ -196,6 +198,11 @@ async function main() {
       const note = rest.join(' ').trim();
       if (!note) throw new Error('What was done? claude-bridge progress <short note>');
       await call<Job>('POST', `/jobs/${encodeURIComponent(id)}/progress`, { note });
+      return;
+    }
+    case 'restart': {
+      const r = await call<{ waitingFor?: string }>('POST', '/restart', {});
+      console.log(r.waitingFor ? `The daemon restarts as soon as ${r.waitingFor} finishes its turn.` : 'The daemon restarts now.');
       return;
     }
     default:

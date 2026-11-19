@@ -485,3 +485,74 @@ test('an idle prompt after a finished turn changes nothing', () => {
   assert.equal(runner.get('j1').status, 'done');
   assert.equal(sessions[0].closed, false);
 });
+
+function withNotices() {
+  const home = tempDir();
+  const state = tempDir();
+  const { factory, sessions } = fakeFactory();
+  const sent: Notice[] = [];
+  const file = path.join(state, 'jobs.json');
+  const store = new Store(file);
+  const make = (s = store) => new JobRunner({ store: s, factory, home, eventsDir: state, screensDir: state, permissionHook: () => 'hook', hasTranscript: () => true, notify: (n) => void sent.push(n) });
+  return { runner: make(), make, sessions, sent, file };
+}
+
+test('a turn cut off by a bridge restart fails the job and tells Alex', () => {
+  const { runner, make, sent, file } = withNotices();
+  runner.start({ message: 'long work' });
+  // [Claude] Start a second runner on the same jobs file without closing the first, like a daemon that was killed.
+  const again = make(new Store(file));
+  assert.equal(again.get('j1').status, 'failed');
+  assert.deepEqual(sent.pop(), { title: 'j1 failed', message: 'The bridge restarted during this turn. Send a message to continue the job.', priority: 4 });
+  again.shutdown();
+  runner.shutdown();
+});
+
+test('a signal the bridge does not understand fails a busy job with the reason, and is reported for an idle one', () => {
+  const { runner, sessions, sent } = withNotices();
+  runner.start({ message: 'x' });
+  sessions[0].cb.onEvent({ hook_event_name: 'Notification', notification_type: 'auth_success' });
+  sessions[0].cb.onEvent({ hook_event_name: 'SessionStart' });
+  assert.equal(runner.get('j1').status, 'working');
+  sessions[0].cb.onEvent({ hook_event_name: 'Notification', notification_type: 'elicitation_dialog', message: 'Server wants input' });
+  assert.equal(runner.get('j1').status, 'failed');
+  assert.match(runner.get('j1').error!, /doesn't understand: a notification of type elicitation_dialog: Server wants input/);
+  assert.equal(sent.pop()?.title, 'j1 failed');
+  assert.equal(sessions[0].closed, true);
+
+  runner.send('j1', 'again');
+  sessions[1].cb.onEvent({ hook_event_name: 'BrandNewHook' });
+  assert.match(runner.get('j1').error!, /a hook event named BrandNewHook/);
+
+  runner.send('j1', 'once more');
+  sessions[2].cb.onUnreadable('garbage');
+  assert.match(runner.get('j1').error!, /an unreadable event: garbage/);
+
+  runner.send('j1', 'last');
+  sessions[3].stop('ok');
+  sent.length = 0;
+  sessions[3].cb.onEvent({ hook_event_name: 'BrandNewHook' });
+  assert.equal(runner.get('j1').status, 'done');
+  assert.equal(sent.pop()?.title, 'j1: Claude Code sent something unknown');
+  runner.shutdown();
+});
+
+test('a requested restart waits until no job is busy and refuses new work meanwhile', () => {
+  const { runner, sessions } = setup();
+  runner.start({ message: 'x' });
+  let restarts = 0;
+  runner.restartWhenIdle(() => restarts++);
+  assert.equal(restarts, 0);
+  assert.throws(() => runner.start({ message: 'y' }), /restarting/);
+  sessions[0].stop('ok');
+  assert.equal(restarts, 1);
+  assert.throws(() => runner.send('j1', 'more'), /restarting/);
+  runner.shutdown();
+});
+
+test('a requested restart with no busy job happens at once', () => {
+  const { runner } = setup();
+  let restarts = 0;
+  runner.restartWhenIdle(() => restarts++);
+  assert.equal(restarts, 1);
+});
