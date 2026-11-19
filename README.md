@@ -27,8 +27,14 @@ bin/claude-bridge status [job] [-w] | list | answer yes|no [job] | stop [job]
 - A job's reply that ends with `QUESTION: ...` marks the job as asking.
 - A turn that Claude Code ends with an API error (logged out, usage limit, service error) fails the job
   with the reason, through the StopFailure hook, and closes its session, so the next message starts a new
-  process that reads the login again. A turn that goes idle unreported (an `idle_prompt` notification while
-  working) fails the job too.
+  process that reads the login again. A turn that ends unreported fails the job too: Claude Code's
+  `idle_prompt` notification while the job is working, which Claude Code sends only when no turn is running
+  (not during a long build or long thinking) and its prompt has waited a minute for input.
+- A signal from Claude Code that the bridge doesn't understand (an unknown hook event, an unknown
+  notification type, an unreadable event line) fails the running job with the reason; for a job that
+  isn't running, Alex is told.
+- Every failed job sends a push notification, including a turn cut off by a bridge restart (sent when
+  the daemon starts again).
 - A job in a project repository (under `~/projects`) runs in that folder. A job anywhere else, home
   included, starts in `~/jobs` with its folder added (`--add-dir`): Claude Code never saves trust for
   the home folder itself.
@@ -142,7 +148,8 @@ after a crash. It connects to the hub on its own (`BRIDGE_RELAY_URL` in the unit
 systemctl --user link ~/projects/claude-bridge/deploy/claude-bridge.service   # once
 systemctl --user enable --now claude-bridge                                    # once
 loginctl enable-linger                                                         # once
-systemctl --user restart claude-bridge      # after changing the code
+bin/claude-bridge restart                   # after changing the code: waits until no job is busy
+systemctl --user restart claude-bridge      # at once, cutting off a running turn
 journalctl --user -u claude-bridge -f       # its log
 ```
 

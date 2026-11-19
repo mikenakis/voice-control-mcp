@@ -62,6 +62,12 @@ export const PROGRESS_NOTE_MAX_LENGTH = 200;
 /** [Claude] How many bridge-progress notes of a turn are kept; older ones are dropped, so the job file stays small. */
 export const NOTES_KEPT = 20;
 const NO = 'Alex said no.';
+/**
+ * [Claude] The types of Notification hook events that the bridge understands; any other type fails the turn.
+ * [Claude] Prompts for permission reach the bridge through the PermissionRequest hook, and idle_prompt is handled in
+ * [Claude] onEvent; the rest report things that need nothing from the bridge.
+ */
+const KNOWN_NOTIFICATIONS = new Set(['permission_prompt', 'idle_prompt', 'auth_success', 'agent_completed', 'push_notification']);
 
 /**
  * [Claude] A step for voice Claude derived from a tool call (a PreToolUse hook event), or undefined for a tool not worth
@@ -187,13 +193,15 @@ export class JobRunner {
   private stuckTimer?: NodeJS.Timeout;
   private stuckAlerted = new Map<string, number>(); // [Claude] job id → the activityAt it was reported stuck for
   private submitted = new Set<string>(); // [Claude] ids of jobs whose current turn Claude Code has taken (UserPromptSubmit)
+  private onIdle?: () => void; // [Claude] set by restartWhenIdle
 
   constructor(o: RunnerOptions) {
     this.o = o;
     // A turn that was running when the bridge stopped can't be followed any more.
+    // [Claude] Fail it through update, so that Alex is told, because every failed job must reach him.
     for (const j of o.store.all()) {
       if (BUSY.has(j.status)) {
-        o.store.update(j, { status: 'failed', permission: undefined, error: 'The bridge restarted during this turn. Send a message to continue the job.' });
+        this.update(j, { status: 'failed', permission: undefined, error: 'The bridge restarted during this turn. Send a message to continue the job.' });
       }
     }
     this.scheduleWarm();
@@ -210,6 +218,7 @@ export class JobRunner {
   private update(job: Job, change: Partial<Job>) {
     const before = job.status;
     this.o.store.update(job, change);
+    this.restartIfIdle();
     if (!this.o.notify || !this.adopted(job) || job.status === before) return;
     const reply = (job.lastReply ?? '').trim();
     switch (job.status) {
@@ -263,6 +272,7 @@ export class JobRunner {
   }
 
   private refuseIfBusy() {
+    if (this.onIdle) throw new BridgeError('The bridge is restarting to apply an update. Send the message again in half a minute.', 503);
     const b = this.busy();
     if (b) {
       const what = b.status === 'permission' ? `waiting for a yes or no (${b.permission?.summary})` : 'still working';
@@ -369,6 +379,24 @@ export class JobRunner {
     };
   }
 
+  /**
+   * [Claude] Calls `restart` as soon as no job is working or waiting for a yes or no, and refuses new jobs and messages
+   * [Claude] from now on, so that a restart that applies an update never cuts off a turn (j49 on 2026-11-19).
+   */
+  restartWhenIdle(restart: () => void) {
+    this.onIdle = restart;
+    clearTimeout(this.warmTimer);
+    this.restartIfIdle();
+  }
+
+  private restartIfIdle() {
+    const restart = this.onIdle;
+    if (!restart || this.busy()) return;
+    // [Claude] Clear the callback, but leave new work refused, so that the restart happens once.
+    this.onIdle = () => {};
+    restart();
+  }
+
   /** Something to tell Alex once, at the start of the next call (e.g. Claude Code was updated). */
   addNotice(text: string) {
     if (!this.notices.includes(text)) this.notices.push(text);
@@ -415,7 +443,7 @@ export class JobRunner {
   }
 
   private ensureWarm() {
-    if (!this.o.warm || Date.now() < this.warmPausedUntil || this.busy()) return;
+    if (!this.o.warm || this.onIdle || Date.now() < this.warmPausedUntil || this.busy()) return;
     const id = this.o.store.nextId();
     if (this.warm?.handle.alive && this.warm.job.id === id) return;
     this.warm?.handle.close();
@@ -489,6 +517,9 @@ export class JobRunner {
         onEvent: (e) => {
           if (this.adopted(job)) this.onEvent(job, e, handle);
         },
+        onUnreadable: (line) => {
+          if (this.adopted(job)) this.onUnreadable(job, line, handle);
+        },
         onTrustPrompt: () => {
           if (this.adopted(job)) {
             this.update(job, { status: 'failed', error: `Claude Code asks whether to trust ${job.cwd}. Open claude there once and accept, then send again.` });
@@ -550,6 +581,10 @@ export class JobRunner {
         this.fail(job, failureReason(e), handle);
         return;
       case 'Notification':
+        if (!KNOWN_NOTIFICATIONS.has(String(e.notification_type))) {
+          this.notUnderstood(job, `a notification of type ${e.notification_type ?? '(none)'}: ${String(e.message ?? '').slice(0, 300)}`, handle);
+          return;
+        }
         // [Claude] Fail a turn that went idle without Stop or StopFailure, because nothing else would end it.
         // [Claude] Claude Code sends idle_prompt after the prompt has waited for input for a minute, so it arrives
         // [Claude] during a turn only if the turn ended unreported (j47 and j48 on 2026-11-19, before StopFailure was
@@ -568,7 +603,27 @@ export class JobRunner {
         this.scheduleWarm();
         return;
       }
+      case 'SessionStart':
+        return;
+      default:
+        this.notUnderstood(job, `a hook event named ${e.hook_event_name}`, handle);
     }
+  }
+
+  /**
+   * [Claude] Fails the turn of a job when its session sends a signal the bridge doesn't understand (Alex's rule of
+   * [Claude] 2026-11-19), because the bridge can't tell whether the turn still runs; a job that isn't busy keeps its
+   * [Claude] status, but Alex is told.
+   */
+  private notUnderstood(job: Job, what: string, handle: SessionHandle) {
+    const error = `Claude Code sent something the bridge doesn't understand: ${what}. A Claude Code update may have changed it. Send the message again.`;
+    if (BUSY.has(job.status)) return this.fail(job, error, handle);
+    this.o.notify?.({ title: `${job.id}: Claude Code sent something unknown`, message: error, priority: 4 });
+  }
+
+  /** [Claude] Called with a line of the events file of a job that isn't one JSON object. */
+  private onUnreadable(job: Job, line: string, handle: SessionHandle) {
+    this.notUnderstood(job, `an unreadable event: ${line.slice(0, 300)}`, handle);
   }
 
   /**

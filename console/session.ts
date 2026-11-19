@@ -68,6 +68,7 @@ export interface SessionOptions {
 
 export interface SessionCallbacks {
   onEvent(e: HookEvent): void;
+  onUnreadable(line: string): void; // [Claude] a line of the events file that isn't one JSON object
   onTrustPrompt(): void; // Claude Code asks whether to trust the folder: the bridge doesn't answer that
   onUndelivered(why: string): void; // [Claude] a typed message wasn't taken, or arrived different
   onNoStart(screenTail: string): void; // [Claude] no SessionStart hook within the start timeout
@@ -242,8 +243,10 @@ export class PtySession implements SessionHandle {
       let e: HookEvent;
       try {
         e = JSON.parse(line) as HookEvent;
+        if (typeof e?.hook_event_name !== 'string') throw new Error('no hook_event_name');
       } catch {
-        continue; // not one JSON line: skip it
+        this.cb.onUnreadable(line);
+        continue;
       }
       if (e.hook_event_name === 'SessionStart') {
         clearTimeout(this.startTimer);

@@ -42,6 +42,8 @@ export function agentToken(p: DaemonPaths, create = false): string | undefined {
   return token;
 }
 
+/** [Claude] How long a requested restart waits, once no job is busy, before the daemon exits. */
+export const RESTART_DELAY_MS = 3000;
 const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 const HOOK = path.join(import.meta.dirname, 'permission-hook.ts');
 const HOME_GUARD = path.join(import.meta.dirname, 'home-guard.ts');
@@ -129,6 +131,8 @@ export async function startDaemon(
     claudeVersion?: () => string | undefined;
     permissions?: () => { allow: string[]; ask: string[]; deny: string[] };
     notify?: Notifier;
+    /** [Claude] Ends the daemon for a restart (systemd starts it again); called by POST /restart once no job is busy. */
+    exit?: () => void;
   } = {},
 ) {
   const p = opts.paths ?? paths();
@@ -179,6 +183,16 @@ export async function startDaemon(
       }
       if (parts[0] === 'jobs' && parts[2] === 'stop') return send(res, 200, runner.stop(parts[1]));
       if (parts[0] === 'jobs' && parts[2] === 'progress') return send(res, 200, runner.progress(parts[1], String(body.note ?? '')));
+      if (url.pathname === '/restart') {
+        const busy = runner.busy();
+        log(busy ? `restart requested: waiting for ${busy.id} to finish its turn` : 'restart requested');
+        runner.restartWhenIdle(() => {
+          log('restarting: no job is busy');
+          // [Claude] Wait before exiting, because the notification that the last job finished is still being sent.
+          setTimeout(() => opts.exit?.(), RESTART_DELAY_MS);
+        });
+        return send(res, 202, { waitingFor: busy?.id });
+      }
       if (url.pathname === '/answer') {
         const d = body.decision;
         if (d !== 'yes' && d !== 'no') throw new BridgeError('The answer must be yes or no.');
