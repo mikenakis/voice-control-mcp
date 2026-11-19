@@ -6,3 +6,5 @@ spike/sandbox/
 cloud/.dev.vars
 cloud/.wrangler/
 .wrangler/
+.vs/
+
