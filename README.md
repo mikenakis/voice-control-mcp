@@ -59,7 +59,9 @@ are in `~/.claude/settings.json`, which jobs load too.
   subcommands and options that change something (`sudo ufw allow`, not `sudo ufw status`), and the rules on
   the permission files match only commands that start with a writing verb (`rm`, `mv`, `cp`, `ln`, `tee`,
   `truncate`, `sed -i`). Claude Code strips output redirections (`> file`, `2>/dev/null`) before matching
-  Bash rules, so no Bash rule catches a redirection that overwrites a permission file.
+  Bash rules, so no Bash rule catches a redirection that overwrites a permission file; instead, the
+  PreToolUse hook `~/.claude/hooks/block-permission-file-redirects.py`, registered in `~/.claude/settings.json`
+  (which jobs load too), denies those commands.
 
 **Confirming by voice** (in voice Claude's instructions, `shared/protocol.ts`): for each permission
 question voice Claude says what is about to happen in as few words as possible, at most eight, naming
