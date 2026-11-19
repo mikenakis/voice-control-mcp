@@ -52,9 +52,14 @@ are in `~/.claude/settings.json`, which jobs load too.
   delete, in a repository or not (commits, pushes, merges, `curl`); publishing and deploying; GitHub posts;
   web fetches; the Google and Claude Docs connectors; calendar changes (`~/.claude/CLAUDE.md` says to ask
   Alex first if one would notify guests).
-- **Ask:** force pushes, `sudo`, `ssh` / `scp` / `sftp`, sending mail (Gmail send, reply, forward, shell
-  mailers), Drive shares (they email people), and edits to the permission settings
+- **Ask:** force pushes, destructive `sudo` commands, `ssh` / `scp` / `sftp`, sending mail (Gmail send, reply,
+  forward, shell mailers), Drive shares (they email people), and edits to the permission settings
   (`~/.claude/settings*.json`, `~/.claude.json`, project `.claude/settings*.json`, `deploy/job-permissions.json`).
+- **Read-only commands never ask** (2026-11-19), with or without `sudo`: the ask rules name only the
+  subcommands and options that change something (`sudo ufw allow`, not `sudo ufw status`), and the rules on
+  the permission files match only commands that start with a writing verb (`rm`, `mv`, `cp`, `ln`, `tee`,
+  `truncate`, `sed -i`). Claude Code strips output redirections (`> file`, `2>/dev/null`) before matching
+  Bash rules, so no Bash rule catches a redirection that overwrites a permission file.
 
 **Confirming by voice** (in voice Claude's instructions, `shared/protocol.ts`): for each permission
 question voice Claude says what is about to happen in as few words as possible, at most eight, naming
