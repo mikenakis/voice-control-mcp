@@ -142,6 +142,24 @@ export function questionIn(reply: string): string | undefined {
   return m ? m[1].trim() : undefined;
 }
 
+/** [Claude] What Alex hears when Claude Code ends a turn with an API error (a StopFailure hook event). */
+export function failureReason(e: HookEvent): string {
+  const details = [e.error_details, e.last_assistant_message].map((s) => String(s ?? '').replace(/\s+/g, ' ').trim()).filter(Boolean).join(' ').slice(0, 300);
+  const said = details ? ` It said: ${details}` : '';
+  switch (e.error) {
+    case 'authentication_failed':
+    case 'oauth_org_not_allowed':
+      return `Claude Code on Orion is not logged in. Run claude in a terminal on Orion and sign in with /login, then send the message again.${said}`;
+    case 'rate_limit':
+      return `Claude Code hit its usage limit. Send the message again when the limit resets.${said}`;
+    case 'overloaded':
+    case 'server_error':
+      return `The Claude service had an error. Send the message again in a while.${said}`;
+    default:
+      return `Claude Code couldn't run the turn (${e.error ?? 'unknown error'}). Send the message again.${said}`;
+  }
+}
+
 export function systemPrompt(job: Job): string {
   const folder = job.addDir ?? job.cwd;
   const where = job.addDir ? `${folder} (you start in ${job.cwd}, a scratch folder for jobs; work in ${folder}, and cd there before running commands)` : folder;
@@ -168,6 +186,7 @@ export class JobRunner {
   private warmPausedUntil = 0;
   private stuckTimer?: NodeJS.Timeout;
   private stuckAlerted = new Map<string, number>(); // [Claude] job id → the activityAt it was reported stuck for
+  private submitted = new Set<string>(); // [Claude] ids of jobs whose current turn Claude Code has taken (UserPromptSubmit)
 
   constructor(o: RunnerOptions) {
     this.o = o;
@@ -412,6 +431,7 @@ export class JobRunner {
   }
 
   private markWorking(job: Job) {
+    this.submitted.delete(job.id);
     this.update(job, { status: 'working', turns: job.turns + 1, error: undefined, permission: undefined, notes: undefined, autoStep: undefined, activityAt: Date.now() });
   }
 
@@ -467,7 +487,7 @@ export class JobRunner {
       },
       {
         onEvent: (e) => {
-          if (this.adopted(job)) this.onEvent(job, e);
+          if (this.adopted(job)) this.onEvent(job, e, handle);
         },
         onTrustPrompt: () => {
           if (this.adopted(job)) {
@@ -518,11 +538,24 @@ export class JobRunner {
     return handle;
   }
 
-  private onEvent(job: Job, e: HookEvent) {
+  private onEvent(job: Job, e: HookEvent, handle: SessionHandle) {
     if (BUSY.has(job.status)) this.update(job, { activityAt: Date.now() });
     switch (e.hook_event_name) {
       case 'UserPromptSubmit': // also when Alex types on the phone or at claude.ai/code
         if (job.status !== 'working') this.markWorking(job);
+        this.submitted.add(job.id);
+        return;
+      case 'StopFailure':
+        if (!BUSY.has(job.status)) return;
+        this.fail(job, failureReason(e), handle);
+        return;
+      case 'Notification':
+        // [Claude] Fail a turn that went idle without Stop or StopFailure, because nothing else would end it.
+        // [Claude] Claude Code sends idle_prompt after the prompt has waited for input for a minute, so it arrives
+        // [Claude] during a turn only if the turn ended unreported (j47 and j48 on 2026-11-19, before StopFailure was
+        // [Claude] logged); a turn not yet taken (no UserPromptSubmit) is left to the typist.
+        if (e.notification_type !== 'idle_prompt' || job.status !== 'working' || !this.submitted.has(job.id)) return;
+        this.fail(job, `Claude Code stopped working on the turn without finishing it. Send the message again. Last screen: ${(handle.screenTail?.() ?? '').trim().slice(-300)}`, handle);
         return;
       case 'PreToolUse':
         this.autoProgress(job, String(e.tool_name ?? ''), e.tool_input);
@@ -536,5 +569,19 @@ export class JobRunner {
         return;
       }
     }
+  }
+
+  /**
+   * [Claude] Fails the turn of a job and closes its session.
+   * [Claude] The session is closed because the next message for the job then starts a new Claude Code process, which
+   * [Claude] reads the login again (Alex may have signed in again meanwhile).
+   */
+  private fail(job: Job, error: string, handle: SessionHandle) {
+    this.submitted.delete(job.id);
+    const waiting = this.pending.get(job.id);
+    this.pending.delete(job.id);
+    waiting?.resolve({ behavior: 'deny', message: 'The turn failed.' });
+    this.update(job, { status: 'failed', permission: undefined, error });
+    handle.close();
   }
 }

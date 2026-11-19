@@ -44,6 +44,8 @@ export interface HookEvent {
   notification_type?: string;
   tool_name?: string; // [Claude] PreToolUse
   tool_input?: unknown; // [Claude] PreToolUse
+  error?: string; // [Claude] StopFailure: authentication_failed, rate_limit, server_error and the like
+  error_details?: string; // [Claude] StopFailure
 }
 
 export interface SessionOptions {
@@ -75,6 +77,8 @@ export interface SessionCallbacks {
 /** What the job runner needs from a live session (a fake in tests). */
 export interface SessionHandle {
   readonly alive: boolean;
+  /** [Claude] The end of the text in the terminal, for error messages. */
+  screenTail?(): string;
   type(text: string): void;
   interrupt(): void;
   close(): void;
@@ -100,6 +104,9 @@ export function claudeArgs(o: SessionOptions): string[] {
       UserPromptSubmit: log,
       Notification: log,
       Stop: log,
+      // [Claude] Log failed turns, because a turn that ends with an API error (e.g. an expired login) fires
+      // [Claude] StopFailure instead of Stop, and the job would otherwise look busy forever (j47 and j48 on 2026-11-19).
+      StopFailure: log,
       PermissionRequest: [{ matcher: '*', hooks: [{ type: 'command', command: o.permissionHook, timeout: PERMISSION_HOOK_TIMEOUT_S }] }],
       // [Claude] Log every tool call, because the job runner turns tool calls into steps that voice Claude reads out.
       PreToolUse: [
@@ -255,6 +262,10 @@ export class PtySession implements SessionHandle {
       .replace(/\x1b\[[0-9;?<>=]*[ -\/]*[@-~]/g, '')
       .replace(/\r/g, '\n')
       .replace(/\n{2,}/g, '\n');
+  }
+
+  screenTail(): string {
+    return this.screenText().slice(-600);
   }
 
   private key(k: string) {
