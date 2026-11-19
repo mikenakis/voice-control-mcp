@@ -50,6 +50,8 @@ export interface Job {
   autoStep?: ProgressStep; // [Claude] the latest step derived from a tool call in the current turn
   lastStep?: number; // [Claude] the number of the latest step of any kind, counting on across turns
   activityAt?: number; // [Claude] the last sign of life of the job: a turn started, a hook event or a progress note
+  background?: string[]; // [Claude] the ids of the background tasks of the session that are still running
+  replies?: string[]; // [Claude] the replies of the current turn, held back until its background tasks have ended
   createdAt: number;
   updatedAt: number;
 }

@@ -487,24 +487,78 @@ test('an idle prompt after a finished turn changes nothing', () => {
   assert.equal(sessions[0].closed, false);
 });
 
-test('a background task that ends after the turn finished does not finish the job again (j55)', () => {
+const bash = (id: string) => ({ hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command: 'hugo server', run_in_background: true }, tool_response: { stdout: '', backgroundTaskId: id } });
+const agent = (id: string) => ({ hook_event_name: 'PostToolUse', tool_name: 'Agent', tool_input: { prompt: 'p', run_in_background: true }, tool_response: { isAsync: true, status: 'async_launched', agentId: id } });
+const ended = (id: string) => ({ hook_event_name: 'UserPromptSubmit', prompt: `<task-notification>\n<task-id>${id}</task-id>\n<status>completed</status>\n</task-notification>` });
+
+test('a job with background tasks finishes once, after the last task ends, with all its replies (j55)', () => {
   const { runner, sessions, sent } = withNotices();
   runner.start({ message: 'x' });
-  sessions[0].cb.onEvent({ hook_event_name: 'UserPromptSubmit', prompt: 'x' });
-  // [Claude] A background task that ends during the turn is part of the turn.
-  sessions[0].cb.onEvent({ hook_event_name: 'UserPromptSubmit', prompt: '<task-notification>\n<task-id>a</task-id>' });
-  sessions[0].cb.onEvent({ hook_event_name: 'Stop', last_assistant_message: 'the real report' });
-  sessions[0].cb.onEvent({ hook_event_name: 'UserPromptSubmit', prompt: '<task-notification>\n<task-id>b</task-id>' });
-  sessions[0].cb.onEvent({ hook_event_name: 'Stop', last_assistant_message: 'the server stopped' });
+  const s = sessions[0];
+  s.cb.onEvent({ hook_event_name: 'UserPromptSubmit', prompt: 'x' });
+  s.cb.onEvent(bash('b1'));
+  s.cb.onEvent(agent('a1'));
+  s.cb.onEvent(ended('a1')); // [Claude] during the turn
+  s.cb.onEvent({ hook_event_name: 'Stop', last_assistant_message: 'the real report' });
+  assert.equal(runner.get('j1').status, 'working');
+  assert.equal(runner.get('j1').autoStep?.note, 'waiting for its background tasks to end');
+  // [Claude] Waiting at the prompt for the background task is not a turn that ended unreported.
+  s.cb.onEvent({ hook_event_name: 'Notification', notification_type: 'idle_prompt' });
+  assert.equal(runner.get('j1').status, 'working');
+  s.cb.onEvent(ended('b1'));
+  s.cb.onEvent({ hook_event_name: 'Stop', last_assistant_message: 'the server stopped' });
   const job = runner.get('j1');
   assert.equal(job.status, 'done');
-  assert.equal(job.lastReply, 'the real report');
+  assert.equal(job.lastReply, 'the real report\n\nthe server stopped');
   assert.equal(job.turns, 1);
-  assert.deepEqual(sent.filter((n) => n.title === 'j1 finished').map((n) => n.message), ['the real report']);
+  assert.equal(job.background, undefined);
+  assert.deepEqual(sent.filter((n) => n.title.startsWith('j1 ')).map((n) => n.title), ['j1 finished']);
+  runner.shutdown();
+});
+
+test('a background task stopped with TaskStop counts as ended, and a question is read from the reply that asks it', () => {
+  const { runner, sessions } = setup();
+  runner.start({ message: 'x' });
+  const s = sessions[0];
+  s.cb.onEvent({ hook_event_name: 'UserPromptSubmit', prompt: 'x' });
+  s.cb.onEvent(bash('b1'));
+  s.cb.onEvent({ hook_event_name: 'Stop', last_assistant_message: 'Done.\nQUESTION: Push it?' });
+  assert.equal(runner.get('j1').status, 'working');
+  s.cb.onEvent(ended('unknown')); // [Claude] the late report of a task the bridge does not know
+  s.cb.onEvent({ hook_event_name: 'PostToolUse', tool_name: 'TaskStop', tool_input: { task_id: 'b1' }, tool_response: { message: 'stopped' } });
+  s.cb.onEvent({ hook_event_name: 'Stop', last_assistant_message: 'Stopped the server.' });
+  const job = runner.get('j1');
+  assert.equal(job.status, 'question');
+  assert.equal(questionIn(job.lastReply!), 'Push it?');
+  runner.shutdown();
+});
+
+test('the report of a background task that ends after the job stopped starts no turn', () => {
+  const { runner, sessions } = setup();
+  runner.start({ message: 'x' });
+  const s = sessions[0];
+  s.cb.onEvent({ hook_event_name: 'UserPromptSubmit', prompt: 'x' });
+  s.cb.onEvent(bash('b1'));
+  runner.stop('j1');
+  s.cb.onEvent(ended('b1'));
+  s.cb.onEvent({ hook_event_name: 'Stop', last_assistant_message: 'the server stopped' });
+  assert.equal(runner.get('j1').status, 'stopped');
+  assert.equal(runner.get('j1').lastReply, 'Stopped on request.');
+  assert.equal(runner.get('j1').background, undefined);
   // [Claude] A prompt typed at claude.ai/code still starts a new turn.
-  sessions[0].cb.onEvent({ hook_event_name: 'UserPromptSubmit', prompt: 'more' });
+  s.cb.onEvent({ hook_event_name: 'UserPromptSubmit', prompt: 'more' });
   assert.equal(runner.get('j1').status, 'working');
   runner.shutdown();
+});
+
+test('the background tasks of a session are forgotten when it exits', () => {
+  const { runner, sessions } = setup();
+  runner.start({ message: 'x' });
+  sessions[0].cb.onEvent({ hook_event_name: 'UserPromptSubmit', prompt: 'x' });
+  sessions[0].cb.onEvent(bash('b1'));
+  sessions[0].cb.onExit(0, 'screen');
+  assert.equal(runner.get('j1').background, undefined);
+  assert.equal(runner.get('j1').status, 'failed');
 });
 
 function withNotices() {

@@ -148,6 +148,32 @@ export function questionIn(reply: string): string | undefined {
   return m ? m[1].trim() : undefined;
 }
 
+/**
+ * [Claude] Returns the id of the background task that a tool call started (PostToolUse), if it started one: a command
+ * [Claude] run in the background, or a subagent run in the background.
+ */
+export function backgroundTaskStarted(e: HookEvent): string | undefined {
+  if (e.hook_event_name !== 'PostToolUse' || !e.tool_response || typeof e.tool_response !== 'object') return undefined;
+  const r = e.tool_response as { backgroundTaskId?: unknown; isAsync?: unknown; agentId?: unknown };
+  if (typeof r.backgroundTaskId === 'string') return r.backgroundTaskId;
+  if (r.isAsync === true && typeof r.agentId === 'string') return r.agentId;
+  return undefined;
+}
+
+/**
+ * [Claude] Returns the id of the background task that ended, if the event reports one.
+ * [Claude] Claude Code reports a task that ends by itself with a prompt of its own, a task-notification; a task stopped
+ * [Claude] with TaskStop (KillShell before) gets no task-notification (checked with Claude Code 2.1.328 on 2026-11-19),
+ * [Claude] so the call of TaskStop is taken as its end.
+ */
+export function backgroundTaskEnded(e: HookEvent): string | undefined {
+  if (e.hook_event_name === 'UserPromptSubmit') return /^\s*<task-notification>[\s\S]*?<task-id>([^<]+)<\/task-id>/.exec(String(e.prompt ?? ''))?.[1].trim();
+  if (e.hook_event_name !== 'PostToolUse' || (e.tool_name !== 'TaskStop' && e.tool_name !== 'KillShell')) return undefined;
+  const i = (e.tool_input ?? {}) as { task_id?: unknown; shell_id?: unknown };
+  const id = i.task_id ?? i.shell_id;
+  return typeof id === 'string' ? id : undefined;
+}
+
 /** [Claude] What Alex hears when Claude Code ends a turn with an API error (a StopFailure hook event). */
 export function failureReason(e: HookEvent): string {
   const details = [e.error_details, e.last_assistant_message].map((s) => String(s ?? '').replace(/\s+/g, ' ').trim()).filter(Boolean).join(' ').slice(0, 300);
@@ -460,7 +486,7 @@ export class JobRunner {
 
   private markWorking(job: Job) {
     this.submitted.delete(job.id);
-    this.update(job, { status: 'working', turns: job.turns + 1, error: undefined, permission: undefined, notes: undefined, autoStep: undefined, activityAt: Date.now() });
+    this.update(job, { status: 'working', turns: job.turns + 1, error: undefined, permission: undefined, notes: undefined, autoStep: undefined, replies: undefined, activityAt: Date.now() });
   }
 
   /** [Claude] Records a progress note from a running job (the bridge-progress command). */
@@ -559,6 +585,8 @@ export class JobRunner {
             this.warm = undefined;
             this.warmPausedUntil = Math.max(this.warmPausedUntil, Date.now() + 60_000); // exited unused: back off
           }
+          // [Claude] Forget the background tasks of the session, because they end with it.
+          if (this.adopted(job) && job.background) this.update(job, { background: undefined });
           if (this.adopted(job) && BUSY.has(job.status)) {
             this.update(job, { status: 'failed', permission: undefined, error: `Claude Code exited (code ${code}) during the turn. Last screen: ${tail.trim().slice(-300)}` });
           }
@@ -571,13 +599,20 @@ export class JobRunner {
 
   private onEvent(job: Job, e: HookEvent, handle: SessionHandle) {
     if (BUSY.has(job.status)) this.update(job, { activityAt: Date.now() });
+    const started = backgroundTaskStarted(e);
+    if (started) this.update(job, { background: [...(job.background ?? []), started] });
+    const ended = backgroundTaskEnded(e);
+    if (ended && job.background?.includes(ended)) {
+      const left = job.background.filter((id) => id !== ended);
+      this.update(job, { background: left.length ? left : undefined });
+    }
     switch (e.hook_event_name) {
       case 'UserPromptSubmit': // also when Alex types on the phone or at claude.ai/code
-        // [Claude] Ignore the report of a background task that ends after the turn has finished, because Claude Code
-        // [Claude] submits that report as a prompt of its own and answers it in a turn that nobody asked for.
-        // [Claude] Taking that turn as a new one finished the job a second time, and the short answer replaced the real
-        // [Claude] reply (j55 on 2026-11-19, when the Hugo server it had started in the background stopped).
-        if (!BUSY.has(job.status) && String(e.prompt ?? '').trimStart().startsWith('<task-notification>')) return;
+        // [Claude] Ignore the report of a background task that ends while the job is not working (stopped or failed),
+        // [Claude] because Claude Code submits that report as a prompt of its own and answers it in a turn that nobody
+        // [Claude] asked for.
+        // [Claude] While the job is working, the report belongs to the turn, which waits for its background tasks.
+        if (ended !== undefined && !BUSY.has(job.status)) return;
         if (job.status !== 'working') this.markWorking(job);
         this.submitted.add(job.id);
         return;
@@ -594,19 +629,34 @@ export class JobRunner {
         // [Claude] Claude Code sends idle_prompt after the prompt has waited for input for a minute, so it arrives
         // [Claude] during a turn only if the turn ended unreported (j47 and j48 on 2026-11-19, before StopFailure was
         // [Claude] logged); a turn not yet taken (no UserPromptSubmit) is left to the typist.
-        if (e.notification_type !== 'idle_prompt' || job.status !== 'working' || !this.submitted.has(job.id)) return;
+        // [Claude] A turn that waits for its background tasks sits idle at the prompt by design.
+        if (e.notification_type !== 'idle_prompt' || job.status !== 'working' || !this.submitted.has(job.id) || job.background?.length) return;
         this.fail(job, `Claude Code stopped working on the turn without finishing it. Send the message again. Last screen: ${(handle.screenTail?.() ?? '').trim().slice(-300)}`, handle);
         return;
       case 'PreToolUse':
         this.autoProgress(job, String(e.tool_name ?? ''), e.tool_input);
         return;
+      case 'PostToolUse':
+        return;
       case 'Stop': {
         // [Claude] Ignore the end of a turn that the bridge did not take as one (a stopped or failed job, or the
-        // [Claude] answer to the report of a background task), so that a job finishes only once per turn.
+        // [Claude] answer to the report of a background task that ended after the job stopped).
         if (!BUSY.has(job.status)) return;
-        const reply = String(e.last_assistant_message ?? '').trim();
-        const asked = questionIn(reply) !== undefined;
-        this.update(job, { status: asked ? 'question' : 'done', lastReply: reply, permission: undefined, ...(asked ? { asks: (job.asks ?? 0) + 1 } : {}) });
+        const replies = [...(job.replies ?? []), String(e.last_assistant_message ?? '').trim()].filter((r) => r);
+        // [Claude] Hold the reply back while background tasks run, because Claude Code answers the report of each task
+        // [Claude] that ends with a turn of its own, and each of those turns ends with a Stop.
+        // [Claude] Finishing at the first Stop finished j55 twice (2026-11-19), and the short answer about the Hugo
+        // [Claude] server it had started in the background replaced the real reply.
+        if (job.background?.length) {
+          const n = (job.lastStep ?? 0) + 1;
+          this.update(job, { replies, autoStep: { n, note: 'waiting for its background tasks to end', at: Date.now(), auto: true }, lastStep: n });
+          return;
+        }
+        // [Claude] Put the reply that asks a question last, because the question is read from the last line.
+        const asking = replies.findLast((r) => questionIn(r) !== undefined);
+        const reply = [...replies.filter((r) => r !== asking), ...(asking ? [asking] : [])].join('\n\n');
+        const asked = asking !== undefined;
+        this.update(job, { status: asked ? 'question' : 'done', lastReply: reply, replies: undefined, permission: undefined, ...(asked ? { asks: (job.asks ?? 0) + 1 } : {}) });
         this.scheduleWarm();
         return;
       }
