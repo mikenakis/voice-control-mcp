@@ -322,6 +322,7 @@ test('claudeArgs: explicit permission mode, remote control, hooks, new vs resume
   const settings = JSON.parse(a[a.indexOf('--settings') + 1]);
   assert.equal(settings.hooks.PermissionRequest[0].hooks[0].command, 'hook');
   assert.deepEqual(settings.hooks.SessionStart, settings.hooks.Stop);
+  assert.deepEqual(settings.hooks.StopFailure, settings.hooks.Stop); // [Claude] failed turns are logged
   assert.equal(settings.hooks.Stop[0].hooks[0].command, `cat >> '/s/it'\\''s.jsonl'; echo >> '/s/it'\\''s.jsonl'`);
   assert.equal(settings.permissions, undefined);
   assert.deepEqual(settings.hooks.PreToolUse, [{ matcher: '*', ...settings.hooks.Stop[0] }]); // [Claude] every tool call is logged
@@ -437,4 +438,50 @@ test('the real rules file: valid, nothing prohibited, and the risky actions all 
     'Edit(~/projects/claude-bridge/deploy/job-permissions.json)', 'mcp__claude_ai_Gmail__send_message']) assert.ok(r.ask.includes(rule), rule);
   for (const rule of ['Read', 'Edit', 'Bash', 'mcp__claude_ai_Claude_Docs']) assert.ok(r.allow.includes(rule), rule); // Alex: fewer questions
   for (const rule of r.allow) assert.ok(!r.deny.includes(rule) && !r.ask.includes(rule), `${rule} is in two lists`);
+});
+
+test('a turn that fails with an API error fails the job with the reason, tells Alex, and closes the session', () => {
+  const home = tempDir();
+  const state = tempDir();
+  const { factory, sessions } = fakeFactory();
+  const sent: Notice[] = [];
+  const runner = new JobRunner({ store: new Store(path.join(state, 'jobs.json')), factory, home, eventsDir: state, screensDir: state, permissionHook: () => 'hook', hasTranscript: () => true, notify: (n) => void sent.push(n) });
+  runner.start({ message: 'add a rule' });
+  sessions[0].cb.onEvent({ hook_event_name: 'UserPromptSubmit', prompt: 'add a rule' });
+  sessions[0].cb.onEvent({ hook_event_name: 'StopFailure', error: 'authentication_failed', last_assistant_message: 'Login expired · Please run /login' });
+  const job = runner.get('j1');
+  assert.equal(job.status, 'failed');
+  assert.match(job.error!, /not logged in.*\/login.*Login expired/);
+  assert.equal(sessions[0].closed, true);
+  assert.equal(sent.pop()?.title, 'j1 failed');
+  // [Claude] The next message starts a new process.
+  runner.send('j1', 'again');
+  assert.equal(sessions.length, 2);
+  assert.equal(sessions[1].opts.resume, true);
+  assert.equal(runner.get('j1').status, 'working');
+  runner.shutdown();
+});
+
+test('a taken turn that goes idle without Stop fails the job; an idle prompt before the turn is taken does not', () => {
+  const { runner, sessions } = setup();
+  runner.start({ message: 'x' });
+  sessions[0].cb.onEvent({ hook_event_name: 'Notification', notification_type: 'idle_prompt' });
+  assert.equal(runner.get('j1').status, 'working');
+  sessions[0].cb.onEvent({ hook_event_name: 'UserPromptSubmit', prompt: 'x' });
+  sessions[0].cb.onEvent({ hook_event_name: 'Notification', notification_type: 'permission_prompt' });
+  assert.equal(runner.get('j1').status, 'working');
+  sessions[0].cb.onEvent({ hook_event_name: 'Notification', notification_type: 'idle_prompt' });
+  assert.equal(runner.get('j1').status, 'failed');
+  assert.match(runner.get('j1').error!, /without finishing it/);
+  assert.equal(sessions[0].closed, true);
+});
+
+test('an idle prompt after a finished turn changes nothing', () => {
+  const { runner, sessions } = setup();
+  runner.start({ message: 'x' });
+  sessions[0].cb.onEvent({ hook_event_name: 'UserPromptSubmit', prompt: 'x' });
+  sessions[0].stop('ok');
+  sessions[0].cb.onEvent({ hook_event_name: 'Notification', notification_type: 'idle_prompt' });
+  assert.equal(runner.get('j1').status, 'done');
+  assert.equal(sessions[0].closed, false);
 });

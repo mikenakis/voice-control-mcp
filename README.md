@@ -25,6 +25,10 @@ bin/claude-bridge status [job] [-w] | list | answer yes|no [job] | stop [job]
 - Permission questions wait for `answer yes|no`, or are asked in the terminal with `-w`. An answer
   given in the Claude app first wins, and the bridge drops the question.
 - A job's reply that ends with `QUESTION: ...` marks the job as asking.
+- A turn that Claude Code ends with an API error (logged out, usage limit, service error) fails the job
+  with the reason, through the StopFailure hook, and closes its session, so the next message starts a new
+  process that reads the login again. A turn that goes idle unreported (an `idle_prompt` notification while
+  working) fails the job too.
 - A job in a project repository (under `~/projects`) runs in that folder. A job anywhere else, home
   included, starts in `~/jobs` with its folder added (`--add-dir`): Claude Code never saves trust for
   the home folder itself.
