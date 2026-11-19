@@ -108,13 +108,16 @@ export class Relay {
   }
 
   private async call(msg: Extract<HubToAgent, { type: 'call' }>) {
+    // [Claude] Log the call in full, with its text JSON-encoded, so that each log entry stays on one line.
+    const t0 = Date.now();
+    this.log(`relay call ${msg.id} arrived: ${msg.tool} ${JSON.stringify(msg.args ?? {})}`);
     let result: ToolResult;
     try {
       result = await this.o.runTool(msg.tool, msg.args ?? {});
     } catch (e) {
       result = { text: `Something went wrong on Orion: ${(e as Error).message}`, isError: true };
     }
-    this.log(`relay: ${msg.tool} -> ${result.isError ? 'error: ' : ''}${result.text.slice(0, 120)}`);
+    this.log(`relay call ${msg.id} finished in ${Date.now() - t0} ms: ${msg.tool} -> ${result.isError ? 'error ' : ''}${JSON.stringify(result.text)}`);
     this.send({ type: 'result', id: msg.id, ...result });
   }
 
