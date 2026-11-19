@@ -64,14 +64,13 @@ test('every tool is marked read-only, so voice mode does not ask on each call', 
   for (const t of TOOLS) assert.equal(t.annotations.readOnlyHint, true, t.name);
 });
 
-test('a quick job comes back finished from send_to_claude_code itself', async () => {
+test('send_to_claude_code answers at once with the default waits, without waiting for the job', async () => {
   const { sessions, call } = setup();
-  setTimeout(() => sessions[0].stop('Ten folders.'), 300);
   const t0 = Date.now();
-  assert.equal((await call('send_to_claude_code', { message: 'which folders?' })).text, 'j1 finished. Ten folders.');
-  assert.ok(Date.now() - t0 < 2000);
-  setTimeout(() => sessions[0].stop('Still ten.'), 300);
-  assert.equal((await call('send_to_claude_code', { message: 'again?', job: 'j1' })).text, 'j1 finished. Still ten.');
+  assert.equal((await call('send_to_claude_code', { message: 'which folders?' })).text, "Started j1 in your home folder. It's still working.");
+  sessions[0].stop('Ten folders.');
+  assert.equal((await call('send_to_claude_code', { message: 'again?', job: 'j1' })).text, "Sent to j1. It's working on it.");
+  assert.ok(Date.now() - t0 < 1000);
 });
 
 test('get_job_status waits by default, and wait_seconds 0 answers at once', async () => {
