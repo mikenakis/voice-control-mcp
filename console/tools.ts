@@ -104,8 +104,16 @@ export function describe(job: Job, now = Date.now(), after?: number): string {
       return `${job.id} is working on: ${job.title}.${activity(job, now, after)}`;
     case 'permission':
       return `${job.id} is waiting for a yes or no. It wants to ${job.permission?.summary ?? 'do something'}. (Question ${questionId(job)}.)`;
-    case 'question':
-      return `${job.id} asked: ${questionIn(job.lastReply ?? '') ?? job.lastReply} (Question ${questionId(job)}.)`;
+    case 'question': {
+      // [Claude] Say the text above the question line too, because a job explains its question there (j89.3 and j89.4
+      // [Claude] on 2026-11-23 reached Alex as the bare question).
+      const reply = (job.lastReply ?? '').trim();
+      const question = questionIn(reply);
+      if (question === undefined) return `${job.id} asked: ${reply} (Question ${questionId(job)}.)`;
+      const explanation = reply.slice(0, reply.lastIndexOf('\n') + 1).trim();
+      const asked = `asked: ${question} (Question ${questionId(job)}.)`;
+      return explanation ? `${job.id} wrote: ${explanation}\n\nThen it ${asked}` : `${job.id} ${asked}`;
+    }
     case 'done':
       return `${job.id} finished. ${job.lastReply ?? ''}`.trim();
     case 'failed':
