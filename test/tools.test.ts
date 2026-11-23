@@ -54,7 +54,7 @@ test('a whole voice flow: start, waiting, yes, done, follow-up, question, answer
 
   assert.equal((await call('send_to_claude_code', { message: 'and the desktop', job: '1' })).text, "Sent to j1. It's working on it.");
   sessions[0].stop('Which folder on the desktop?\nQUESTION: The screenshots folder or all of it?');
-  assert.equal((await call('anything_waiting')).text, 'j1 asked: The screenshots folder or all of it? (Question j1.3.)');
+  assert.equal((await call('anything_waiting')).text, 'j1 wrote: Which folder on the desktop?\n\nThen it asked: The screenshots folder or all of it? (Question j1.3.)');
   assert.equal((await call('answer', { question: 'j1.3', answer: 'just the screenshots' })).text, "Sent your answer to j1. It's working on it.");
   assert.match((await call('answer', { question: 'j1.3', answer: 'just the screenshots' })).text, /^Ignored/);
   assert.deepEqual(sessions[0].typed, ['and the desktop', 'just the screenshots']);
