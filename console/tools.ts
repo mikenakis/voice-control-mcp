@@ -1,5 +1,5 @@
-// The MCP tools (shared/protocol.ts), run on Orion against the job runner. Every reply is a few short
-// plain sentences, because voice Claude reads it aloud.
+// [Claude] The actions of the MCP tool (shared/protocol.ts), run on Orion against the job runner. Every reply is a few
+// short plain sentences, because voice Claude reads it aloud.
 
 import { type ToolResult, toolWaitSeconds } from '../shared/protocol.ts';
 import { BridgeError } from './errors.ts';

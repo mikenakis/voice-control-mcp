@@ -96,9 +96,20 @@ Jobs are still told to change home files with the edit tools.
 ## Cloud part (build steps 3 to 5)
 
 A Cloudflare Worker (`cloud/`) with one Durable Object, the hub. Voice Claude calls the MCP endpoint
-`/mcp`; the hub forwards each tool call over the daemon's outbound WebSocket (`/agent`) and answers well
-before claude.ai gives up on a tool call (about 270 s). Tools: `send_to_claude_code`, `get_job_status`, `anything_waiting`,
-`answer`, `stop_job` (`shared/protocol.ts`). All five are marked read-only (`readOnlyHint`), though three act,
+`/mcp`; the hub forwards each call over the daemon's outbound WebSocket (`/agent`) and answers well
+before claude.ai gives up on a tool call (about 270 s).
+
+The server offers exactly one tool, `claude_code`, whose name, description, parameters and server
+instructions never change, because the Claude app resets the "always allow" permission of a tool whenever
+its definition changes. The tool takes `action` and `parameters`; the actions are `send_to_claude_code`,
+`get_job_status`, `anything_waiting`, `answer` and `stop_job` (`ACTIONS` in `shared/protocol.ts`), plus
+`list_actions`, which returns the guidance for voice Claude (`LISTING_PREAMBLE`) and every action with the
+JSON schema of its parameters. The Worker answers `list_actions` itself, and checks the parameters of every
+other call against the schema of its action (unknown ones are refused, and the error repeats the schema)
+before forwarding the call to Orion. Actions can be added or changed freely; the tool definition
+(`TOOL`, `SERVER_INSTRUCTIONS`) must stay as it is.
+
+The tool is marked read-only (`readOnlyHint`), though three actions act,
 because the Claude app's voice mode asks for approval on every call to any other tool, despite
 "always allow"; the safeguards are the job permission rules and the yes or no questions on Orion.
 Since the app may retry a read-only call, `answer` is idempotent: every question a job asks gets a
