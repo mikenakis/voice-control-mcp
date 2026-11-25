@@ -33,11 +33,20 @@ interface Props {
 
 const SCOPE = 'claude-bridge';
 
-// [Claude] claude.ai gives up on a tool call after about 270 s, so even the longest get_job_status wait
-// [Claude] (MAX_WAIT_SECONDS), with the margins below, answers well before that.
+// [Claude] claude.ai hangs up on a call after 240 s without a reply, so even the longest get_job_status wait
+// [Claude] (MAX_WAIT_SECONDS), with the margins below, answers before that.
 const CALL_TIMEOUT_MS = 15_000;
 const WAIT_TOOL_EXTRA_MS = 5_000;
 const HARD_TIMEOUT_MS = MAX_WAIT_SECONDS * 1000 + 10_000;
+
+// [Claude] Cloudflare now and then resets the Durable Object Hub (j118 on 2026-11-25): the call in flight fails with
+// [Claude] "Network connection lost", and for about 15 s every new call fails with "internal error", until Orion
+// [Claude] reconnects.
+// [Claude] The job on Orion is not affected, so voice Claude only needs to ask again.
+const HUB_RESTARTING: ToolResult = {
+  text: 'The Bridge is restarting. Try again in a few seconds; the job on Orion keeps running.',
+  isError: true,
+};
 
 const hubOf = (env: Env) => env.HUB.get(env.HUB.idFromName('hub'));
 const html = (body: string, status = 200, headers = new Headers()) => {
@@ -59,7 +68,13 @@ const mcpApi = {
       const late = new Promise<ToolResult>((resolve) =>
         setTimeout(() => resolve({ text: "Orion didn't answer in time. Ask for the job's status before trying again.", isError: true }), HARD_TIMEOUT_MS),
       );
-      const r = await Promise.race([hub.callTool(name, args), late]);
+      // [Claude] Answer every exception from the hub as a restart of the hub.
+      // [Claude] callTool returns a timeout and an offline Orion as results, so an exception comes only from the
+      // [Claude] Durable Object itself.
+      const r = await Promise.race([hub.callTool(name, args), late]).catch((e: unknown) => {
+        console.log(JSON.stringify({ tool: name, hubError: (e as Error)?.message ?? String(e) }));
+        return HUB_RESTARTING;
+      });
       console.log(JSON.stringify({ tool: name, ms: Date.now() - t0, error: !!r.isError, github: props.login }));
       return r;
     });

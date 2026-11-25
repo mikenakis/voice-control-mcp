@@ -4,10 +4,12 @@
 
 /**
  * Longest get_job_status wait.
- * [Claude] claude.ai gives up on a tool call after about 270 s ("The connector did not answer in time", j114 on
- * [Claude] 2026-11-25), so the wait, plus the margins of the hub, ends well before that.
+ * [Claude] claude.ai hangs up on a call of this connector after 240 s while no byte of the response has arrived
+ * [Claude] ("The connector's server isn't responding", j118 on 2026-11-25), and the hub sends its one JSON reply
+ * [Claude] only at the end.
+ * [Claude] The wait therefore ends with a margin of 30 s before that.
  */
-export const MAX_WAIT_SECONDS = 240;
+export const MAX_WAIT_SECONDS = 210;
 
 /**
  * [Claude] How long a call of an action may wait on Orion before answering (the hub's timeout adds a margin).
@@ -44,7 +46,7 @@ Work is done in jobs, named j1, j2, ... One job works at a time; each takes minu
   job; follow the job with get_job_status.
 - More for the same job: send_to_claude_code with job set.
 - If a job is still working, tell him in a few words, then call get_job_status straight away to wait for it. It
-  waits by itself, up to about ${Math.round(MAX_WAIT_SECONDS / 60)} minutes, until the job finishes, fails, is stopped, or needs him; it may
+  waits by itself, up to about ${MAX_WAIT_SECONDS / 60} minutes, until the job finishes, fails, is stopped, or needs him; it may
   go on in the background while you talk. If it answers "Nothing yet", call it again at once, without a word to
   him: keep exactly one wait going while a job works, and speak up only when there is news.
 - When he asks how a job is going: get_job_status with wait_seconds 0. A reply about a working job carries the

@@ -185,10 +185,11 @@ read-only job took 16 s, of which about 5 s was Claude Code starting, 2 s prepar
 8.5 s two model calls (Opus 5.5, medium effort). Voice Claude also heard late, up to 28 s after a job
 finished. Fixes:
 
-- `get_job_status` waits up to 4 minutes for the job to finish, fail, stop or need Alex
+- `get_job_status` waits up to 3.5 minutes (210 s) for the job to finish, fail, stop or need Alex
   (`MAX_WAIT_SECONDS` in `shared/protocol.ts`), and voice Claude keeps one such wait going while a job works
-  (2026-11-25). A call that takes more than about 10 s goes on in the background while voice Claude talks,
-  and claude.ai gives up on it after about 270 s (job j114). Progress steps don't end the wait, because a
+  (2026-11-25). A call that takes more than about 10 s goes on in the background while voice Claude talks.
+  claude.ai hangs up on a call of this connector after 240 s without a byte of the reply ("The connector's
+  server isn't responding", job j118), so a 240 s wait always failed; 210 s leaves a margin. Progress steps don't end the wait, because a
   result arriving in the background can cut voice Claude off mid-sentence; voice Claude tells them when
   Alex asks (`wait_seconds` 0, with `after`). A wait that runs out answers "Nothing yet", without steps.
   `send_to_claude_code` and `answer` answer at once.

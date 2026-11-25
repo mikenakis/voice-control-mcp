@@ -191,7 +191,7 @@ test('parameters are checked against the schema of the action', async () => {
   assert.match(await refused({ action: 'send_to_claude_code', parameters: {} }), /^Wrong parameters for "send_to_claude_code": "message" is missing\.\n\nIts parameters: \{/);
   assert.match(await refused({ action: 'get_job_status', parameters: { job: 'j1', verbose: true } }), /There is no parameter "verbose"/);
   assert.match(await refused({ action: 'get_job_status', parameters: { wait_seconds: 'soon' } }), /"wait_seconds" must be a whole number/);
-  assert.match(await refused({ action: 'get_job_status', parameters: { wait_seconds: 9999 } }), /"wait_seconds" must be at most 240/);
+  assert.match(await refused({ action: 'get_job_status', parameters: { wait_seconds: 9999 } }), /"wait_seconds" must be at most 210/);
   assert.match(await refused({ action: 'stop_job', parameters: { job: 3 } }), /"job" must be a string/);
   assert.match(await refused({ action: 'stop_job', parameters: '{job' }), /not a string that is not JSON/);
   assert.match(await refused({ action: 'rm_rf' }), /^There is no action "rm_rf"\. The actions are: list_actions, send_to_claude_code, /);
