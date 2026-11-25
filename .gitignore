@@ -5,6 +5,8 @@ spike/sandbox/
 .claude/settings.local.json
 cloud/.dev.vars
 cloud/.wrangler/
+spike/long-call/.dev.vars
+spike/long-call/.wrangler/
 .wrangler/
 .vs/
 
