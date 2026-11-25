@@ -97,7 +97,7 @@ Jobs are still told to change home files with the edit tools.
 
 A Cloudflare Worker (`cloud/`) with one Durable Object, the hub. Voice Claude calls the MCP endpoint
 `/mcp`; the hub forwards each tool call over the daemon's outbound WebSocket (`/agent`) and answers well
-under voice mode's 30 s limit. Tools: `send_to_claude_code`, `get_job_status`, `anything_waiting`,
+before claude.ai gives up on a tool call (about 270 s). Tools: `send_to_claude_code`, `get_job_status`, `anything_waiting`,
 `answer`, `stop_job` (`shared/protocol.ts`). All five are marked read-only (`readOnlyHint`), though three act,
 because the Claude app's voice mode asks for approval on every call to any other tool, despite
 "always allow"; the safeguards are the job permission rules and the yes or no questions on Orion.
@@ -174,10 +174,13 @@ read-only job took 16 s, of which about 5 s was Claude Code starting, 2 s prepar
 8.5 s two model calls (Opus 5.5, medium effort). Voice Claude also heard late, up to 28 s after a job
 finished. Fixes:
 
-- `get_job_status` waits up to 12 s for the job (`toolWaitSeconds` in `shared/protocol.ts`), and voice
-  Claude keeps checking while a job works. `send_to_claude_code` and `answer` answer at once (2026-11-19):
-  they used to wait up to 12 s too, and the Claude app moves a call that takes more than about 10 s to the
-  background, which broke the status loop of voice Claude.
+- `get_job_status` waits up to 4 minutes for the job to finish, fail, stop or need Alex
+  (`MAX_WAIT_SECONDS` in `shared/protocol.ts`), and voice Claude keeps one such wait going while a job works
+  (2026-11-25). A call that takes more than about 10 s goes on in the background while voice Claude talks,
+  and claude.ai gives up on it after about 270 s (job j114). Progress steps don't end the wait, because a
+  result arriving in the background can cut voice Claude off mid-sentence; voice Claude tells them when
+  Alex asks (`wait_seconds` 0, with `after`). A wait that runs out answers "Nothing yet", without steps.
+  `send_to_claude_code` and `answer` answer at once.
 - A warm session: while nothing is busy (after 15 s of quiet), the daemon keeps one Claude Code
   session started in `~/jobs` for the next home-folder job, which types into it. `BRIDGE_WARM=0` turns
   it off. The same job now takes about 10 s.

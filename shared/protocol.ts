@@ -2,13 +2,17 @@
 // and the console part over one WebSocket. Pure TypeScript, no imports: the Worker and Node both load it.
 // Shape borrowed from GoldenGuts/voice-bridge-claude-code-oss (MIT), bridge/shared/tools.ts.
 
-/** Longest get_job_status wait: voice-mode tool calls are dropped after about 30 s, network included. */
-export const MAX_WAIT_SECONDS = 12;
+/**
+ * Longest get_job_status wait.
+ * [Claude] claude.ai gives up on a tool call after about 270 s ("The connector did not answer in time", j114 on
+ * [Claude] 2026-11-25), so the wait, plus the margins of the hub, ends well before that.
+ */
+export const MAX_WAIT_SECONDS = 240;
 
 /**
  * How long a tool call may wait on Orion before answering (the hub's timeout adds a margin).
- * [Claude] Only get_job_status waits: the Claude app moves a tool call that takes more than about 10 s to the
- * [Claude] background, which breaks the status loop of voice Claude, so send_to_claude_code and answer answer at once.
+ * [Claude] Only get_job_status waits, so that send_to_claude_code and answer tell voice Claude at once that the
+ * [Claude] message went through.
  */
 export function toolWaitSeconds(name: string, args: Record<string, unknown>): number {
   if (name === 'get_job_status') {
@@ -28,13 +32,14 @@ Work is done in jobs, named j1, j2, ... One job works at a time; each takes minu
   It runs in his home folder unless he names a folder under home. It answers at once, without waiting for the
   job; follow the job with get_job_status.
 - More for the same job: send_to_claude_code with job set.
-- If a job is still working, tell him in a few words, then call get_job_status straight away. It waits by itself
-  until the job finishes, needs him, or reports a new step (up to ${MAX_WAIT_SECONDS} s); keep calling it while the
-  job works, with a short word to him in between, so he never has to ask.
-- Replies about a working job carry its latest steps ("Latest step: ..." or "New steps: ...") and end with a
-  name like "(Heard up to step 7.)": pass that number as after in the next get_job_status call, so that it
-  brings only steps he hasn't heard. Read each step to him in a few words as it comes, like "Now it's running
-  the tests", and never repeat one. Don't say the step numbers.
+- If a job is still working, tell him in a few words, then call get_job_status straight away to wait for it. It
+  waits by itself, up to about ${Math.round(MAX_WAIT_SECONDS / 60)} minutes, until the job finishes, fails, is stopped, or needs him; it may
+  go on in the background while you talk. If it answers "Nothing yet", call it again at once, without a word to
+  him: keep exactly one wait going while a job works, and speak up only when there is news.
+- When he asks how a job is going: get_job_status with wait_seconds 0. A reply about a working job carries the
+  steps he hasn't heard ("Latest step: ..." or "New steps: ...") and ends with a name like "(Heard up to step
+  7.)": pass that number as after the next time he asks, so that he hears only steps he hasn't heard. Tell him
+  the steps in a few words, like "Now it's running the tests", and never repeat one. Don't say the step numbers.
 - At the start of a call, or when he asks whether anything needs him: anything_waiting.
 - A job waiting for a yes or no on an action (a permission question): say what is about to happen in as
   few words as possible, at most eight, naming what it affects, then "please confirm". Examples: "Delete
@@ -95,11 +100,11 @@ export const TOOLS: ToolDef[] = [
   {
     name: 'get_job_status',
     title: 'Job status',
-    description: `A job in short: working (with the steps he hasn't heard), waiting for a yes or no (and on what), asking a question, done (with its reply), failed or stopped. If the job is working, it first waits up to ${MAX_WAIT_SECONDS} s for it to finish, need Alex, or report a new step. Call it again while the job works.`,
+    description: `A job in short: waiting for a yes or no (and on what), asking a question, done (with its reply), failed, stopped, or working. If the job is working, it first waits up to ${MAX_WAIT_SECONDS} s for it to finish, fail, stop or need Alex; if none of that happens, it answers "Nothing yet": call it again at once. With wait_seconds 0 (when he asks how the job is going), it answers at once, and a working job comes with the steps he hasn't heard.`,
     inputSchema: obj({
       job,
-      wait_seconds: { type: 'integer', minimum: 0, maximum: MAX_WAIT_SECONDS, description: `How long to wait for the job to finish, need him, or report a new step. Default ${MAX_WAIT_SECONDS}; 0 answers at once.` },
-      after: { type: 'integer', minimum: 0, description: 'The step number from "(Heard up to step N.)" in the last reply about this job: only later steps are told. Leave it out if there was none.' },
+      wait_seconds: { type: 'integer', minimum: 0, maximum: MAX_WAIT_SECONDS, description: `How long to wait for the job to finish, fail, stop or need him. Default ${MAX_WAIT_SECONDS}; 0 answers at once, with the steps he hasn't heard.` },
+      after: { type: 'integer', minimum: 0, description: 'With wait_seconds 0: the step number from "(Heard up to step N.)" in the last reply that had one: only later steps are told. Leave it out if there was none.' },
     }),
     annotations: READ,
   },

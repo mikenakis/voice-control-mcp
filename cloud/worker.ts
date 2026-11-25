@@ -9,7 +9,7 @@
 
 import { DurableObject } from 'cloudflare:workers';
 import { AuthorizationError, CimdFetchError, OAuthProvider, authorizationErrorRedirect, type OAuthHelpers } from '@cloudflare/workers-oauth-provider';
-import { type AgentToHub, type HubToAgent, type ToolResult, toolWaitSeconds } from '../shared/protocol.ts';
+import { type AgentToHub, type HubToAgent, MAX_WAIT_SECONDS, type ToolResult, toolWaitSeconds } from '../shared/protocol.ts';
 import { consentPage, isAllowed, messagePage, redirectHostAllowed, refusedPage } from './auth.ts';
 import { handleMcpHttp, json, sameSecret } from './mcp.ts';
 
@@ -33,10 +33,11 @@ interface Props {
 
 const SCOPE = 'claude-bridge';
 
-// claude.ai drops a voice-mode tool call after about 30 s, so every call answers well before that.
+// [Claude] claude.ai gives up on a tool call after about 270 s, so even the longest get_job_status wait
+// [Claude] (MAX_WAIT_SECONDS), with the margins below, answers well before that.
 const CALL_TIMEOUT_MS = 15_000;
 const WAIT_TOOL_EXTRA_MS = 5_000;
-const HARD_TIMEOUT_MS = 25_000;
+const HARD_TIMEOUT_MS = MAX_WAIT_SECONDS * 1000 + 10_000;
 
 const hubOf = (env: Env) => env.HUB.get(env.HUB.idFromName('hub'));
 const html = (body: string, status = 200, headers = new Headers()) => {

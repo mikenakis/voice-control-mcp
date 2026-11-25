@@ -121,18 +121,16 @@ test('steps: only those not heard yet, notes in full, an automatic step only whe
   assert.equal(stepNumber(undefined), undefined);
 });
 
-test('get_job_status with after: a new note ends the wait at once, an automatic step does not', async () => {
+test('get_job_status: steps do not end a wait, a wait that runs out tells no steps, and wait_seconds 0 tells them all', async () => {
   const { runner, sessions, call } = setup((name, args) => (name === 'get_job_status' ? Number(args.wait_seconds) || 0 : 0));
   await call('send_to_claude_code', { message: 'slow one' });
   runner.progress('j1', 'Read the spec'); // 1
   setTimeout(() => runner.progress('j1', 'Wrote the parser'), 300); // 2
-  let t0 = Date.now();
-  assert.equal((await call('get_job_status', { wait_seconds: 5, after: 1 })).text, 'j1 is working on: slow one. Latest step: Wrote the parser. Last activity less than a minute ago. (Heard up to step 2.)');
-  assert.ok(Date.now() - t0 < 2000);
-  setTimeout(() => sessions[0].tool('Bash', { command: 'npm test', description: 'Run the tests' }), 300); // 3
-  t0 = Date.now();
-  assert.equal((await call('get_job_status', { wait_seconds: 1, after: 2 })).text, 'j1 is working on: slow one. Latest step: Run the tests. Last activity less than a minute ago. (Heard up to step 3.)');
+  setTimeout(() => sessions[0].tool('Bash', { command: 'npm test', description: 'Run the tests' }), 400); // 3
+  const t0 = Date.now();
+  assert.equal((await call('get_job_status', { wait_seconds: 1, after: 1 })).text, 'Nothing yet: j1 is still working. Call get_job_status again to keep waiting.');
   assert.ok(Date.now() - t0 >= 1000);
+  assert.equal((await call('get_job_status', { wait_seconds: 0, after: 1 })).text, 'j1 is working on: slow one. New steps: Wrote the parser. Run the tests. Last activity less than a minute ago. (Heard up to step 3.)');
   assert.equal((await call('get_job_status', { wait_seconds: 0, after: 3 })).text, 'j1 is working on: slow one. Last activity less than a minute ago. (Heard up to step 3.)');
 });
 
