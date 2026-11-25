@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { test } from 'node:test';
-import { handleMcpHttp, handleRpc, sameSecret } from '../cloud/mcp.ts';
+import { dispatch, handleMcpHttp, handleRpc, sameSecret } from '../cloud/mcp.ts';
 import { JobRunner } from '../console/jobs.ts';
 import { Store } from '../console/store.ts';
 import { describe, jobId, newSteps, runTool, spokenDuration, stepNumber } from '../console/tools.ts';
-import { TOOLS } from '../shared/protocol.ts';
+import { ACTIONS, TOOL } from '../shared/protocol.ts';
 import { fakeFactory, tempDir } from './helpers.ts';
 
 function setup(waits?: (name: string, args: Record<string, unknown>) => number) {
@@ -60,8 +60,8 @@ test('a whole voice flow: start, waiting, yes, done, follow-up, question, answer
   assert.deepEqual(sessions[0].typed, ['and the desktop', 'just the screenshots']);
 });
 
-test('every tool is marked read-only, so voice mode does not ask on each call', () => {
-  for (const t of TOOLS) assert.equal(t.annotations.readOnlyHint, true, t.name);
+test('the tool is marked read-only, so voice mode does not ask on each call', () => {
+  assert.equal(TOOL.annotations.readOnlyHint, true);
 });
 
 test('send_to_claude_code answers at once with the default waits, without waiting for the job', async () => {
@@ -152,22 +152,49 @@ test('errors are spoken, not thrown', async () => {
 });
 
 test('MCP: initialize, tools/list, tools/call, notifications, unknown tool', async () => {
-  const run = async (name: string) => ({ text: `ran ${name}` });
+  const run = async (name: string, args: Record<string, unknown>) => ({ text: `ran ${name} ${JSON.stringify(args)}` });
   const init = (await handleRpc({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } }, run)) as any;
   assert.equal(init.result.protocolVersion, '2025-06-18');
-  assert.match(init.result.instructions, /Only answer what Alex himself decided/);
-  assert.match(init.result.instructions, /as\s+few words as possible, at most eight, naming what it affects, then "please confirm"/);
-  assert.match(init.result.instructions, /A bare "yes", "okay", "sure", "aha"/);
+  assert.match(init.result.instructions, /call it with action "list_actions"/);
   const list = (await handleRpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, run)) as any;
-  assert.deepEqual(list.result.tools.map((t: { name: string }) => t.name), TOOLS.map((t) => t.name));
-  const callRes = (await handleRpc({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'anything_waiting' } }, run)) as any;
-  assert.deepEqual(callRes.result.content, [{ type: 'text', text: 'ran anything_waiting' }]);
+  assert.deepEqual(list.result.tools.map((t: { name: string }) => t.name), ['claude_code']);
+  const call = async (args: Record<string, unknown>) =>
+    ((await handleRpc({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'claude_code', arguments: args } }, run)) as any).result;
+  assert.deepEqual((await call({ action: 'anything_waiting' })).content, [{ type: 'text', text: 'ran anything_waiting {}' }]);
+  assert.equal((await call({ action: 'get_job_status', parameters: { job: 'j2', wait_seconds: 0 } })).content[0].text, 'ran get_job_status {"job":"j2","wait_seconds":0}');
+  assert.equal((await call({ action: 'stop_job', parameters: '{"job":"j2"}' })).content[0].text, 'ran stop_job {"job":"j2"}');
   assert.equal(await handleRpc({ jsonrpc: '2.0', method: 'notifications/initialized' }, run), null);
   const bad = (await handleRpc({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'rm_rf' } }, run)) as any;
   assert.equal(bad.error.code, -32602);
   const http = await handleMcpHttp(new Request('http://x/mcp', { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) }), run);
   assert.equal(http.status, 202);
   assert.ok(sameSecret('abc', 'abc') && !sameSecret('abc', 'abd') && !sameSecret('', ''));
+});
+
+test('list_actions: the guidance, then every action with its parameters, without asking Orion', async () => {
+  const run = async () => assert.fail('list_actions must not reach Orion');
+  const listing = (await dispatch({ action: 'list_actions' }, run)).text;
+  assert.match(listing, /Only answer what Alex himself decided/);
+  assert.match(listing, /as\s+few words as possible, at most eight, naming what it affects, then "please confirm"/);
+  assert.match(listing, /A bare "yes", "okay", "sure", "aha"/);
+  for (const a of ACTIONS) assert.ok(listing.includes(`## ${a.name}\n\n${a.description}\n\nParameters: {`), a.name);
+});
+
+test('parameters are checked against the schema of the action', async () => {
+  const run = async () => assert.fail('a refused call must not reach Orion');
+  const refused = async (args: Record<string, unknown>) => {
+    const r = await dispatch(args, run);
+    assert.equal(r.isError, true);
+    return r.text;
+  };
+  assert.match(await refused({ action: 'send_to_claude_code' }), /"message" is missing/);
+  assert.match(await refused({ action: 'send_to_claude_code', parameters: {} }), /^Wrong parameters for "send_to_claude_code": "message" is missing\.\n\nIts parameters: \{/);
+  assert.match(await refused({ action: 'get_job_status', parameters: { job: 'j1', verbose: true } }), /There is no parameter "verbose"/);
+  assert.match(await refused({ action: 'get_job_status', parameters: { wait_seconds: 'soon' } }), /"wait_seconds" must be a whole number/);
+  assert.match(await refused({ action: 'get_job_status', parameters: { wait_seconds: 9999 } }), /"wait_seconds" must be at most 240/);
+  assert.match(await refused({ action: 'stop_job', parameters: { job: 3 } }), /"job" must be a string/);
+  assert.match(await refused({ action: 'stop_job', parameters: '{job' }), /not a string that is not JSON/);
+  assert.match(await refused({ action: 'rm_rf' }), /^There is no action "rm_rf"\. The actions are: list_actions, send_to_claude_code, /);
 });
 
 test('a notice (e.g. Claude Code was updated) is told once, at the next anything_waiting', async () => {

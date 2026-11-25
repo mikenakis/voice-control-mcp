@@ -2,7 +2,7 @@
 // Android. Pure: the tool runner is passed in, so tests run in Node.
 // From GoldenGuts/voice-bridge-claude-code-oss (MIT), bridge/worker/mcp.ts, adapted.
 
-import { INSTRUCTIONS, TOOL_NAMES, TOOLS, type ToolResult } from '../shared/protocol.ts';
+import { ACTIONS, actionListing, checkParameters, LISTING_ACTION, SERVER_INSTRUCTIONS, TOOL, TOOL_NAME, type ToolResult } from '../shared/protocol.ts';
 
 export const PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 
@@ -13,7 +13,25 @@ export interface RpcMessage {
   params?: Record<string, unknown>;
 }
 
+/** [Claude] Runs one action on Orion, with parameters already checked. */
 export type ToolRunner = (name: string, args: Record<string, unknown>) => Promise<ToolResult>;
+
+/**
+ * [Claude] Runs the action that a call of the tool `claude_code` names, after checking its parameters.
+ * [Claude] `list_actions` and every refusal are answered here in the Worker, so they work even while Orion is offline.
+ */
+export async function dispatch(args: Record<string, unknown>, runTool: ToolRunner): Promise<ToolResult> {
+  const name = String(args.action ?? '').trim();
+  if (name === LISTING_ACTION) return { text: actionListing() };
+  const action = ACTIONS.find((a) => a.name === name);
+  if (!action) {
+    const names = [LISTING_ACTION, ...ACTIONS.map((a) => a.name)].join(', ');
+    return { text: `There is no action "${name}". The actions are: ${names}. Call "${LISTING_ACTION}" to see their parameters.`, isError: true };
+  }
+  const checked = checkParameters(action, args.parameters);
+  if ('error' in checked) return { text: checked.error, isError: true };
+  return runTool(action.name, checked.parameters);
+}
 
 export async function handleRpc(m: RpcMessage, runTool: ToolRunner): Promise<unknown | null> {
   if (!m || typeof m !== 'object' || !m.method) return null; // a response or junk: nothing to answer
@@ -28,19 +46,19 @@ export async function handleRpc(m: RpcMessage, runTool: ToolRunner): Promise<unk
         protocolVersion: PROTOCOL_VERSIONS.includes(asked) ? asked : PROTOCOL_VERSIONS[0],
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: 'claude-bridge', title: 'Claude Code on Orion', version: '0.1.0' },
-        instructions: INSTRUCTIONS,
+        instructions: SERVER_INSTRUCTIONS,
       });
     }
     case 'ping':
       return isNotification ? null : ok({});
     case 'tools/list':
-      return ok({ tools: TOOLS });
+      return ok({ tools: [TOOL] });
     case 'tools/call': {
       const name = String(m.params?.name ?? '');
-      if (!TOOL_NAMES.has(name)) return fail(-32602, `Unknown tool: ${name}`);
+      if (name !== TOOL_NAME) return fail(-32602, `Unknown tool: ${name}`);
       const args = (m.params?.arguments ?? {}) as Record<string, unknown>;
       try {
-        const { text, isError } = await runTool(name, args);
+        const { text, isError } = await dispatch(args, runTool);
         return ok({ content: [{ type: 'text', text }], ...(isError ? { isError: true } : {}) });
       } catch (e) {
         return ok({ content: [{ type: 'text', text: `Something went wrong: ${(e as Error).message}` }], isError: true });
