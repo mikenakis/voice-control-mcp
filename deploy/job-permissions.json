@@ -6,7 +6,8 @@
     "Read-only commands never ask, with or without sudo, wherever the files are (Alex, 2026-11-19): ask rules name only the subcommands and options that change something (sudo ufw allow, not sudo ufw status; sudo sed -i, not sudo sed), and the rules on the permission files match only a command that starts with a writing verb (rm, mv, cp, ln, tee, truncate, sed -i), so grep, cat and the like on those files go through.",
     "Claude Code strips output redirections (> file, 2>/dev/null) before matching Bash rules (tested 2026-11-19), so no Bash rule can catch a redirection that overwrites a permission file; the PreToolUse hook ~/.claude/hooks/block-permission-file-redirects.py, registered in ~/.claude/settings.json (which jobs also load), denies those commands.",
     "Scripts never ask, with or without sudo (Alex, 2026-11-19): python, node, perl, bash -c, sh -c, sudo env, sudo su, sudo -i, sudo -s and find -exec sh go through. Alex accepts that the rules cannot see what a script does inside.",
-    "Still asked: force push, destructive sudo commands, ssh, messages, emails and payments (and Drive shares, which email people; calendar changes go through, but ~/.claude/CLAUDE.md says to ask Alex first if one would notify guests), and edits to the permission settings.",
+    "Still asked: force push, destructive sudo commands, ssh, scp, sftp, messages, emails and payments (and Drive shares, which email people; calendar changes go through, but ~/.claude/CLAUDE.md says to ask Alex first if one would notify guests), and edits to the permission settings.",
+    "ssh to alex@lyra goes through (Alex, 2026-11-26): ask beats allow and Bash rules have no negation, so ssh is not an ask rule; the PreToolUse hook ~/.claude/hooks/ask-before-ssh.py, registered in ~/.claude/settings.json (which jobs also load), asks before every ssh command whose first argument is not alex@lyra.",
     "ask: voice Claude says what will happen in as few words as possible (at most eight, naming what it affects) and \"please confirm\"; it sends yes only when Alex's reply names the action.",
     "allow: runs without asking. Ask beats allow. The same rules are in ~/.claude/settings.json, which jobs also load.",
     "Bash rules match command patterns, case-sensitively; a reworded command can slip past one, so git is the undo."
@@ -169,7 +170,6 @@
     "Bash(sudo crontab * ~*)",
     "Bash(sudo crontab ./*)",
     "Bash(sudo crontab * ./*)",
-    "Bash(ssh:*)",
     "Bash(scp:*)",
     "Bash(sftp:*)",
     "Bash(mail:*)",

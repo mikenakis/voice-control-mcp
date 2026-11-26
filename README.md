@@ -56,6 +56,10 @@ are in `~/.claude/settings.json`, which jobs load too.
 - **Ask:** force pushes, destructive `sudo` commands, `ssh` / `scp` / `sftp`, sending mail (Gmail send, reply,
   forward, shell mailers), Drive shares (they email people), and edits to the permission settings
   (`~/.claude/settings*.json`, `~/.claude.json`, project `.claude/settings*.json`, `deploy/job-permissions.json`).
+- **ssh to Lyra goes through** (2026-11-26): `ssh alex@lyra …` runs without asking. An ask rule
+  beats every allow rule and Bash rules have no negation, so `ssh` has no ask rule; instead, the PreToolUse
+  hook `~/.claude/hooks/ask-before-ssh.py`, registered in `~/.claude/settings.json`, asks before every `ssh`
+  command whose first argument is not `alex@lyra`.
 - **Read-only commands never ask** (2026-11-19), with or without `sudo`: the ask rules name only the
   subcommands and options that change something (`sudo ufw allow`, not `sudo ufw status`), and the rules on
   the permission files match only commands that start with a writing verb (`rm`, `mv`, `cp`, `ln`, `tee`,
