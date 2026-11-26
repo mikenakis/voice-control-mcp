@@ -6,6 +6,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { BridgeError } from './errors.ts';
 
+/**
+ * [Claude] Returns the real path of `p`, with every folder name in full.
+ * [Claude] The native realpath is used, because on Windows the other one keeps a short 8.3 name (C:\Users\RUNNER~1)
+ * [Claude] where git reports the full name (C:/Users/runneradmin), and then the two don't compare as the same folder.
+ */
+export const realPath = (p: string): string => fs.realpathSync.native(p);
+
 /** The folder a job asked for, made absolute and real. Throws when it is missing or outside home without approval. */
 export function resolveFolder(input: string | undefined, home: string, outsideHome = false): string {
   const raw = input?.trim() || home;
@@ -13,12 +20,12 @@ export function resolveFolder(input: string | undefined, home: string, outsideHo
   const abs = path.resolve(home, raw.replace(/^~(?=$|[\\/])/, home));
   let real: string;
   try {
-    real = fs.realpathSync(abs);
+    real = realPath(abs);
   } catch {
     throw new BridgeError(`There is no folder ${abs}.`);
   }
   if (!fs.statSync(real).isDirectory()) throw new BridgeError(`${abs} is not a folder.`);
-  if (!outsideHome && !isInside(real, fs.realpathSync(home))) {
+  if (!outsideHome && !isInside(real, realPath(home))) {
     throw new BridgeError(`${real} is outside the home folder, which needs Alex's approval (--outside-home).`);
   }
   return real;
@@ -33,10 +40,13 @@ function git(cwd: string, args: string[]): string {
   return execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 }
 
-/** The top folder of the git repository holding `folder`, or null when it is not in one. */
+/**
+ * The top folder of the git repository holding `folder`, or null when it is not in one.
+ * [Claude] It is a real path, because git writes it with forward slashes on Windows.
+ */
 export function repoRoot(folder: string): string | null {
   try {
-    return git(folder, ['rev-parse', '--show-toplevel']);
+    return realPath(git(folder, ['rev-parse', '--show-toplevel']));
   } catch {
     return null;
   }
@@ -71,7 +81,7 @@ function gitOrNothing(cwd: string, args: string[]): string | undefined {
 export function prepareWorkplace(folder: string, home: string, jobsDir: string): Workplace {
   const repo = repoRoot(folder);
   const vcs = repo ? { repo, branch: gitOrNothing(repo, ['branch', '--show-current']), startCommit: gitOrNothing(repo, ['rev-parse', '--verify', '--quiet', 'HEAD']) } : {};
-  if (repo && path.resolve(repo) !== path.resolve(home)) return { cwd: folder, ...vcs };
+  if (repo && path.relative(repo, realPath(home)) !== '') return { cwd: folder, ...vcs };
   fs.mkdirSync(jobsDir, { recursive: true });
   return isInside(folder, jobsDir) ? { cwd: folder, ...vcs } : { cwd: jobsDir, addDir: folder, ...vcs };
 }

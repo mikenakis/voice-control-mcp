@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { BridgeError } from './errors.ts';
-import { prepareWorkplace, resolveFolder } from './folders.ts';
+import { prepareWorkplace, realPath, resolveFolder } from './folders.ts';
 import { START_TIMEOUT_MS, type HookCommand, type HookEvent, type PermissionRules, type SessionFactory, type SessionHandle } from './session.ts';
 import { MACHINE_NAME } from './machine.ts';
 import type { Notifier } from './notify.ts';
@@ -456,7 +456,7 @@ export class JobRunner {
 
   private takeWarm(folder: string, id: string): { job: Job; handle: SessionHandle } | undefined {
     const w = this.warm;
-    if (!w || !w.handle.alive || w.job.id !== id || folder !== fs.realpathSync(this.o.home)) return undefined;
+    if (!w || !w.handle.alive || w.job.id !== id || folder !== realPath(this.o.home)) return undefined;
     this.warm = undefined;
     return w;
   }
@@ -475,7 +475,7 @@ export class JobRunner {
     if (this.warm?.handle.alive && this.warm.job.id === id) return;
     this.warm?.handle.close();
     this.warm = undefined;
-    const home = fs.realpathSync(this.o.home);
+    const home = realPath(this.o.home);
     const now = Date.now();
     const job: Job = { id, title: '', folder: home, ...prepareWorkplace(home, this.o.home, this.jobsDir()), sessionId: randomUUID(), status: 'done', turns: 0, createdAt: now, updatedAt: now };
     this.warm = { job, handle: this.launch(job, '', false, `${id}: ready for the next job`) };

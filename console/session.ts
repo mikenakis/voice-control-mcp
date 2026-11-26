@@ -235,6 +235,17 @@ export function conptyTerminal(file: string, args: string[], cwd: string, env: N
     throw new Error(`node-pty can't be loaded, so no job can start (${(e as Error).message}). Run npm install in the bridge folder.`);
   }
   const p = pty.spawn(file, args, { name: 'xterm-256color', cols: COLUMNS, rows: ROWS, cwd, env });
+  // [Claude] Kill the terminal once its program has exited.
+  // PEARL: [Claude] node-pty 1.1.0 reads the output of ConPTY on a worker thread, and stops that thread only in kill(),
+  // [Claude] not when the program exits by itself, so every session that ends with /exit would leave a thread behind,
+  // [Claude] and a test process would never end.
+  p.onExit(() => {
+    try {
+      p.kill();
+    } catch {
+      // [Claude] already gone
+    }
+  });
   return {
     write: (data) => p.write(data),
     onData: (cb) => void p.onData(cb),

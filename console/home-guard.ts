@@ -17,6 +17,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { realPath } from './folders.ts';
 
 export const EDIT_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
 /** [Claude] The tools that run shell commands: Bash everywhere, PowerShell on Windows. */
@@ -99,19 +100,19 @@ export function homePathsIn(command: string, home: string, platform = process.pl
 /** Before a writing shell command: save every existing, untracked home file it names (secrets and big files skipped). */
 export function guardHomeShell(home: string, jobId: string, command: string): GuardResult {
   if (!writes(command)) return { action: 'none', why: 'not a writing shell command' };
-  const homeReal = fs.realpathSync(home);
+  const homeReal = realPath(home);
   const rels: string[] = [];
   for (const p of homePathsIn(command, home)) {
     let file: string;
     try {
-      file = fs.realpathSync(p);
+      file = realPath(p);
       if (!fs.statSync(file).isFile() || fs.statSync(file).size > MAX_SAVE_BYTES) continue;
     } catch {
       continue;
     }
     if (!isInside(file, homeReal) || samePath(file, homeReal)) continue;
     try {
-      if (!samePath(fs.realpathSync(git(path.dirname(file), ['rev-parse', '--show-toplevel'])), homeReal)) continue;
+      if (!samePath(realPath(git(path.dirname(file), ['rev-parse', '--show-toplevel'])), homeReal)) continue;
     } catch {
       continue;
     }
@@ -141,10 +142,10 @@ export function guardHomeEdit(home: string, jobId: string, tool: string, input: 
   if (!EDIT_TOOLS.has(tool)) return { action: 'none', why: 'not a file edit' };
   const raw = String(input.file_path ?? input.notebook_path ?? '');
   if (!raw) return { action: 'none', why: 'no file path' };
-  const homeReal = fs.realpathSync(home);
+  const homeReal = realPath(home);
   let file: string;
   try {
-    file = fs.realpathSync(path.resolve(home, raw));
+    file = realPath(path.resolve(home, raw));
   } catch {
     return { action: 'none', why: 'a new file: no original to save' };
   }
@@ -153,7 +154,7 @@ export function guardHomeEdit(home: string, jobId: string, tool: string, input: 
 
   let top: string;
   try {
-    top = fs.realpathSync(git(path.dirname(file), ['rev-parse', '--show-toplevel']));
+    top = realPath(git(path.dirname(file), ['rev-parse', '--show-toplevel']));
   } catch {
     return { action: 'none', why: 'the home folder is not a git repository' };
   }
@@ -186,7 +187,7 @@ export function guardHomeEdit(home: string, jobId: string, tool: string, input: 
 }
 
 // As a hook script.
-if (process.argv[1] && fileURLToPath(import.meta.url) === fs.realpathSync(process.argv[1])) {
+if (process.argv[1] && realPath(fileURLToPath(import.meta.url)) === realPath(process.argv[1])) {
   const [home, jobId] = process.argv.slice(2);
   let stdin = '';
   process.stdin.setEncoding('utf8');
