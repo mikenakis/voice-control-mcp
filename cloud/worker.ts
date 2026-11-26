@@ -229,6 +229,10 @@ const MACHINE_LIST = Object.keys(MACHINES) as Machine[];
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 // [Claude] Orion keeps the storage key it had before Vega, so that its last connection time carries over.
 const seenKey = (m: Machine) => (m === 'orion' ? 'lastSeen' : `lastSeen:${m}`);
+// [Claude] Is the tag of the socket of Orion accepted before Vega.
+// [Claude] A socket kept by the hibernation API outlives a deploy, so Orion can still be connected through one.
+const LEGACY_TAG = 'agent';
+const tagsOf = (m: Machine) => (m === 'orion' ? ['orion', LEGACY_TAG] : [m]);
 
 export class Hub extends DurableObject<Env> {
   private pending = new Map<string, (r: ToolResult) => void>();
@@ -241,18 +245,19 @@ export class Hub extends DurableObject<Env> {
 
   /** [Claude] Returns the newest open socket of `machine`. */
   private agent(machine: Machine): WebSocket | undefined {
-    return this.ctx.getWebSockets(machine).filter((ws) => ws.readyState === WebSocket.OPEN).pop();
+    return tagsOf(machine).flatMap((t) => this.ctx.getWebSockets(t)).filter((ws) => ws.readyState === WebSocket.OPEN).pop();
   }
 
   /** [Claude] Returns the machine of a socket, from the tag it was accepted with. */
   private machineOf(ws: WebSocket): Machine | undefined {
-    return MACHINE_LIST.find((m) => this.ctx.getTags(ws).includes(m));
+    const tags = this.ctx.getTags(ws);
+    return MACHINE_LIST.find((m) => tagsOf(m).some((t) => tags.includes(t)));
   }
 
   async fetch(req: Request): Promise<Response> {
     const machine = machineNamed(req.headers.get(MACHINE_HEADER)) ?? DEFAULT_MACHINE;
     // [Claude] Replace the old connection of the same machine with the new one; the other machine keeps its own.
-    for (const old of this.ctx.getWebSockets(machine)) old.close(1012, 'replaced');
+    for (const old of tagsOf(machine).flatMap((t) => this.ctx.getWebSockets(t))) old.close(1012, 'replaced');
     const pair = new WebSocketPair();
     this.ctx.acceptWebSocket(pair[1], [machine]);
     await this.ctx.storage.put(seenKey(machine), Date.now());

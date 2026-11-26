@@ -1,7 +1,8 @@
 # Claude Bridge
 
-Voice Claude driving Claude Code on Orion through a Cloudflare relay. The design, decisions and
-build plan live in the Claude Doc "Claude Bridge"; `spike/FINDINGS.md` holds the build step 1 results.
+Voice Claude driving Claude Code on Orion, and on Vega (Windows) when Alex starts the bridge
+there, through a Cloudflare relay. The design, decisions and build plan live in the Claude Doc "Claude
+Bridge"; `spike/FINDINGS.md` holds the build step 1 results.
 
 Designation: claude-first. Claude commits and pushes changes here without asking.
 
@@ -157,7 +158,8 @@ printf '%s' "$(cat ~/.claude-bridge/github-client-secret)" | npx wrangler secret
 bin/claude-bridge daemon --relay wss://claude-bridge.example.com/agent
 ```
 
-Secrets on the Worker: `AGENT_TOKEN`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `ALLOWED_GITHUB_IDS`.
+Secrets on the Worker: `AGENT_TOKEN` (Orion), `AGENT_TOKEN_VEGA`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`,
+`ALLOWED_GITHUB_IDS`.
 
 ## Running unattended (build step 7)
 
@@ -177,6 +179,57 @@ journalctl --user -u claude-bridge -f       # its log
 When Claude Code's version changes (checked at start and hourly, kept in `~/.claude-bridge/claude-version`),
 voice Claude hears it once, at the next `anything_waiting`: the bridge depends on Claude Code's
 screen text, hooks and flags, so an update is the first suspect when jobs act oddly.
+
+## Two machines: Orion and Vega
+
+The hub holds one daemon connection per machine (`MACHINES` in `shared/protocol.ts`), told apart by the agent
+token: `AGENT_TOKEN` is Orion, `AGENT_TOKEN_VEGA` is Vega, Alex's Windows machine. A daemon names
+its machine in the header `X-Bridge-Machine` (from `BRIDGE_MACHINE`, default `orion`), and the hub refuses one
+whose header doesn't match its token, so a token given to the wrong machine can't pass as the other.
+
+- Jobs on Orion are named j1, j2, ...; on Vega m1, m2, ... (`JOB_PREFIX` in `console/machine.ts`), so a
+  job or question name tells the hub where to send a call (`routeOf` in `cloud/routing.ts`). A call without
+  one goes to the machine that got the latest new job.
+- `send_to_claude_code` goes to Orion unless `machine` is `"vega"` (Alex's decision: Vega only
+  when he says so). `anything_waiting` asks every connected machine; with only Orion connected, its answer is
+  as before.
+- Vega offline is normal: Alex starts the bridge there himself when he wants it.
+
+### The daemon on Windows
+
+Same code, with these differences (`process.platform === 'win32'`):
+
+- The terminal is ConPTY through `node-pty` (an optional dependency with prebuilt Windows binaries, loaded only on
+  Windows), instead of `console/pty.py`, which needs Unix-only Python modules.
+- The daemon listens on a named pipe (`socketPath` in `console/daemon.ts`) instead of a Unix socket.
+- Every hook runs in exec form (`command` plus `args`, no shell), because Claude Code on Windows runs a hook
+  command line through Git Bash or PowerShell, whichever it finds: the events go through `console/append-event.ts`
+  instead of `cat >>`, and the permission hook and home guard are started by Node directly. The home guard also
+  covers the PowerShell tool and the Windows forms of the home folder; a home folder that isn't a git repository is
+  left alone. `deploy/job-permissions.json` allows `Bash` but not `PowerShell`, whose calls auto mode decides.
+- The settings go to Claude Code in a file next to the events file, because a Windows command line holds at most
+  32,767 characters.
+- `claude` is `claude.exe` from `~/.local/bin` (the native installer) or the PATH.
+- `bin/bridge-progress` serves Git Bash; `bin/bridge-progress.cmd` serves PowerShell and cmd.
+- It is not a service: `deploy/claude-bridge-vega.cmd` runs it in a console window, sets `BRIDGE_MACHINE` and
+  `BRIDGE_RELAY_URL`, and starts it again after a restart (`claude-bridge restart` exits with code 75) or a
+  crash; Ctrl+C ends it.
+
+Setting it up on Vega (Claude Code there does this):
+
+1. Needs Node.js 26+, Git for Windows (Git Bash), and Claude Code from the native installer, logged in.
+2. Clone this repository to `~/projects/claude-bridge`, then `npm ci` and `npm test`.
+3. Move `deploy/github-test-workflow.yml` to `.github/workflows/test.yml`, commit and push, so the tests run on
+   Linux and Windows on every push (the GitHub token of Orion may not add workflows).
+4. `node console/bridge.ts token` makes `~/.claude-bridge/agent-token`; give the same value to the Worker:
+   `Get-Content ~/.claude-bridge/agent-token | npx wrangler secret put AGENT_TOKEN_VEGA --config cloud/wrangler.jsonc`,
+   with `CLOUDFLARE_API_TOKEN` set from a password manager.
+5. Copy the ntfy topic of Orion (`ssh orion cat .claude-bridge/ntfy-topic`) to `~/.claude-bridge/ntfy-topic`, so
+   that Vega jobs notify the same phone app.
+6. Open `claude` once in `~/jobs` and accept the trust question (and once in each project repository a job will
+   work in).
+7. Add the rule about `bridge-progress` to `~/.claude/CLAUDE.md` on Vega, as on Orion.
+8. Start `deploy/claude-bridge-vega.cmd`; `https://claude-bridge.example.com/health` then shows Vega online.
 
 ## Speed
 
