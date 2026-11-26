@@ -441,7 +441,7 @@ test('the real rules file: valid, nothing prohibited, and the risky actions all 
   const r = loadPermissions();
   assert.equal(r.deny.length, 0); // Alex: nothing outright prohibited
   for (const rule of ['Bash(git push --force:*)', 'Bash(git push * --force*)', 'Bash(sudo rm:*)', 'Bash(sudo dd:*)', 'Bash(sudo mkfs*)', 'Bash(ssh:*)',
-    'Edit(**/.claude/settings.json)', 'Edit(~/projects/claude-bridge/deploy/job-permissions.json)', 'mcp__claude_ai_Gmail__send_message']) assert.ok(r.ask.includes(rule), rule);
+    'Edit(**/.claude/settings.json)', 'Edit(~/**/deploy/job-permissions.json)', 'mcp__claude_ai_Gmail__send_message']) assert.ok(r.ask.includes(rule), rule);
   assert.ok(!r.ask.includes('Bash(sudo:*)'), 'Bash(sudo:*)'); // [Claude] Alex: only destructive sudo commands ask
   for (const rule of ['Read', 'Edit', 'Bash', 'mcp__claude_ai_Claude_Docs']) assert.ok(r.allow.includes(rule), rule); // Alex: fewer questions
   for (const rule of r.allow) assert.ok(!r.deny.includes(rule) && !r.ask.includes(rule), `${rule} is in two lists`);

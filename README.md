@@ -36,7 +36,7 @@ bin/claude-bridge status [job] [-w] | list | answer yes|no [job] | stop [job]
   isn't running, Alex is told.
 - Every failed job sends a push notification, including a turn cut off by a bridge restart (sent when
   the daemon starts again).
-- A job in a project repository (under `~/projects`) runs in that folder. A job anywhere else, home
+- A job in a project repository (any git repository other than the home config repository) runs in that folder. A job anywhere else, home
   included, starts in `~/jobs` with its folder added (`--add-dir`): Claude Code never saves trust for
   the home folder itself.
 - Folders outside home need `--outside-home`. Claude Code asks once per project repository, and once
@@ -218,7 +218,8 @@ Same code, with these differences (`process.platform === 'win32'`):
 Setting it up on Vega (Claude Code there does this):
 
 1. Needs Node.js 26+, Git for Windows (Git Bash), and Claude Code from the native installer, logged in.
-2. Clone this repository to `~/projects/claude-bridge`, then `npm ci` and `npm test`.
+2. Use the existing clone of this repository (on Vega: `~/Documents/Dev/Claude1st/claude-bridge`), or clone it
+   where Alex keeps his Claude-first repositories; then `npm ci` and `npm test`.
 3. `node console/bridge.ts token` makes `~/.claude-bridge/agent-token`; give the same value to the Worker:
    `Get-Content ~/.claude-bridge/agent-token | npx wrangler secret put AGENT_TOKEN_VEGA --config cloud/wrangler.jsonc`,
    with `CLOUDFLARE_API_TOKEN` set from a password manager.
