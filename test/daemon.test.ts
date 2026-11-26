@@ -7,13 +7,14 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { after, test } from 'node:test';
-import { startDaemon } from '../console/daemon.ts';
+import { socketPath, startDaemon } from '../console/daemon.ts';
+import type { HookCommand } from '../console/session.ts';
 import type { Job } from '../console/store.ts';
 import { fakeFactory, tempDir } from './helpers.ts';
 
 const state = tempDir();
 const home = tempDir();
-const socket = path.join(state, 'daemon.sock');
+const socket = socketPath(state);
 const { factory, sessions } = fakeFactory();
 const daemon = await startDaemon({ paths: { stateDir: state, socket }, factory, home, log: () => {}, warm: false, claudeVersion: () => '1.0.0' });
 after(() => daemon.close());
@@ -31,8 +32,9 @@ function call(method: string, p: string, body?: unknown): Promise<{ status: numb
 }
 
 /** Run the real hook script the way Claude Code would, from the command the daemon gave the job. */
-function runHook(command: string, input: unknown) {
-  const child = spawn('sh', ['-c', command], { stdio: ['pipe', 'pipe', 'inherit'] });
+function runHook(command: HookCommand, input: unknown) {
+  // [Claude] Run a command line through sh and an exec-form hook (Windows) directly, as Claude Code does.
+  const child = typeof command === 'string' ? spawn('sh', ['-c', command], { stdio: ['pipe', 'pipe', 'inherit'] }) : spawn(command.command, command.args, { stdio: ['pipe', 'pipe', 'inherit'] });
   let out = '';
   child.stdout.on('data', (c) => (out += c));
   child.stdin.end(JSON.stringify(input));
@@ -48,7 +50,7 @@ const waitFor = async (pred: () => Promise<boolean>) => {
   throw new Error('timed out');
 };
 
-test('socket is owner-only', () => {
+test('socket is owner-only', { skip: process.platform === 'win32' && 'a named pipe has no file mode' }, () => {
   assert.equal(fs.statSync(socket).mode & 0o777, 0o600);
 });
 
@@ -97,6 +99,8 @@ test('errors come back as JSON with a status', async () => {
 });
 
 test('the hook prints nothing when the daemon is unreachable, so the dialog decides', async () => {
-  const cmd = sessions[0].opts.permissionHook.replace(socket, path.join(state, 'nope.sock'));
+  const hook = sessions[0].opts.permissionHook;
+  const elsewhere = socketPath(path.join(state, 'nope'));
+  const cmd = typeof hook === 'string' ? hook.replace(socket, elsewhere) : { ...hook, args: hook.args.map((a) => (a === socket ? elsewhere : a)) };
   assert.equal(await runHook(cmd, { tool_name: 'Write' }).done, '');
 });

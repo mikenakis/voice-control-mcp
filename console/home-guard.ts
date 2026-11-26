@@ -8,6 +8,10 @@
 // For shell commands that write (sed -i, mv, cp, rm, tee, >, ...) it saves the untracked home files the
 // command names by absolute path (~/..., $HOME/..., /home/...); relative paths it can't see, and jobs are
 // told to use the file tools for home files.
+// [Claude] On Windows it also understands the PowerShell tool, its writing commands (Set-Content, Remove-Item, ...),
+// [Claude] and the forms in which a command can name the home folder there (C:\Users\m, C:/Users/m, /c/Users/m,
+// [Claude] $env:USERPROFILE, %USERPROFILE%).
+// [Claude] A home folder that is not a git repository (as on Vega, unless Alex makes it one) is left alone.
 
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -15,12 +19,21 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const EDIT_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
+/** [Claude] The tools that run shell commands: Bash everywhere, PowerShell on Windows. */
+export const SHELL_TOOLS = new Set(['Bash', 'PowerShell']);
 export const MAX_SAVE_BYTES = 1_000_000;
 /** Never copied into git: keys, keyrings, tokens. Relative to home. */
 export const SECRET_PATHS = ['.ssh', '.gnupg', '.claude-bridge', '.claude.json', '.local/share/keyrings', '.pki', '.netrc', '.git-credentials'];
 /** Claude Code's own state, not config: changed without saving first (and without asking). Relative to home. */
 export const STATE_PATHS = ['.claude/history.jsonl', '.claude/todos', '.claude/shell-snapshots', '.claude/file-history', '.claude/statsig'];
-const under = (rel: string, list: string[]) => list.some((s) => rel === s || rel.startsWith(s + '/'));
+// [Claude] Compare without regard to case on Windows, because its file names are not case-sensitive.
+const under = (rel: string, list: string[], platform = process.platform) => {
+  const r = platform === 'win32' ? rel.toLowerCase() : rel;
+  return list.some((s0) => {
+    const s = platform === 'win32' ? s0.toLowerCase() : s0;
+    return r === s || r.startsWith(s + '/');
+  });
+};
 /** Claude Code state: the listed paths and session transcripts (.claude/projects/<folder>/<id>.jsonl). Memory notes are config. */
 export const isClaudeState = (rel: string) => under(rel, STATE_PATHS) || /^\.claude\/projects\/[^/]+\/[^/]+\.jsonl$/.test(rel);
 
@@ -38,26 +51,54 @@ function isInside(child: string, parent: string): boolean {
   return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
 }
 
+/** [Claude] Whether two paths name the same folder (on Windows without regard to case or the kind of slash). */
+const samePath = (a: string, b: string) => path.relative(a, b) === '';
+
+/** [Claude] A path relative to home, with forward slashes, as git and the lists above write it. */
+const relativeToHome = (homeReal: string, file: string) => path.relative(homeReal, file).split(path.sep).join('/');
+
 /** Shell commands that can change a file: in-place edits, moves, copies, deletes, redirections. */
 export const SHELL_WRITE = /\bsed\b[^|;&]*\s-[a-zA-Z]*i|\bperl\b[^|;&]*\s-[a-zA-Z]*i|\b(mv|cp|rm|tee|truncate|ln|install|unlink|chmod|shred)\b|\bdd\b[^|;&]*\bof=|>/;
+/** [Claude] PowerShell cmdlets and cmd commands that can change a file, which matter only on Windows. */
+export const WINDOWS_WRITE = /\b(Set-Content|Add-Content|Clear-Content|Out-File|Remove-Item|Move-Item|Copy-Item|Rename-Item|New-Item|del|erase|copy|move|ren|rename|xcopy|robocopy)\b/i;
 
-/** Paths under home named in a shell command: ~/x, $HOME/x, ${HOME}/x, /home/<user>/x (absolute only). */
-export function homePathsIn(command: string, home: string): string[] {
+/** [Claude] Whether a shell command can change a file. */
+export const writes = (command: string, platform = process.platform) => SHELL_WRITE.test(command) || (platform === 'win32' && WINDOWS_WRITE.test(command));
+
+const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Paths under home named in a shell command: ~/x, $HOME/x, ${HOME}/x, /home/<user>/x (absolute only).
+ * [Claude] On Windows also C:\Users\m\x, C:/Users/m/x, /c/Users/m/x (Git Bash), $env:USERPROFILE\x and %USERPROFILE%\x.
+ */
+export function homePathsIn(command: string, home: string, platform = process.platform): string[] {
   const found = new Set<string>();
-  const re = /(?:~|\$HOME|\$\{HOME\}|\/home\/[^/\s'"]+)\/[^\s'";|&<>()`]+/g;
-  for (const m of command.matchAll(re)) {
-    const p = m[0].replace(/^(~|\$HOME|\$\{HOME\})(?=\/)/, home).replace(/[.,]+$/, '');
-    found.add(path.resolve(p));
+  if (platform !== 'win32') {
+    const re = /(?:~|\$HOME|\$\{HOME\}|\/home\/[^/\s'"]+)\/[^\s'";|&<>()`]+/g;
+    for (const m of command.matchAll(re)) {
+      const p = m[0].replace(/^(~|\$HOME|\$\{HOME\})(?=\/)/, home).replace(/[.,]+$/, '');
+      found.add(path.resolve(p));
+    }
+    // The home folder written out in full, wherever it lives.
+    const literal = new RegExp(escapeRegex(home) + '\\/[^\\s\'";|&<>()`]+', 'g');
+    for (const m of command.matchAll(literal)) found.add(path.resolve(m[0].replace(/[.,]+$/, '')));
+    return [...found];
   }
-  // The home folder written out in full, wherever it lives.
-  const literal = new RegExp(home.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\/[^\\s\'";|&<>()`]+', 'g');
-  for (const m of command.matchAll(literal)) found.add(path.resolve(m[0].replace(/[.,]+$/, '')));
+  const w = path.win32;
+  const forward = home.replace(/\\/g, '/');
+  const gitBash = forward.replace(/^([A-Za-z]):/, (_, d: string) => `/${d.toLowerCase()}`);
+  const prefixes = ['~', '$HOME', '${HOME}', '$env:USERPROFILE', '$env:HOME', '%USERPROFILE%', '$USERPROFILE', home, forward, gitBash].map(escapeRegex);
+  const re = new RegExp(`(?:${prefixes.join('|')})[\\\\/][^\\s'";|&<>()\`]+`, 'gi');
+  for (const m of command.matchAll(re)) {
+    const p = m[0].replace(new RegExp(`^(?:${prefixes.join('|')})(?=[\\\\/])`, 'i'), home).replace(/[.,]+$/, '');
+    found.add(w.resolve(p));
+  }
   return [...found];
 }
 
 /** Before a writing shell command: save every existing, untracked home file it names (secrets and big files skipped). */
 export function guardHomeShell(home: string, jobId: string, command: string): GuardResult {
-  if (!SHELL_WRITE.test(command)) return { action: 'none', why: 'not a writing shell command' };
+  if (!writes(command)) return { action: 'none', why: 'not a writing shell command' };
   const homeReal = fs.realpathSync(home);
   const rels: string[] = [];
   for (const p of homePathsIn(command, home)) {
@@ -68,13 +109,13 @@ export function guardHomeShell(home: string, jobId: string, command: string): Gu
     } catch {
       continue;
     }
-    if (!isInside(file, homeReal) || file === homeReal) continue;
+    if (!isInside(file, homeReal) || samePath(file, homeReal)) continue;
     try {
-      if (fs.realpathSync(git(path.dirname(file), ['rev-parse', '--show-toplevel'])) !== homeReal) continue;
+      if (!samePath(fs.realpathSync(git(path.dirname(file), ['rev-parse', '--show-toplevel'])), homeReal)) continue;
     } catch {
       continue;
     }
-    const rel = path.relative(homeReal, file);
+    const rel = relativeToHome(homeReal, file);
     if (under(rel, SECRET_PATHS) || isClaudeState(rel)) continue;
     try {
       git(homeReal, ['ls-files', '--error-unmatch', '--', rel]);
@@ -96,7 +137,7 @@ export function guardHomeShell(home: string, jobId: string, command: string): Gu
 }
 
 export function guardHomeEdit(home: string, jobId: string, tool: string, input: Record<string, unknown>): GuardResult {
-  if (tool === 'Bash') return guardHomeShell(home, jobId, String(input.command ?? ''));
+  if (SHELL_TOOLS.has(tool)) return guardHomeShell(home, jobId, String(input.command ?? ''));
   if (!EDIT_TOOLS.has(tool)) return { action: 'none', why: 'not a file edit' };
   const raw = String(input.file_path ?? input.notebook_path ?? '');
   if (!raw) return { action: 'none', why: 'no file path' };
@@ -108,7 +149,7 @@ export function guardHomeEdit(home: string, jobId: string, tool: string, input: 
     return { action: 'none', why: 'a new file: no original to save' };
   }
   if (!fs.statSync(file).isFile()) return { action: 'none', why: 'not a file' };
-  if (!isInside(file, homeReal) || file === homeReal) return { action: 'none', why: 'outside the home folder' };
+  if (!isInside(file, homeReal) || samePath(file, homeReal)) return { action: 'none', why: 'outside the home folder' };
 
   let top: string;
   try {
@@ -116,9 +157,9 @@ export function guardHomeEdit(home: string, jobId: string, tool: string, input: 
   } catch {
     return { action: 'none', why: 'the home folder is not a git repository' };
   }
-  if (top !== homeReal) return { action: 'none', why: 'in a project repository, which is its own undo' };
+  if (!samePath(top, homeReal)) return { action: 'none', why: 'in a project repository, which is its own undo' };
 
-  const rel = path.relative(homeReal, file);
+  const rel = relativeToHome(homeReal, file);
   if (isClaudeState(rel)) return { action: 'none', why: "Claude Code's own state, not config" };
   try {
     git(homeReal, ['ls-files', '--error-unmatch', '--', rel]);

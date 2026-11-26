@@ -2,22 +2,25 @@
 //   POST /mcp        MCP endpoint for voice Claude (the custom connector); OAuth 2.1 bearer tokens only
 //   GET  /authorize  consent page, then GitHub sign-in; /callback finishes it (only allowed GitHub ids)
 //   /token, /register, /.well-known/*   OAuth endpoints, served by @cloudflare/workers-oauth-provider
-//   GET  /agent      WebSocket from Orion's daemon (Authorization: Bearer <AGENT_TOKEN>)
-//   GET  /health     "ok", plus whether Orion is connected
-// The hub holds Orion's WebSocket and forwards each tool call to it.
+// [Claude]   GET  /agent      WebSocket from the daemon of a machine (Authorization: Bearer <its agent token>)
+// [Claude]   GET  /health     "ok", plus whether each machine is connected
+// [Claude] The hub holds one WebSocket per machine (Orion, Vega) and forwards each tool call to the machine that
+// [Claude] has the job.
 // Hub and timeouts borrowed from GoldenGuts/voice-bridge-claude-code-oss (MIT), bridge/worker/index.ts.
 
 import { DurableObject } from 'cloudflare:workers';
 import { AuthorizationError, CimdFetchError, OAuthProvider, authorizationErrorRedirect, type OAuthHelpers } from '@cloudflare/workers-oauth-provider';
-import { type AgentToHub, type HubToAgent, MAX_WAIT_SECONDS, type ToolResult, toolWaitSeconds } from '../shared/protocol.ts';
+import { type AgentToHub, DEFAULT_MACHINE, type HubToAgent, MACHINE_HEADER, MACHINES, type Machine, machineNamed, MAX_WAIT_SECONDS, type ToolResult, toolWaitSeconds } from '../shared/protocol.ts';
+import { agentMachine, joinWaiting, routeOf } from './routing.ts';
 import { consentPage, isAllowed, messagePage, redirectHostAllowed, refusedPage } from './auth.ts';
-import { handleMcpHttp, json, sameSecret } from './mcp.ts';
+import { handleMcpHttp, json } from './mcp.ts';
 
 interface Env {
   HUB: DurableObjectNamespace<Hub>;
   OAUTH_KV: KVNamespace;
   OAUTH_PROVIDER: OAuthHelpers; // set by OAuthProvider for the default handler
-  AGENT_TOKEN: string;
+  AGENT_TOKEN: string; // [Claude] Orion
+  AGENT_TOKEN_VEGA?: string; // [Claude] Vega; without it, only Orion can connect
   PUBLIC_URL: string; // e.g. http://localhost:8787 locally; the example.com subdomain when deployed
   GITHUB_CLIENT_ID: string;
   GITHUB_CLIENT_SECRET: string;
@@ -44,7 +47,7 @@ const HARD_TIMEOUT_MS = MAX_WAIT_SECONDS * 1000 + 10_000;
 // [Claude] reconnects.
 // [Claude] The job on Orion is not affected, so voice Claude only needs to ask again.
 const HUB_RESTARTING: ToolResult = {
-  text: 'The Bridge is restarting. Try again in a few seconds; the job on Orion keeps running.',
+  text: 'The Bridge is restarting. Try again in a few seconds; the job keeps running.',
   isError: true,
 };
 
@@ -66,10 +69,10 @@ const mcpApi = {
     return handleMcpHttp(req, async (name, args) => {
       const t0 = Date.now();
       const late = new Promise<ToolResult>((resolve) =>
-        setTimeout(() => resolve({ text: "Orion didn't answer in time. Ask for the job's status before trying again.", isError: true }), HARD_TIMEOUT_MS),
+        setTimeout(() => resolve({ text: "Claude Code didn't answer in time. Ask for the job's status before trying again.", isError: true }), HARD_TIMEOUT_MS),
       );
       // [Claude] Answer every exception from the hub as a restart of the hub.
-      // [Claude] callTool returns a timeout and an offline Orion as results, so an exception comes only from the
+      // [Claude] callTool returns a timeout and an offline machine as results, so an exception comes only from the
       // [Claude] Durable Object itself.
       const r = await Promise.race([hub.callTool(name, args), late]).catch((e: unknown) => {
         console.log(JSON.stringify({ tool: name, hubError: (e as Error)?.message ?? String(e) }));
@@ -86,21 +89,30 @@ async function s256(verifier: string): Promise<string> {
   return btoa(String.fromCharCode(...digest)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-/** Everything that isn't the MCP endpoint: health, Orion's socket, consent and GitHub sign-in. */
+/** [Claude] Everything that isn't the MCP endpoint: health, the sockets of the machines, consent and GitHub sign-in. */
 const site = {
   async fetch(req: Request, env: Env): Promise<Response> {
     const url = new URL(req.url);
     try {
       if (url.pathname === '/health') {
         const s = await hubOf(env).status();
-        return json({ ok: true, orion: s.online ? 'online' : 'offline', lastSeen: s.lastSeen });
+        // [Claude] Keep the fields "orion" and "lastSeen" as they were before Vega, for whatever reads them.
+        return json({ ok: true, orion: s.orion.online ? 'online' : 'offline', lastSeen: s.orion.lastSeen, vega: s.vega.online ? 'online' : 'offline', vegaLastSeen: s.vega.lastSeen });
       }
 
       if (url.pathname === '/agent') {
         const auth = req.headers.get('Authorization')?.match(/^Bearer\s+(\S+)$/i)?.[1] ?? '';
-        if (!sameSecret(auth, env.AGENT_TOKEN)) return new Response('unauthorized', { status: 401 });
+        const machine = agentMachine(env, auth);
+        if (!machine) return new Response('unauthorized', { status: 401 });
+        const claimed = req.headers.get(MACHINE_HEADER)?.trim().toLowerCase() || 'orion';
+        if (claimed !== machine) {
+          return new Response(`This is the agent token of ${MACHINES[machine].name}, but the daemon says it runs on ${claimed}.`, { status: 403 });
+        }
         if (req.headers.get('Upgrade')?.toLowerCase() !== 'websocket') return new Response('expected websocket', { status: 426 });
-        return hubOf(env).fetch(req);
+        // [Claude] Tell the hub the machine that the token proved, in place of the header the daemon sent.
+        const forwarded = new Request(req);
+        forwarded.headers.set(MACHINE_HEADER, machine);
+        return hubOf(env).fetch(forwarded);
       }
 
       const oauth = env.OAUTH_PROVIDER;
@@ -205,13 +217,18 @@ export default {
   fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     if (!env.PUBLIC_URL || !env.GITHUB_CLIENT_ID || !env.GITHUB_CLIENT_SECRET || !env.ALLOWED_GITHUB_IDS) {
       const url = new URL(req.url);
-      // Orion's link and health keep working; sign-in and MCP are refused until configured.
+      // [Claude] The links of the machines and health keep working; sign-in and MCP are refused until configured.
       if (url.pathname !== '/agent' && url.pathname !== '/health') return Promise.resolve(new Response('Claude Bridge sign-in is not configured.', { status: 503 }));
       return site.fetch(req, env);
     }
     return oauthProvider(env).fetch(req, env, ctx);
   },
 };
+
+const MACHINE_LIST = Object.keys(MACHINES) as Machine[];
+const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+// [Claude] Orion keeps the storage key it had before Vega, so that its last connection time carries over.
+const seenKey = (m: Machine) => (m === 'orion' ? 'lastSeen' : `lastSeen:${m}`);
 
 export class Hub extends DurableObject<Env> {
   private pending = new Map<string, (r: ToolResult) => void>();
@@ -222,27 +239,51 @@ export class Hub extends DurableObject<Env> {
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
   }
 
-  /** The newest open Orion socket. */
-  private agent(): WebSocket | undefined {
-    return this.ctx.getWebSockets('agent').filter((ws) => ws.readyState === WebSocket.OPEN).pop();
+  /** [Claude] Returns the newest open socket of `machine`. */
+  private agent(machine: Machine): WebSocket | undefined {
+    return this.ctx.getWebSockets(machine).filter((ws) => ws.readyState === WebSocket.OPEN).pop();
   }
 
-  async fetch(_req: Request): Promise<Response> {
-    // A new connection from Orion replaces the old one.
-    for (const old of this.ctx.getWebSockets('agent')) old.close(1012, 'replaced');
+  /** [Claude] Returns the machine of a socket, from the tag it was accepted with. */
+  private machineOf(ws: WebSocket): Machine | undefined {
+    return MACHINE_LIST.find((m) => this.ctx.getTags(ws).includes(m));
+  }
+
+  async fetch(req: Request): Promise<Response> {
+    const machine = machineNamed(req.headers.get(MACHINE_HEADER)) ?? DEFAULT_MACHINE;
+    // [Claude] Replace the old connection of the same machine with the new one; the other machine keeps its own.
+    for (const old of this.ctx.getWebSockets(machine)) old.close(1012, 'replaced');
     const pair = new WebSocketPair();
-    this.ctx.acceptWebSocket(pair[1], ['agent']);
-    await this.ctx.storage.put('lastSeen', Date.now());
+    this.ctx.acceptWebSocket(pair[1], [machine]);
+    await this.ctx.storage.put(seenKey(machine), Date.now());
     return new Response(null, { status: 101, webSocket: pair[0] });
   }
 
-  async status(): Promise<{ online: boolean; lastSeen: number | null }> {
-    return { online: !!this.agent(), lastSeen: (await this.ctx.storage.get<number>('lastSeen')) ?? null };
+  async status(): Promise<Record<Machine, { online: boolean; lastSeen: number | null }>> {
+    const entry = async (m: Machine) => ({ online: !!this.agent(m), lastSeen: (await this.ctx.storage.get<number>(seenKey(m))) ?? null });
+    return { orion: await entry('orion'), vega: await entry('vega') };
   }
 
   async callTool(name: string, args: Record<string, unknown>): Promise<ToolResult> {
-    const ws = this.agent();
-    if (!ws) return this.offline();
+    if (name === 'anything_waiting') return this.anythingWaiting(args);
+    const machine = routeOf(name, args, await this.ctx.storage.get<Machine>('lastMachine'));
+    // [Claude] Leave out the machine, because the daemon has no use for it.
+    const { machine: _, ...forwarded } = args;
+    const result = await this.callOn(machine, name, forwarded);
+    if (name === 'send_to_claude_code' && !args.job && !result.isError) await this.ctx.storage.put('lastMachine', machine);
+    return result;
+  }
+
+  private async anythingWaiting(args: Record<string, unknown>): Promise<ToolResult> {
+    const online = MACHINE_LIST.filter((m) => this.agent(m));
+    if (!online.length) return this.offline(DEFAULT_MACHINE);
+    const replies = await Promise.all(online.map(async (machine) => ({ machine, result: await this.callOn(machine, 'anything_waiting', args) })));
+    return joinWaiting(replies, online.includes(DEFAULT_MACHINE) ? undefined : await this.offline(DEFAULT_MACHINE));
+  }
+
+  private async callOn(machine: Machine, name: string, args: Record<string, unknown>): Promise<ToolResult> {
+    const ws = this.agent(machine);
+    if (!ws) return this.offline(machine);
     const id = crypto.randomUUID();
     const wait = toolWaitSeconds(name, args) * 1000;
     const timeoutMs = wait ? wait + WAIT_TOOL_EXTRA_MS : CALL_TIMEOUT_MS;
@@ -250,7 +291,7 @@ export class Hub extends DurableObject<Env> {
       this.pending.set(id, resolve);
       setTimeout(() => {
         if (this.pending.delete(id)) {
-          resolve({ text: "Orion didn't answer in time. The request may still have gone through: ask for the job's status before trying again.", isError: true });
+          resolve({ text: `${capital(MACHINES[machine].name)} didn't answer in time. The request may still have gone through: ask for the job's status before trying again.`, isError: true });
         }
       }, timeoutMs);
     });
@@ -258,19 +299,20 @@ export class Hub extends DurableObject<Env> {
       ws.send(JSON.stringify({ type: 'call', id, tool: name, args } satisfies HubToAgent));
     } catch {
       this.pending.delete(id);
-      return this.offline();
+      return this.offline(machine);
     }
     return result;
   }
 
-  private async offline(): Promise<ToolResult> {
-    const last = await this.ctx.storage.get<number>('lastSeen');
+  private async offline(machine: Machine): Promise<ToolResult> {
+    const last = await this.ctx.storage.get<number>(seenKey(machine));
     const mins = last ? Math.max(1, Math.round((Date.now() - last) / 60000)) : 0;
     const ago = last ? ` It was last connected ${mins} minute${mins === 1 ? '' : 's'} ago.` : '';
-    return { text: `Orion isn't connected right now, so I can't reach Claude Code.${ago}`, isError: true };
+    if (machine === 'orion') return { text: `Orion isn't connected right now, so I can't reach Claude Code.${ago}`, isError: true };
+    return { text: `${capital(MACHINES[machine].name)} isn't connected right now, so I can't reach Claude Code there. Alex starts the bridge there himself.${ago}`, isError: true };
   }
 
-  async webSocketMessage(_ws: WebSocket, raw: string | ArrayBuffer): Promise<void> {
+  async webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer): Promise<void> {
     let msg: AgentToHub;
     try {
       msg = JSON.parse(typeof raw === 'string' ? raw : new TextDecoder().decode(raw)) as AgentToHub;
@@ -284,12 +326,14 @@ export class Hub extends DurableObject<Env> {
         resolve({ text: msg.text, isError: msg.isError });
       }
     } else if (msg.type === 'hello') {
-      await this.ctx.storage.put('lastSeen', Date.now());
+      const machine = this.machineOf(ws);
+      if (machine) await this.ctx.storage.put(seenKey(machine), Date.now());
     }
   }
 
   async webSocketClose(ws: WebSocket, code: number): Promise<void> {
-    await this.ctx.storage.put('lastSeen', Date.now());
+    const machine = this.machineOf(ws);
+    if (machine) await this.ctx.storage.put(seenKey(machine), Date.now());
     try {
       ws.close(code, 'closed');
     } catch {

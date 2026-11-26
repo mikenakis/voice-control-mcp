@@ -8,7 +8,8 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { BridgeError } from './errors.ts';
 import { prepareWorkplace, resolveFolder } from './folders.ts';
-import { START_TIMEOUT_MS, type HookEvent, type PermissionRules, type SessionFactory, type SessionHandle } from './session.ts';
+import { START_TIMEOUT_MS, type HookCommand, type HookEvent, type PermissionRules, type SessionFactory, type SessionHandle } from './session.ts';
+import { MACHINE_NAME } from './machine.ts';
 import type { Notifier } from './notify.ts';
 import type { Job, ProgressStep, Store } from './store.ts';
 
@@ -29,10 +30,10 @@ export interface RunnerOptions {
   screensDir: string;
   /** Where jobs outside repositories start (default ~/jobs; trusted once in Claude Code). */
   jobsDir?: string;
-  /** The shell command a job's PermissionRequest hook runs. */
-  permissionHook(jobId: string): string;
-  /** The shell command a job's PreToolUse hook runs to save untracked home files before edits. */
-  homeGuard?(jobId: string): string;
+  /** [Claude] The command a job's PermissionRequest hook runs. */
+  permissionHook(jobId: string): HookCommand;
+  /** [Claude] The command a job's PreToolUse hook runs to save untracked home files before edits. */
+  homeGuard?(jobId: string): HookCommand;
   /** The job's allow / ask / deny rules, read at each start (throws if they can't be read: no job without them). */
   permissions?(): PermissionRules;
   /** Whether Claude Code saved a transcript for a session id (only then can it be resumed). */
@@ -181,7 +182,7 @@ export function failureReason(e: HookEvent): string {
   switch (e.error) {
     case 'authentication_failed':
     case 'oauth_org_not_allowed':
-      return `Claude Code on Orion is not logged in. Run claude in a terminal on Orion and sign in with /login, then send the message again.${said}`;
+      return `Claude Code on ${MACHINE_NAME} is not logged in. Run claude in a terminal on ${MACHINE_NAME} and sign in with /login, then send the message again.${said}`;
     case 'rate_limit':
       return `Claude Code hit its usage limit. Send the message again when the limit resets.${said}`;
     case 'overloaded':

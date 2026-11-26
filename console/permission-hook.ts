@@ -9,9 +9,18 @@ const [socketPath, jobId] = process.argv.slice(2);
 
 // If whatever started the hook goes away (Claude Code cancelled it), stop waiting: the closed
 // connection tells the daemon the question was answered elsewhere.
+// [Claude] Also check that the parent still runs, because on Windows an orphan keeps the id of its parent as ppid.
 const parent = process.ppid;
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'EPERM';
+  }
+};
 setInterval(() => {
-  if (process.ppid !== parent) process.exit(0);
+  if (process.ppid !== parent || !alive(parent)) process.exit(0);
 }, 1000).unref();
 let input = '';
 process.stdin.setEncoding('utf8');

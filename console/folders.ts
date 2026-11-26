@@ -9,7 +9,8 @@ import { BridgeError } from './errors.ts';
 /** The folder a job asked for, made absolute and real. Throws when it is missing or outside home without approval. */
 export function resolveFolder(input: string | undefined, home: string, outsideHome = false): string {
   const raw = input?.trim() || home;
-  const abs = path.resolve(home, raw.replace(/^~(?=$|\/)/, home));
+  // [Claude] Take "~\" as well as "~/", because on Windows a folder can be written either way.
+  const abs = path.resolve(home, raw.replace(/^~(?=$|[\\/])/, home));
   let real: string;
   try {
     real = fs.realpathSync(abs);

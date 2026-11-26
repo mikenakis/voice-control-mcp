@@ -19,7 +19,7 @@ import http from 'node:http';
 import os from 'node:os';
 import readline from 'node:readline/promises';
 import { parseArgs } from 'node:util';
-import { agentToken, paths, startDaemon } from './daemon.ts';
+import { agentToken, paths, RESTART_EXIT_CODE, startDaemon } from './daemon.ts';
 import path from 'node:path';
 import { NTFY_SERVER, ensureTopic, ntfyNotifier } from './notify.ts';
 import type { Job } from './store.ts';
@@ -35,7 +35,7 @@ const USAGE = `usage:
   claude-bridge answer yes|no [job]
   claude-bridge stop [job]
   claude-bridge progress [-j job] note...   (also: bridge-progress note...)
-  claude-bridge restart                     (once no job is busy; systemd starts the daemon again)
+  claude-bridge restart                     (once no job is busy; systemd, or the start script on Windows, starts the daemon again)
 options: --json for raw output`;
 
 const { values: opt, positionals } = parseArgs({
@@ -73,7 +73,11 @@ function call<T>(method: string, path: string, body?: unknown): Promise<T> {
 }
 
 const home = os.homedir();
-const tilde = (p: string) => (p === home || p.startsWith(home + '/') ? '~' + p.slice(home.length) : p);
+const tilde = (p: string) => {
+  const rel = path.relative(home, p);
+  if (p === home) return '~';
+  return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? `~/${rel.split(path.sep).join('/')}` : p;
+};
 
 function show(job: Job, full = true) {
   if (opt.json) return console.log(JSON.stringify(job, null, 2));
@@ -142,13 +146,13 @@ async function main() {
   if (opt.help || !command) return console.log(USAGE);
   switch (command) {
     case 'daemon': {
-      const d = await startDaemon({ relayUrl: opt.relay ?? process.env.BRIDGE_RELAY_URL, exit: () => void stop() });
-      const stop = async () => {
+      const d = await startDaemon({ relayUrl: opt.relay ?? process.env.BRIDGE_RELAY_URL, exit: () => void stop(RESTART_EXIT_CODE) });
+      const stop = async (code = 0) => {
         await d.close();
-        process.exit(0);
+        process.exit(code);
       };
-      process.on('SIGINT', stop);
-      process.on('SIGTERM', stop);
+      process.on('SIGINT', () => void stop());
+      process.on('SIGTERM', () => void stop());
       return;
     }
     case 'token':
@@ -160,7 +164,7 @@ async function main() {
       let failure = '';
       ntfyNotifier(topic, (m) => (failure = m))({ title: 'Claude Bridge test', message: 'Notifications from Claude Bridge arrive here.', priority: 3 });
       await new Promise((r) => setTimeout(r, 5000));
-      console.log(failure || 'Test notification sent. Restart the daemon (systemctl --user restart claude-bridge) if it ran without a topic.');
+      console.log(failure || 'Test notification sent. Restart the daemon (claude-bridge restart) if it ran without a topic.');
       return;
     }
     case 'send': {

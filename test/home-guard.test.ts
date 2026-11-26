@@ -89,7 +89,7 @@ test('as a hook script: silent when it saved, an "ask" decision when it won\'t',
 });
 
 test('every job gets the guard as a PreToolUse hook on the file tools', () => {
-  const a = claudeArgs({ jobId: 'j1', name: 'n', cwd: '/', sessionId: 's', resume: false, prompt: 'p', eventsFile: '/e', screenFile: '/s', permissionHook: 'ph', homeGuard: 'guard', appendSystemPrompt: 'x' });
+  const a = claudeArgs({ jobId: 'j1', name: 'n', cwd: '/', sessionId: 's', resume: false, prompt: 'p', eventsFile: '/e', screenFile: '/s', permissionHook: 'ph', homeGuard: 'guard', appendSystemPrompt: 'x' }, 'linux');
   const settings = JSON.parse(a[a.indexOf('--settings') + 1]);
   assert.deepEqual(settings.hooks.PreToolUse.at(-1), { matcher: 'Write|Edit|MultiEdit|NotebookEdit|Bash', hooks: [{ type: 'command', command: 'guard', timeout: 60 }] });
 });
@@ -120,11 +120,13 @@ test('shell commands: reads, secrets, new files and project repos are left alone
   assert.equal(git(home, 'rev-list', '--count', 'HEAD'), '1');
 });
 
-test('homePathsIn finds ~, $HOME, ${HOME} and /home paths', () => {
+const linuxOnly = { skip: process.platform === 'win32' && 'Linux paths and sh; machines.test.ts covers Windows' };
+
+test('homePathsIn finds ~, $HOME, ${HOME} and /home paths', linuxOnly, () => {
   assert.deepEqual(homePathsIn('cp ~/a.txt "${HOME}/b c" /home/m/x.y, $HOME/d;', '/home/m').sort(), ['/home/m/a.txt', '/home/m/b', '/home/m/d', '/home/m/x.y']);
 });
 
-test('the hook command skips Node for Bash commands that can\'t change a home file', async () => {
+test('the hook command skips Node for Bash commands that can\'t change a home file', linuxOnly, async () => {
   const { homeGuardCommand } = await import('../console/daemon.ts');
   const home = homeRepo();
   fs.writeFileSync(path.join(home, 'notes.txt'), 'x\n');
