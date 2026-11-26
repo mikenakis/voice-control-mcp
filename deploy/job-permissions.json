@@ -181,7 +181,7 @@
     "Edit(~/.claude.json)",
     "Edit(**/.claude/settings.json)",
     "Edit(**/.claude/settings.local.json)",
-    "Edit(~/projects/claude-bridge/deploy/job-permissions.json)",
+    "Edit(~/**/deploy/job-permissions.json)",
     "Bash(rm *job-permissions.json*)",
     "Bash(mv *job-permissions.json*)",
     "Bash(cp *job-permissions.json*)",
