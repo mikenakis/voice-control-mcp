@@ -1,0 +1,18 @@
+// [Claude] The machine this daemon runs on, from BRIDGE_MACHINE ("orion", the default, or "vega").
+// [Claude] It decides the letter of the job names (j1 on Orion, m1 on Vega) and how texts name the machine.
+
+import { MACHINES, type Machine, machineNamed } from '../shared/protocol.ts';
+
+function fromEnvironment(): Machine {
+  const raw = process.env.BRIDGE_MACHINE;
+  if (!raw) return 'orion';
+  const machine = machineNamed(raw);
+  if (!machine) throw new Error(`BRIDGE_MACHINE is "${raw}", which is not one of: ${Object.keys(MACHINES).join(', ')}.`);
+  return machine;
+}
+
+export const MACHINE: Machine = fromEnvironment();
+/** [Claude] The name of this machine in a sentence: "Orion", "Vega". */
+export const MACHINE_NAME = MACHINES[MACHINE].name;
+/** [Claude] The letter the names of the jobs of this machine start with. */
+export const JOB_PREFIX = MACHINES[MACHINE].prefix;

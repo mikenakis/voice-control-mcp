@@ -1,4 +1,6 @@
 // The bridge daemon: owns the jobs and serves a small JSON API on a Unix socket (owner-only).
+// [Claude] On Windows the socket is a named pipe, because Node on Windows takes the path of a socket as the name of a
+// [Claude] named pipe.
 // The command-line client uses it now; the connection to the cloud part (build step 3) will too.
 //
 //   GET  /jobs                      list           POST /jobs {message, folder?, outsideHome?}  start
@@ -13,13 +15,14 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { BridgeError } from './errors.ts';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { JobRunner } from './jobs.ts';
+import { JOB_PREFIX } from './machine.ts';
 import { type Notifier, ntfyNotifier, readTopic } from './notify.ts';
 import { Relay } from './relay.ts';
 import { runTool } from './tools.ts';
 import { checkVersion, claudeVersion } from './version.ts';
-import { ptySessionFactory, type SessionFactory } from './session.ts';
+import { type HookCommand, ptySessionFactory, type SessionFactory } from './session.ts';
 import { Store } from './store.ts';
 
 export interface DaemonPaths {
@@ -27,8 +30,20 @@ export interface DaemonPaths {
   socket: string;
 }
 
-export function paths(stateDir = process.env.BRIDGE_STATE_DIR || path.join(os.homedir(), '.claude-bridge')): DaemonPaths {
-  return { stateDir, socket: path.join(stateDir, 'daemon.sock') };
+export function paths(stateDir = process.env.BRIDGE_STATE_DIR || path.join(os.homedir(), '.claude-bridge'), platform = process.platform): DaemonPaths {
+  return { stateDir, socket: socketPath(stateDir, platform) };
+}
+
+/**
+ * [Claude] Returns where the daemon listens: `daemon.sock` in the state folder, or on Windows a named pipe whose name is
+ * [Claude] made from the state folder, because named pipes live in a namespace of their own, not in a folder.
+ * [Claude] A named pipe that Node creates can be opened for writing only by its owner, the administrators and the
+ * [Claude] system, like the owner-only socket on Linux.
+ */
+export function socketPath(stateDir: string, platform = process.platform): string {
+  if (platform !== 'win32') return path.join(stateDir, 'daemon.sock');
+  const id = createHash('sha256').update(path.win32.resolve(stateDir).toLowerCase()).digest('hex').slice(0, 16);
+  return `\\\\.\\pipe\\claude-bridge-${id}`;
 }
 
 /** The secret the daemon shows the cloud hub (AGENT_TOKEN there). Created on first use, owner-only. */
@@ -44,6 +59,12 @@ export function agentToken(p: DaemonPaths, create = false): string | undefined {
 
 /** [Claude] How long a requested restart waits, once no job is busy, before the daemon exits. */
 export const RESTART_DELAY_MS = 3000;
+/**
+ * [Claude] The exit code of the daemon when it ends for a restart.
+ * [Claude] systemd starts the daemon again after any exit; the start script of Vega does so after any exit but 0,
+ * [Claude] which Ctrl+C gives.
+ */
+export const RESTART_EXIT_CODE = 75;
 const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 const HOOK = path.join(import.meta.dirname, 'permission-hook.ts');
 const HOME_GUARD = path.join(import.meta.dirname, 'home-guard.ts');
@@ -61,6 +82,16 @@ export function homeGuardCommand(node: string, guard: string, home: string, jobI
     `case "$input" in *'"tool_name":"Bash"'*) printf '%s' "$input" | grep -qE ${shq(homePath)} && printf '%s' "$input" | grep -qE ${shq(write)} || exit 0;; esac`,
     `printf '%s' "$input" | exec ${shq(node)} ${shq(guard)} ${shq(home)} ${shq(jobId)}`,
   ].join('; ');
+}
+
+/**
+ * [Claude] Returns the command of the PermissionRequest hook of a job.
+ * [Claude] On Linux it is a shell command whose exec makes the hook itself the process that Claude Code cancels; on
+ * [Claude] Windows the hook is that process already, because it runs in exec form, without a shell.
+ */
+export function permissionHookCommand(node: string, hook: string, socket: string, jobId: string, platform = process.platform): HookCommand {
+  if (platform === 'win32') return { command: node, args: [hook, socket, jobId] };
+  return `exec ${shq(node)} ${shq(hook)} ${shq(socket)} ${shq(jobId)}`;
 }
 
 export const PERMISSIONS_FILE = path.join(import.meta.dirname, '..', 'deploy', 'job-permissions.json');
@@ -114,7 +145,7 @@ function send(res: http.ServerResponse, status: number, body: unknown) {
 }
 
 async function socketInUse(socket: string): Promise<boolean> {
-  if (!fs.existsSync(socket)) return false;
+  if (process.platform !== 'win32' && !fs.existsSync(socket)) return false;
   return new Promise((resolve) => {
     const c = net.connect(socket);
     c.on('connect', () => {
@@ -144,7 +175,8 @@ export async function startDaemon(
   const log = opts.log ?? ((m: string) => console.log(`${new Date().toISOString()} ${m}`));
   fs.mkdirSync(p.stateDir, { recursive: true, mode: 0o700 });
   if (await socketInUse(p.socket)) throw new BridgeError(`A bridge daemon is already running (${p.socket}).`);
-  fs.rmSync(p.socket, { force: true });
+  // [Claude] Remove a socket left behind by a crash; a named pipe goes away with the process that made it.
+  if (process.platform !== 'win32') fs.rmSync(p.socket, { force: true });
 
   // [Claude] Turn on push notifications when `claude-bridge ntfy` has created a topic.
   const topic = readTopic(path.join(p.stateDir, 'ntfy-topic'));
@@ -153,7 +185,7 @@ export async function startDaemon(
 
   const runner = new JobRunner({
     notify,
-    store: new Store(path.join(p.stateDir, 'jobs.json')),
+    store: new Store(path.join(p.stateDir, 'jobs.json'), JOB_PREFIX),
     factory: opts.factory ?? ptySessionFactory,
     home: opts.home ?? os.homedir(),
     eventsDir: path.join(p.stateDir, 'events'),
@@ -163,9 +195,12 @@ export async function startDaemon(
     permissions: () => (opts.permissions ?? loadPermissions)(),
     // A warm session for the next home-folder job (BRIDGE_WARM=0 turns it off).
     warm: opts.warm ?? process.env.BRIDGE_WARM !== '0',
-    permissionHook: (jobId) => `exec ${shq(process.execPath)} ${shq(HOOK)} ${shq(p.socket)} ${shq(jobId)}`,
+    permissionHook: (jobId) => permissionHookCommand(process.execPath, HOOK, p.socket, jobId),
     // Alex's rule: save an untracked home file in the home repository before a job changes it.
-    homeGuard: (jobId) => homeGuardCommand(process.execPath, HOME_GUARD, opts.home ?? os.homedir(), jobId),
+    homeGuard: (jobId) =>
+      process.platform === 'win32'
+        ? { command: process.execPath, args: [HOME_GUARD, opts.home ?? os.homedir(), jobId] }
+        : homeGuardCommand(process.execPath, HOME_GUARD, opts.home ?? os.homedir(), jobId),
   });
 
   let calls = 0;
@@ -241,7 +276,7 @@ export async function startDaemon(
   server.keepAliveTimeout = 5_000;
   server.timeout = 0;
 
-  if (Buffer.byteLength(p.socket) > 107) {
+  if (process.platform !== 'win32' && Buffer.byteLength(p.socket) > 107) {
     throw new BridgeError(`The socket path is too long for Linux (over 107 bytes): ${p.socket}. Set BRIDGE_STATE_DIR to a shorter folder.`);
   }
   const oldMask = process.umask(0o177); // socket readable and writable by the owner only

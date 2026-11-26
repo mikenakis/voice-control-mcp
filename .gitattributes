@@ -1,0 +1,5 @@
+# [Claude] Check out every text file with LF, because the sh scripts in bin/ break with CRLF on Windows (their #! line
+# [Claude] would end in a carriage return), and the .cmd files with CRLF, because cmd.exe can mis-handle goto and labels
+# [Claude] in a batch file with LF line endings.
+* text=auto eol=lf
+*.cmd text eol=crlf

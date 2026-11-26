@@ -3,10 +3,10 @@
 
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
+import { findClaude } from './claude-path.ts';
 
-const CLAUDE = [path.join(os.homedir(), '.local/bin/claude')].find((p) => fs.existsSync(p)) ?? 'claude';
+const CLAUDE = findClaude();
 
 /** "2.1.325 (Claude Code)" → "2.1.325"; undefined if claude can't be run. */
 export function claudeVersion(): string | undefined {

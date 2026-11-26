@@ -64,9 +64,12 @@ interface Data {
 export class Store {
   private file: string;
   private data: Data;
+  private prefix: string;
 
-  constructor(file: string) {
+  /** [Claude] `prefix` is the letter the job names start with (JOB_PREFIX in machine.ts). */
+  constructor(file: string, prefix = 'j') {
     this.file = file;
+    this.prefix = prefix;
     this.data = { nextId: 1, jobs: [] };
     if (fs.existsSync(file)) {
       try {
@@ -80,7 +83,7 @@ export class Store {
 
   /** The id the next job will get; it is taken only when that job is added. */
   nextId(): string {
-    return `j${this.data.nextId}`;
+    return `${this.prefix}${this.data.nextId}`;
   }
 
   all(): Job[] {

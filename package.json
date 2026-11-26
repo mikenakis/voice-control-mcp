@@ -8,7 +8,7 @@
     "node": ">=26"
   },
   "scripts": {
-    "test": "node --test 'test/*.test.ts'",
+    "test": "node --test \"test/*.test.ts\"",
     "typecheck": "tsc --noEmit && tsc --noEmit -p cloud",
     "dev:cloud": "wrangler dev --config cloud/wrangler.jsonc"
   },
@@ -20,5 +20,8 @@
   },
   "dependencies": {
     "@cloudflare/workers-oauth-provider": "^1.2.4"
+  },
+  "optionalDependencies": {
+    "node-pty": "1.1.0"
   }
 }

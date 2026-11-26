@@ -11,16 +11,20 @@
 // [Claude]   it is waiting on a question in its terminal; the terminal output of each job goes to its screen file.
 // - --permission-mode is explicit, so jobs don't depend on the user's default. Jobs run in auto mode,
 //   as Alex does; ask rules still reach the PermissionRequest hook there (checked 2026-11-15).
+// [Claude] - On Windows (Vega), the pseudo-terminal is ConPTY through node-pty, because pty.py uses Python modules
+// [Claude]   that exist only on Unix; the hooks run as programs with arguments (exec form), without a shell.
 
-import { type ChildProcess, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
+import { createRequire } from 'node:module';
 import path from 'node:path';
+import { findClaude } from './claude-path.ts';
 import { ENTER_INTERVAL_MS, Typist } from './typist.ts';
 
 const PTY = path.join(import.meta.dirname, 'pty.py');
+const APPEND_EVENT = path.join(import.meta.dirname, 'append-event.ts');
 const BIN = path.join(import.meta.dirname, '..', 'bin');
-const CLAUDE = [path.join(os.homedir(), '.local/bin/claude')].find((p) => fs.existsSync(p)) ?? 'claude';
+const CLAUDE = findClaude();
 /** A PermissionRequest hook waits for Alex; this is only an upper bound (24 h). */
 export const PERMISSION_HOOK_TIMEOUT_S = 86400;
 /**
@@ -34,6 +38,9 @@ export const START_TIMEOUT_MS = 60_000;
  * [Claude] The TUI repaints its spinner many times a second, so a job that runs for hours would otherwise fill the disk.
  */
 export const SCREEN_FILE_MAX_BYTES = 20_000_000;
+/** [Claude] The size of the terminal: roomy, so that the TUI does not wrap everything. */
+const COLUMNS = 160;
+const ROWS = 50;
 
 export interface HookEvent {
   hook_event_name: string;
@@ -49,6 +56,12 @@ export interface HookEvent {
   error_details?: string; // [Claude] StopFailure
 }
 
+/**
+ * [Claude] Represents the command of a hook: a shell command line, or a program with its arguments, which Claude Code
+ * [Claude] starts without a shell (the exec form of a hook).
+ */
+export type HookCommand = string | { command: string; args: string[] };
+
 export interface SessionOptions {
   jobId: string;
   name: string; // Remote Control name, e.g. "j3: fix the login bug"
@@ -60,8 +73,8 @@ export interface SessionOptions {
   eventsFile: string;
   screenFile: string; // [Claude] everything the terminal shows is appended here, escape codes included
   startTimeoutMs?: number; // [Claude] how long to wait for the SessionStart hook (default START_TIMEOUT_MS)
-  permissionHook: string; // shell command for the PermissionRequest hook
-  homeGuard?: string; // shell command for the PreToolUse hook that saves home files before edits
+  permissionHook: HookCommand; // [Claude] the PermissionRequest hook
+  homeGuard?: HookCommand; // [Claude] the PreToolUse hook that saves home files before edits
   permissions?: PermissionRules; // allow / ask / deny rules for the job (deploy/job-permissions.json)
   appendSystemPrompt: string;
   permissionMode?: string;
@@ -96,11 +109,24 @@ export interface PermissionRules {
 
 const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
-/** The claude command line for a session. Pure, so tests can check it. */
-export function claudeArgs(o: SessionOptions): string[] {
-  const append = `cat >> ${shq(o.eventsFile)}; echo >> ${shq(o.eventsFile)}`;
-  const log = [{ hooks: [{ type: 'command', command: append }] }];
-  const settings = {
+/** [Claude] Returns the hook entry that runs `h`, with the extra fields (such as a timeout). */
+function hook(h: HookCommand, extra: Record<string, unknown> = {}): Record<string, unknown> {
+  return typeof h === 'string' ? { type: 'command', command: h, ...extra } : { type: 'command', command: h.command, args: h.args, ...extra };
+}
+
+/**
+ * [Claude] Returns the hook that appends the hook input to the events file of the job: a shell command on Linux, and
+ * [Claude] append-event.ts on Windows, where the shell that Claude Code picks is not known.
+ */
+export function eventHook(eventsFile: string, platform = process.platform): HookCommand {
+  if (platform === 'win32') return { command: process.execPath, args: [APPEND_EVENT, eventsFile] };
+  return `cat >> ${shq(eventsFile)}; echo >> ${shq(eventsFile)}`;
+}
+
+/** [Claude] Returns the settings that a session gets through --settings: the hooks, the permission rules, the extra folder. */
+export function claudeSettings(o: SessionOptions, platform = process.platform): Record<string, unknown> {
+  const log = [{ hooks: [hook(eventHook(o.eventsFile, platform))] }];
+  return {
     hooks: {
       SessionStart: log,
       UserPromptSubmit: log,
@@ -109,25 +135,33 @@ export function claudeArgs(o: SessionOptions): string[] {
       // [Claude] Log failed turns, because a turn that ends with an API error (e.g. an expired login) fires
       // [Claude] StopFailure instead of Stop, and the job would otherwise look busy forever (j47 and j48 on 2026-11-19).
       StopFailure: log,
-      PermissionRequest: [{ matcher: '*', hooks: [{ type: 'command', command: o.permissionHook, timeout: PERMISSION_HOOK_TIMEOUT_S }] }],
+      PermissionRequest: [{ matcher: '*', hooks: [hook(o.permissionHook, { timeout: PERMISSION_HOOK_TIMEOUT_S })] }],
       // [Claude] Log every tool call, because the job runner turns tool calls into steps that voice Claude reads out.
       PreToolUse: [
-        { matcher: '*', hooks: [{ type: 'command', command: append }] },
-        ...(o.homeGuard ? [{ matcher: 'Write|Edit|MultiEdit|NotebookEdit|Bash', hooks: [{ type: 'command', command: o.homeGuard, timeout: 60 }] }] : []),
+        { matcher: '*', hooks: log[0].hooks },
+        // [Claude] Guard the PowerShell tool too on Windows, because jobs there can change files with it as well.
+        ...(o.homeGuard ? [{ matcher: `Write|Edit|MultiEdit|NotebookEdit|Bash${platform === 'win32' ? '|PowerShell' : ''}`, hooks: [hook(o.homeGuard, { timeout: 60 })] }] : []),
       ],
       // [Claude] Log the tool calls that start or stop background tasks, because a job finishes only once its
       // [Claude] background tasks have ended, and only the result of the call carries the id of the task it started.
-      PostToolUse: [{ matcher: 'Bash|Agent|Task|TaskStop|KillShell', hooks: [{ type: 'command', command: append }] }],
+      PostToolUse: [{ matcher: 'Bash|Agent|Task|TaskStop|KillShell', hooks: log[0].hooks }],
     },
     // [Claude] Give the extra folder through the settings, because since Claude Code 2.1.326 --add-dir asks in the
     // [Claude] terminal whether to trust the folder, and for the home folder the answer holds for one session only.
     // [Claude] Alex chose this on 2026-11-18.
     ...(o.permissions || o.addDir ? { permissions: { ...o.permissions, ...(o.addDir ? { additionalDirectories: [o.addDir] } : {}) } } : {}),
   };
+}
+
+/**
+ * The claude command line for a session. Pure, so tests can check it.
+ * [Claude] With `settingsFile`, --settings names that file, which the caller writes, instead of carrying the settings.
+ */
+export function claudeArgs(o: SessionOptions, platform = process.platform, settingsFile?: string): string[] {
   const args = [
     '--remote-control', o.name,
     '--permission-mode', o.permissionMode ?? 'auto',
-    '--settings', JSON.stringify(settings),
+    '--settings', settingsFile ?? JSON.stringify(claudeSettings(o, platform)),
     '--append-system-prompt', o.appendSystemPrompt,
   ];
   args.push(o.resume ? '--resume' : '--session-id', o.sessionId);
@@ -142,6 +176,16 @@ export function jobEnv(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return env;
 }
 
+/**
+ * [Claude] Returns `env` with `dir` first on its PATH.
+ * [Claude] The variable keeps the name it has, because on Windows it is usually "Path", and a second variable named
+ * [Claude] "PATH" next to it would leave it to chance which of the two the job sees.
+ */
+export function withPathFirst(env: NodeJS.ProcessEnv, dir: string, delimiter = path.delimiter): NodeJS.ProcessEnv {
+  const key = Object.keys(env).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH';
+  return { ...env, [key]: `${dir}${delimiter}${env[key] ?? ''}` };
+}
+
 /** Terminal output as plain text: escape codes and whitespace removed (the TUI positions words with escapes). */
 export function flatText(screen: string): string {
   return screen
@@ -150,8 +194,62 @@ export function flatText(screen: string): string {
     .replace(/\s/g, '');
 }
 
+/** [Claude] Represents a program running in a pseudo-terminal: what goes in as keystrokes and what comes out. */
+export interface Terminal {
+  write(data: string): void;
+  onData(cb: (data: Buffer | string) => void): void;
+  onExit(cb: (code: number | null) => void): void;
+  kill(): void;
+}
+
+/** [Claude] Starts a program in a pseudo-terminal through pty.py (Linux). */
+export function pythonTerminal(file: string, args: string[], cwd: string, env: NodeJS.ProcessEnv): Terminal {
+  const proc = spawn('python3', ['-I', PTY, file, ...args], { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
+  return {
+    write: (data) => void proc.stdin.write(data),
+    onData: (cb) => {
+      proc.stdout.on('data', cb);
+      proc.stderr.on('data', cb);
+    },
+    onExit: (cb) => void proc.on('exit', (code) => cb(code)),
+    kill: () => void proc.kill('SIGTERM'),
+  };
+}
+
+/** [Claude] Is the part of node-pty that the bridge uses; node-pty is installed only where it is needed (Windows). */
+interface NodePty {
+  spawn(file: string, args: string[], o: { name: string; cols: number; rows: number; cwd: string; env: NodeJS.ProcessEnv }): {
+    write(data: string): void;
+    onData(cb: (data: string) => void): void;
+    onExit(cb: (e: { exitCode: number; signal?: number }) => void): void;
+    kill(): void;
+  };
+}
+
+/** [Claude] Starts a program in a pseudo-terminal through node-pty, which uses ConPTY (Windows). */
+export function conptyTerminal(file: string, args: string[], cwd: string, env: NodeJS.ProcessEnv): Terminal {
+  let pty: NodePty;
+  try {
+    pty = createRequire(import.meta.url)('node-pty') as NodePty;
+  } catch (e) {
+    throw new Error(`node-pty can't be loaded, so no job can start (${(e as Error).message}). Run npm install in the bridge folder.`);
+  }
+  const p = pty.spawn(file, args, { name: 'xterm-256color', cols: COLUMNS, rows: ROWS, cwd, env });
+  return {
+    write: (data) => p.write(data),
+    onData: (cb) => void p.onData(cb),
+    onExit: (cb) => void p.onExit((e) => cb(e.exitCode)),
+    // [Claude] Call kill without a signal, because node-pty refuses signals on Windows.
+    kill: () => p.kill(),
+  };
+}
+
+export type TerminalFactory = (file: string, args: string[], cwd: string, env: NodeJS.ProcessEnv) => Terminal;
+
+export const platformTerminal: TerminalFactory = process.platform === 'win32' ? conptyTerminal : pythonTerminal;
+
 export class PtySession implements SessionHandle {
-  private proc: ChildProcess;
+  private term: Terminal;
   private screen = '';
   private offset = 0;
   private timer: NodeJS.Timeout;
@@ -165,7 +263,7 @@ export class PtySession implements SessionHandle {
   private screenBytes: number;
   private startTimer?: NodeJS.Timeout;
 
-  constructor(o: SessionOptions, cb: SessionCallbacks) {
+  constructor(o: SessionOptions, cb: SessionCallbacks, terminal: TerminalFactory = platformTerminal, claude = CLAUDE, platform = process.platform) {
     fs.mkdirSync(path.dirname(o.eventsFile), { recursive: true });
     if (!fs.existsSync(o.eventsFile)) fs.writeFileSync(o.eventsFile, '');
     this.offset = fs.statSync(o.eventsFile).size;
@@ -179,15 +277,24 @@ export class PtySession implements SessionHandle {
     this.screenBytes = fs.fstatSync(this.screenFd).size;
     this.writeScreenFile(`\r\n=== ${new Date().toISOString()} ${o.resume ? 'resumed' : 'started'} ${o.name} ===\r\n`);
 
+    // [Claude] Hand the settings over in a file on Windows, because the permission rules make them about 10 kB of JSON,
+    // [Claude] whose quotes the Windows command line doubles in length, and a Windows command line holds at most
+    // [Claude] 32,767 characters.
+    let settingsFile: string | undefined;
+    if (platform === 'win32') {
+      settingsFile = o.eventsFile.replace(/\.jsonl$/, '') + '.settings.json';
+      fs.writeFileSync(settingsFile, JSON.stringify(claudeSettings(o, platform), null, 2), { mode: 0o600 });
+    }
+
     // [Claude] Tell the job its id and put bin/ first on its PATH, so that the bridge-progress command in its shell
     // [Claude] reaches the daemon and names the job.
-    const env = { ...jobEnv(process.env), BRIDGE_JOB: o.jobId, PATH: `${BIN}:${process.env.PATH ?? ''}` };
-    this.proc = spawn('python3', ['-I', PTY, CLAUDE, ...claudeArgs(o)], { cwd: o.cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
+    const env = withPathFirst({ ...jobEnv(process.env), BRIDGE_JOB: o.jobId }, BIN);
+    this.term = terminal(claude, claudeArgs(o, platform, settingsFile), o.cwd, env);
     this.startTimer = setTimeout(() => {
       this.startTimer = undefined;
       if (!this.exited) cb.onNoStart(this.screenText().slice(-1500));
     }, o.startTimeoutMs ?? START_TIMEOUT_MS);
-    const keep = (d: Buffer) => {
+    this.term.onData((d) => {
       this.writeScreenFile(d);
       this.screen = (this.screen + d.toString()).slice(-20000);
       const flat = flatText(this.screen);
@@ -195,11 +302,9 @@ export class PtySession implements SessionHandle {
         this.trustSeen = true;
         cb.onTrustPrompt();
       }
-    };
-    this.proc.stdout!.on('data', keep);
-    this.proc.stderr!.on('data', keep);
+    });
     this.timer = setInterval(() => this.poll(), 300);
-    this.proc.on('exit', (code) => {
+    this.term.onExit((code) => {
       this.exited = true;
       clearInterval(this.timer);
       clearTimeout(this.startTimer);
@@ -276,7 +381,7 @@ export class PtySession implements SessionHandle {
   }
 
   private key(k: string) {
-    if (!this.exited) this.proc.stdin!.write(k);
+    if (!this.exited) this.term.write(k);
   }
 
   /** [Claude] Types a message and presses Enter until Claude Code takes it (typist.ts). */
@@ -303,7 +408,7 @@ export class PtySession implements SessionHandle {
     this.key('\x1b');
   }
 
-  /** End the session: /exit, then SIGTERM if it is still there after 5 s. */
+  /** [Claude] Ends the session: /exit, then kills it if it is still there after 5 s (SIGTERM on Linux). */
   close() {
     if (this.exited) return;
     this.stopTyping();
@@ -311,7 +416,7 @@ export class PtySession implements SessionHandle {
     this.key('/exit');
     setTimeout(() => this.key('\r'), 300);
     setTimeout(() => {
-      if (!this.exited) this.proc.kill('SIGTERM');
+      if (!this.exited) this.term.kill();
     }, 5000).unref();
   }
 }

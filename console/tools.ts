@@ -2,19 +2,24 @@
 // short plain sentences, because voice Claude reads it aloud.
 
 import { type ToolResult, toolWaitSeconds } from '../shared/protocol.ts';
+import path from 'node:path';
 import { BridgeError } from './errors.ts';
 import { type JobRunner, latestStep, questionIn } from './jobs.ts';
+import { JOB_PREFIX } from './machine.ts';
 import type { Job, ProgressStep } from './store.ts';
 
-/** "3", "j3", "J3", "job 3" → "j3". */
-export function jobId(raw: unknown): string | undefined {
-  const m = String(raw ?? '').trim().match(/^(?:job\s*)?j?\s*(\d+)$/i);
-  return m ? `j${m[1]}` : raw ? String(raw).trim() : undefined;
+/** [Claude] "3", "j3", "J3", "job 3" → "j3" ("m3" for `prefix` "m"); a letter given is kept ("m3" stays "m3"). */
+export function jobId(raw: unknown, prefix = JOB_PREFIX): string | undefined {
+  const m = String(raw ?? '').trim().match(/^(?:job\s*)?([a-z])?\s*(\d+)$/i);
+  return m ? `${m[1]?.toLowerCase() ?? prefix}${m[2]}` : raw ? String(raw).trim() : undefined;
 }
 
+/** [Claude] A folder as Alex hears it: "your home folder", a path under home starting with "~/", or the full path. */
 export function where(job: Job, home: string): string {
   const folder = job.addDir ?? job.cwd;
-  return folder === home ? 'your home folder' : folder.startsWith(home + '/') ? '~' + folder.slice(home.length) : folder;
+  if (folder === home) return 'your home folder';
+  const rel = path.relative(home, folder);
+  return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? `~/${rel.split(path.sep).join('/')}` : folder;
 }
 
 /** The name of the question a job is waiting on, like "j1.3", which `answer` must quote; else undefined. */
@@ -22,10 +27,10 @@ export function questionId(job: Job): string | undefined {
   return job.status === 'permission' || job.status === 'question' ? `${job.id}.${job.asks ?? 0}` : undefined;
 }
 
-/** "j1.3", "1.3", "J1 .3" → "j1.3". */
-function normalQuestionId(raw: unknown): string | undefined {
-  const m = String(raw ?? '').trim().match(/^j?\s*(\d+)\s*\.\s*(\d+)$/i);
-  return m ? `j${m[1]}.${m[2]}` : undefined;
+/** [Claude] "j1.3", "1.3", "J1 .3" → "j1.3" ("m1.3" for `prefix` "m"). */
+function normalQuestionId(raw: unknown, prefix = JOB_PREFIX): string | undefined {
+  const m = String(raw ?? '').trim().match(/^([a-z])?\s*(\d+)\s*\.\s*(\d+)$/i);
+  return m ? `${m[1]?.toLowerCase() ?? prefix}${m[2]}.${m[3]}` : undefined;
 }
 
 /** [Claude] A length of time as voice Claude says it: "less than a minute", "3 minutes", "1 hour and 5 minutes". */
@@ -200,7 +205,7 @@ async function run(runner: JobRunner, name: string, args: Record<string, unknown
       const answer = String(args.answer ?? '').trim();
       if (!answer) throw new BridgeError('The answer is empty.');
       const asked = normalQuestionId(args.question);
-      if (!asked) throw new BridgeError('Say which question this answers: its name, like j1.3, as the job status gave it.');
+      if (!asked) throw new BridgeError(`Say which question this answers: its name, like ${JOB_PREFIX}1.3, as the job status gave it.`);
       const job = runner.get(asked.slice(0, asked.indexOf('.')));
       if (questionId(job) !== asked) return { text: `Ignored: question ${asked} is already answered or no longer asked. ${describe(job)}` };
       if (job.status === 'permission') {

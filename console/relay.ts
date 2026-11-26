@@ -3,7 +3,8 @@
 // The hub sends tool calls; each is run against the job runner and its result sent back.
 
 import os from 'node:os';
-import type { AgentToHub, HubToAgent, ToolResult } from '../shared/protocol.ts';
+import { type AgentToHub, type HubToAgent, MACHINE_HEADER, type ToolResult } from '../shared/protocol.ts';
+import { MACHINE, MACHINE_NAME } from './machine.ts';
 
 export interface RelayOptions {
   url: string; // the hub's agent endpoint, e.g. ws://127.0.0.1:8787/agent
@@ -54,7 +55,9 @@ export class Relay {
   private connect() {
     if (this.stopped) return;
     // Node's WebSocket (undici) takes request headers; the hub checks the token before upgrading.
-    const ws = new WebSocket(this.o.url, { headers: { Authorization: `Bearer ${this.o.token}` } } as unknown as string[]);
+    // [Claude] The hub also checks that the token is the one of the machine named in MACHINE_HEADER.
+    const headers = { Authorization: `Bearer ${this.o.token}`, [MACHINE_HEADER]: MACHINE };
+    const ws = new WebSocket(this.o.url, { headers } as unknown as string[]);
     this.ws = ws;
     ws.addEventListener('open', () => {
       this.connected = true;
@@ -115,7 +118,7 @@ export class Relay {
     try {
       result = await this.o.runTool(msg.tool, msg.args ?? {});
     } catch (e) {
-      result = { text: `Something went wrong on Orion: ${(e as Error).message}`, isError: true };
+      result = { text: `Something went wrong on ${MACHINE_NAME}: ${(e as Error).message}`, isError: true };
     }
     this.log(`relay call ${msg.id} finished in ${Date.now() - t0} ms: ${msg.tool} -> ${result.isError ? 'error ' : ''}${JSON.stringify(result.text)}`);
     this.send({ type: 'result', id: msg.id, ...result });
