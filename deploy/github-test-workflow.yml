@@ -1,0 +1,23 @@
+# [Claude] Runs the tests on Linux (Orion) and on Windows (Vega), because the daemon runs on both and the Windows
+# [Claude] parts (ConPTY through node-pty, named pipes, hooks in exec form) can't be tried on Orion.
+# [Claude] It belongs in .github/workflows/test.yml, but the GitHub token of Orion may not add workflows (it lacks the
+# [Claude] "Workflows" permission), so Claude Code on Vega moves it there.
+name: test
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
