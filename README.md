@@ -219,17 +219,17 @@ Setting it up on Vega (Claude Code there does this):
 
 1. Needs Node.js 26+, Git for Windows (Git Bash), and Claude Code from the native installer, logged in.
 2. Clone this repository to `~/projects/claude-bridge`, then `npm ci` and `npm test`.
-3. Move `deploy/github-test-workflow.yml` to `.github/workflows/test.yml`, commit and push, so the tests run on
-   Linux and Windows on every push (the GitHub token of Orion may not add workflows).
-4. `node console/bridge.ts token` makes `~/.claude-bridge/agent-token`; give the same value to the Worker:
+3. `node console/bridge.ts token` makes `~/.claude-bridge/agent-token`; give the same value to the Worker:
    `Get-Content ~/.claude-bridge/agent-token | npx wrangler secret put AGENT_TOKEN_VEGA --config cloud/wrangler.jsonc`,
    with `CLOUDFLARE_API_TOKEN` set from a password manager.
-5. Copy the ntfy topic of Orion (`ssh orion cat .claude-bridge/ntfy-topic`) to `~/.claude-bridge/ntfy-topic`, so
+4. Copy the ntfy topic of Orion (`ssh orion cat .claude-bridge/ntfy-topic`) to `~/.claude-bridge/ntfy-topic`, so
    that Vega jobs notify the same phone app.
-6. Open `claude` once in `~/jobs` and accept the trust question (and once in each project repository a job will
+5. Open `claude` once in `~/jobs` and accept the trust question (and once in each project repository a job will
    work in).
-7. Add the rule about `bridge-progress` to `~/.claude/CLAUDE.md` on Vega, as on Orion.
-8. Start `deploy/claude-bridge-vega.cmd`; `https://claude-bridge.example.com/health` then shows Vega online.
+6. Add the rule about `bridge-progress` to `~/.claude/CLAUDE.md` on Vega, as on Orion.
+7. Start `deploy/claude-bridge-vega.cmd`; `https://claude-bridge.example.com/health` then shows Vega online.
+
+The tests run on Linux and Windows in GitHub Actions on every push (`.github/workflows/test.yml`).
 
 ## Speed
 
