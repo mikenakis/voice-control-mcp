@@ -35,7 +35,9 @@ test('start: a job runs in home by default, gets an id, and finishes on Stop', (
   assert.equal(sessions[0].opts.addDir, home);
   assert.equal(sessions[0].opts.prompt, 'list my files please');
   assert.equal(sessions[0].opts.resume, false);
-  assert.match(sessions[0].opts.appendSystemPrompt, new RegExp(`working folder is ${home} \\(you start in ${home}/jobs`));
+  // [Claude] Escape the folders, because on Windows their backslashes would be read as escapes.
+  const re = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  assert.match(sessions[0].opts.appendSystemPrompt, new RegExp(`working folder is ${re(home)} \\(you start in ${re(path.join(home, 'jobs'))}`));
   sessions[0].stop('Here they are.');
   assert.equal(runner.get('j1').status, 'done');
   assert.equal(runner.get('j1').lastReply, 'Here they are.');
@@ -246,7 +248,10 @@ test('notifications: finished, a question, a yes or no, and a failure; a stop se
   runner.shutdown();
 });
 
-test('stuck: a quiet working job is reported once per quiet spell, and never stopped', () => {
+test('stuck: a quiet working job is reported once per quiet spell, and never stopped', (t) => {
+  // [Claude] Control the clock, because on a fast machine "Linked" below can land in the same millisecond as "Started
+  // [Claude] the build", and then it counts as the same quiet spell.
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
   const { runner, sessions, sent } = notifying();
   runner.start({ message: 'long build' });
   runner.progress('j1', 'Started the build');
@@ -259,6 +264,7 @@ test('stuck: a quiet working job is reported once per quiet spell, and never sto
   assert.equal(sent.length, 0); // [Claude] once per quiet spell
   assert.equal(runner.get('j1').status, 'working');
   assert.equal(sessions[0].interrupted, 0);
+  t.mock.timers.tick(1);
   runner.progress('j1', 'Linked');
   runner.checkStuck(runner.get('j1').activityAt! + STUCK_AFTER_MS);
   assert.equal(sent.pop()?.title, 'j1 looks stuck');
@@ -273,7 +279,7 @@ test('a session that never starts fails the job with its screen, and is closed',
   const job = runner.get('j1');
   assert.equal(job.status, 'failed');
   assert.match(job.error!, /didn't start within 60 s/);
-  assert.match(job.error!, /screens\/j1\.log/);
+  assert.match(job.error!, /screens[\\/]j1\.log/);
   assert.match(job.error!, /Adding a new directory/);
   assert.equal(sessions[0].closed, true);
 });
@@ -316,7 +322,7 @@ test('a restart fails turns that were running', () => {
 
 test('claudeArgs: explicit permission mode, remote control, hooks, new vs resume', () => {
   const base = { jobId: 'j1', name: 'j1: x', cwd: '/', sessionId: 'abc', prompt: 'do\nit', eventsFile: "/s/it's.jsonl", screenFile: '/s/j1.log', permissionHook: 'hook', appendSystemPrompt: 'sys' };
-  const a = claudeArgs({ ...base, resume: false });
+  const a = claudeArgs({ ...base, resume: false }, 'linux');
   assert.deepEqual(a.slice(0, 4), ['--remote-control', 'j1: x', '--permission-mode', 'auto']);
   assert.deepEqual(a.slice(-4), ['--session-id', 'abc', '--', 'do it']);
   const settings = JSON.parse(a[a.indexOf('--settings') + 1]);
@@ -327,11 +333,11 @@ test('claudeArgs: explicit permission mode, remote control, hooks, new vs resume
   assert.equal(settings.permissions, undefined);
   assert.deepEqual(settings.hooks.PreToolUse, [{ matcher: '*', ...settings.hooks.Stop[0] }]); // [Claude] every tool call is logged
   const rules = { allow: ['Read'], ask: [], deny: [] };
-  const d = claudeArgs({ ...base, resume: false, addDir: '/home/m', permissions: rules });
+  const d = claudeArgs({ ...base, resume: false, addDir: '/home/m', permissions: rules }, 'linux');
   assert.ok(!d.includes('--add-dir')); // [Claude] since Claude Code 2.1.326, --add-dir asks in the terminal
   assert.deepEqual(d.slice(-4), ['--session-id', 'abc', '--', 'do it']);
   assert.deepEqual(JSON.parse(d[d.indexOf('--settings') + 1]).permissions, { ...rules, additionalDirectories: ['/home/m'] });
-  const r = claudeArgs({ ...base, resume: true });
+  const r = claudeArgs({ ...base, resume: true }, 'linux');
   assert.deepEqual(r.slice(-4), ['--resume', 'abc', '--', 'do it']);
 });
 

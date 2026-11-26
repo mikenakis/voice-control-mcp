@@ -5,7 +5,8 @@ import path from 'node:path';
 import type { SessionCallbacks, SessionFactory, SessionHandle, SessionOptions } from '../console/session.ts';
 
 export function tempDir(prefix = 'bridge-test-'): string {
-  return fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
+  // [Claude] Use the native realpath, as the bridge does, so that on Windows the folder has its full long name.
+  return fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
 }
 
 /** A git repository with one commit. */
