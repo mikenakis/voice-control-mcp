@@ -440,7 +440,7 @@ test('the real rules file: valid, nothing prohibited, and the risky actions all 
   const { loadPermissions } = await import('../console/daemon.ts');
   const r = loadPermissions();
   assert.equal(r.deny.length, 0); // Alex: nothing outright prohibited
-  for (const rule of ['Bash(git push --force:*)', 'Bash(git push * --force*)', 'Bash(sudo rm:*)', 'Bash(sudo dd:*)', 'Bash(sudo mkfs*)', 'Bash(ssh:*)',
+  for (const rule of ['Bash(git push --force:*)', 'Bash(git push * --force*)', 'Bash(sudo rm:*)', 'Bash(sudo dd:*)', 'Bash(sudo mkfs*)', 'Bash(scp:*)',
     'Edit(**/.claude/settings.json)', 'Edit(~/**/deploy/job-permissions.json)', 'mcp__claude_ai_Gmail__send_message']) assert.ok(r.ask.includes(rule), rule);
   assert.ok(!r.ask.includes('Bash(sudo:*)'), 'Bash(sudo:*)'); // [Claude] Alex: only destructive sudo commands ask
   for (const rule of ['Read', 'Edit', 'Bash', 'mcp__claude_ai_Claude_Docs']) assert.ok(r.allow.includes(rule), rule); // Alex: fewer questions
@@ -554,6 +554,39 @@ test('the report of a background task that ends after the job stopped starts no 
   // [Claude] A prompt typed at claude.ai/code still starts a new turn.
   s.cb.onEvent({ hook_event_name: 'UserPromptSubmit', prompt: 'more' });
   assert.equal(runner.get('j1').status, 'working');
+  runner.shutdown();
+});
+
+test('the hand-back of a subagent run in the background counts as its end (j128)', () => {
+  const { runner, sessions } = setup();
+  runner.start({ message: 'x' });
+  const s = sessions[0];
+  s.cb.onEvent({ hook_event_name: 'UserPromptSubmit', prompt: 'x' });
+  s.cb.onEvent(agent('a1'));
+  s.cb.onEvent({ hook_event_name: 'Stop', last_assistant_message: 'Waiting for the agent.' });
+  assert.equal(runner.get('j1').status, 'working');
+  s.cb.onEvent({ hook_event_name: 'UserPromptSubmit', prompt: '<agent-message from="a1">\n[Subagent hand-back] report\n</agent-message>' });
+  s.cb.onEvent({ hook_event_name: 'Stop', last_assistant_message: 'Done.' });
+  const job = runner.get('j1');
+  assert.equal(job.status, 'done');
+  assert.equal(job.lastReply, 'Waiting for the agent.\n\nDone.');
+  assert.equal(job.background, undefined);
+  runner.shutdown();
+});
+
+test('stopping a job forgets its background tasks, so the next turn in the same session does not wait for them (j128)', () => {
+  const { runner, sessions } = setup();
+  runner.start({ message: 'x' });
+  const s = sessions[0];
+  s.cb.onEvent({ hook_event_name: 'UserPromptSubmit', prompt: 'x' });
+  s.cb.onEvent(agent('a1'));
+  s.cb.onEvent({ hook_event_name: 'Stop', last_assistant_message: 'Waiting for the agent.' });
+  runner.stop('j1');
+  assert.equal(runner.get('j1').background, undefined);
+  s.cb.onEvent({ hook_event_name: 'UserPromptSubmit', prompt: 'more' });
+  s.cb.onEvent({ hook_event_name: 'Stop', last_assistant_message: 'Here is more.' });
+  assert.equal(runner.get('j1').status, 'done');
+  assert.equal(runner.get('j1').lastReply, 'Here is more.');
   runner.shutdown();
 });
 

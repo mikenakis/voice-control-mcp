@@ -166,9 +166,15 @@ export function backgroundTaskStarted(e: HookEvent): string | undefined {
  * [Claude] Claude Code reports a task that ends by itself with a prompt of its own, a task-notification; a task stopped
  * [Claude] with TaskStop (KillShell before) gets no task-notification (checked with Claude Code 2.1.328 on 2026-11-19),
  * [Claude] so the call of TaskStop is taken as its end.
+ * [Claude] Claude Code reports a subagent run in the background that ends with a prompt of its own that hands back the
+ * [Claude] report of the subagent, an agent-message, and puts its task-notification into the result of a tool call,
+ * [Claude] which no hook event shows (j128, Claude Code 2.1.332 on 2026-11-26).
  */
 export function backgroundTaskEnded(e: HookEvent): string | undefined {
-  if (e.hook_event_name === 'UserPromptSubmit') return /^\s*<task-notification>[\s\S]*?<task-id>([^<]+)<\/task-id>/.exec(String(e.prompt ?? ''))?.[1].trim();
+  if (e.hook_event_name === 'UserPromptSubmit') {
+    const prompt = String(e.prompt ?? '');
+    return (/^\s*<task-notification>[\s\S]*?<task-id>([^<]+)<\/task-id>/.exec(prompt) ?? /^\s*<agent-message from="([^"]+)">/.exec(prompt))?.[1].trim();
+  }
   if (e.hook_event_name !== 'PostToolUse' || (e.tool_name !== 'TaskStop' && e.tool_name !== 'KillShell')) return undefined;
   const i = (e.tool_input ?? {}) as { task_id?: unknown; shell_id?: unknown };
   const id = i.task_id ?? i.shell_id;
@@ -371,7 +377,9 @@ export class JobRunner {
   stop(id?: string): Job {
     const job = id ? this.get(id) : this.busy();
     if (!job || !BUSY.has(job.status)) throw new BridgeError(id ? `Job ${id} isn't running.` : 'No job is running.', 409);
-    this.update(job, { status: 'stopped', permission: undefined, lastReply: 'Stopped on request.' });
+    // [Claude] Forget the background tasks of the job, because a message that continues the job resumes the same
+    // [Claude] session, and its turn would otherwise wait again for a task whose end the bridge missed (j128).
+    this.update(job, { status: 'stopped', permission: undefined, background: undefined, lastReply: 'Stopped on request.' });
     // A permission question it was waiting on is answered no, so its hook doesn't hang on.
     const waiting = this.pending.get(job.id);
     this.pending.delete(job.id);
