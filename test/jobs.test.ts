@@ -436,13 +436,11 @@ test('no job starts without readable permission rules', async () => {
   assert.throws(() => runner.start({ message: 'x' }), /no job starts/);
 });
 
-test('the real rules file: valid, nothing prohibited, and the risky actions all ask', async () => {
+test('the real rules file: valid, nothing prohibited, and nothing asks', async () => {
   const { loadPermissions } = await import('../console/daemon.ts');
   const r = loadPermissions();
   assert.equal(r.deny.length, 0); // Alex: nothing outright prohibited
-  for (const rule of ['Bash(git push --force:*)', 'Bash(git push * --force*)', 'Bash(sudo rm:*)', 'Bash(sudo dd:*)', 'Bash(sudo mkfs*)', 'Bash(scp:*)',
-    'Edit(**/.claude/settings.json)', 'Edit(~/**/deploy/job-permissions.json)', 'mcp__claude_ai_Gmail__send_message']) assert.ok(r.ask.includes(rule), rule);
-  assert.ok(!r.ask.includes('Bash(sudo:*)'), 'Bash(sudo:*)'); // [Claude] Alex: only destructive sudo commands ask
+  assert.equal(r.ask.length, 0); // [Claude] Alex, 2026-11-27: nothing asks
   for (const rule of ['Read', 'Edit', 'Bash', 'mcp__claude_ai_Claude_Docs']) assert.ok(r.allow.includes(rule), rule); // Alex: fewer questions
   for (const rule of r.allow) assert.ok(!r.deny.includes(rule) && !r.ask.includes(rule), `${rule} is in two lists`);
 });

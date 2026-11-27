@@ -44,32 +44,20 @@ bin/claude-bridge status [job] [-w] | list | answer yes|no [job] | stop [job]
 
 ## Safeguards (build step 6)
 
-Every job gets allow / ask rules from `deploy/job-permissions.json`, read at each job start (edit it and
-the next job uses it; a missing or broken file stops jobs from starting). Nothing is prohibited outright
-(Alex's decision): the deny list stays empty, and risky actions ask. Ask beats allow. The same rules
-are in `~/.claude/settings.json`, which jobs load too.
+Every job gets allow / ask / deny rules from `deploy/job-permissions.json`, read at each job start (edit
+it and the next job uses it; a missing or broken file stops jobs from starting). The same rules are in
+`~/.claude/settings.json`, which jobs load too.
 
-- **Allow** (no question, "fewer questions", 2026-11-15): reads anywhere; any shell command, edit or
-  delete, in a repository or not (commits, pushes, merges, `curl`); publishing and deploying; GitHub posts;
-  web fetches; the Google and Claude Docs connectors; calendar changes (`~/.claude/CLAUDE.md` says to ask
-  Alex first if one would notify guests).
-- **Ask:** force pushes, destructive `sudo` commands, `ssh` / `scp` / `sftp`, sending mail (Gmail send, reply,
-  forward, shell mailers), Drive shares (they email people), and edits to the permission settings
-  (`~/.claude/settings*.json`, `~/.claude.json`, project `.claude/settings*.json`, `deploy/job-permissions.json`).
-- **ssh to Lyra goes through** (2026-11-26): `ssh alex@lyra …` runs without asking. An ask rule
-  beats every allow rule and Bash rules have no negation, so `ssh` has no ask rule; instead, the PreToolUse
-  hook `~/.claude/hooks/ask-before-ssh.py`, registered in `~/.claude/settings.json`, asks before every `ssh`
-  command whose first argument is not `alex@lyra`.
-- **Read-only commands never ask** (2026-11-19), with or without `sudo`: the ask rules name only the
-  subcommands and options that change something (`sudo ufw allow`, not `sudo ufw status`), and the rules on
-  the permission files match only commands that start with a writing verb (`rm`, `mv`, `cp`, `ln`, `tee`,
-  `truncate`, `sed -i`). Claude Code strips output redirections (`> file`, `2>/dev/null`) before matching
-  Bash rules, so no Bash rule catches a redirection that overwrites a permission file; instead, the
-  PreToolUse hook `~/.claude/hooks/block-permission-file-redirects.py`, registered in `~/.claude/settings.json`
-  (which jobs load too), denies those commands.
-- **Scripts never ask** (2026-11-19), with or without `sudo`: `python`, `node`, `perl`, `bash -c`,
-  `sudo env`, `sudo su`, `sudo -i`, `sudo -s` and `find -exec sh` go through. Alex accepts that the
-  rules cannot see what a script does inside.
+- **Nothing is prohibited** (2026-11-15): the deny list stays empty.
+- **Nothing asks** (2026-11-27): the ask list stays empty and no hook asks, on Orion or over `ssh` on
+  Lyra. Force pushes, destructive `sudo` commands, `ssh` / `scp` / `sftp` anywhere, mail, Drive shares
+  and edits to the permission settings all go through. Rules of conduct that are not permission rules still
+  hold, such as asking Alex before a calendar change that would notify guests (`~/.claude/CLAUDE.md`).
+- **Allow:** every tool and connector in use: reads, edits, any shell command, web fetches and searches,
+  Artifacts, and the Google, Claude Docs, Cloudflare browser, Claude Bridge, GitHub and other connectors.
+- Jobs run in auto mode (`console/session.ts`), so the auto mode classifier can still block an action it
+  judges dangerous; it blocks rather than asks. The PermissionRequest hook stays in place for any question
+  Claude Code raises on its own. git is the undo.
 
 **Confirming by voice** (in voice Claude's instructions, `shared/protocol.ts`): for each permission
 question voice Claude says what is about to happen in as few words as possible, at most eight, naming

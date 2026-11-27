@@ -11,6 +11,8 @@
 // [Claude]   it is waiting on a question in its terminal; the terminal output of each job goes to its screen file.
 // - --permission-mode is explicit, so jobs don't depend on the user's default. Jobs run in auto mode,
 //   as Alex does; ask rules still reach the PermissionRequest hook there (checked 2026-11-15).
+// [Claude]   deploy/job-permissions.json has no ask rules (Alex, 2026-11-27), so the hook sees only questions that
+// [Claude]   Claude Code raises on its own.
 // [Claude] - On Windows (Vega), the pseudo-terminal is ConPTY through node-pty, because pty.py uses Python modules
 // [Claude]   that exist only on Unix; the hooks run as programs with arguments (exec form), without a shell.
 
