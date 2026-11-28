@@ -24,14 +24,24 @@ export function toolWaitSeconds(name: string, _args: Record<string, unknown>): n
 
 export const LISTING_ACTION = 'list_actions';
 
-/** [Claude] Names a machine that runs a bridge daemon. */
-export type Machine = 'orion' | 'vega';
+/**
+ * [Claude] Names a machine that runs a bridge daemon: a lowercase word, like "orion" or "vega".
+ * [Claude] The hub has no list of machines: it learns each one from the headers its daemon connects with.
+ */
+export type Machine = string;
+
+/** [Claude] Describes a machine: how voice Claude names it and the letter its job names start with. */
+export interface MachineInfo {
+  name: string;
+  prefix: string;
+}
 
 /**
- * [Claude] Describes each machine: how voice Claude names it and the letter its job names start with.
+ * [Claude] Describes each machine that runs a daemon, for the daemon to tell the hub when it connects.
  * [Claude] The letters differ, so that the hub can tell from a job name alone which machine has the job.
+ * [Claude] Only the daemons read this table, so adding a machine to it needs no deploy of the Worker.
  */
-export const MACHINES: Record<Machine, { name: string; prefix: string }> = {
+export const MACHINES: Record<Machine, MachineInfo> = {
   orion: { name: 'Orion', prefix: 'j' },
   vega: { name: 'Vega', prefix: 'm' },
 };
@@ -39,21 +49,18 @@ export const MACHINES: Record<Machine, { name: string; prefix: string }> = {
 /** [Claude] The machine a new job goes to unless Alex names another (Alex's decision of 2026-11-26). */
 export const DEFAULT_MACHINE: Machine = 'orion';
 
-/** [Claude] Returns the machine named by `raw` ("orion", "Vega"), or undefined. */
+/** [Claude] Returns the machine named by `raw` (" Vega " gives "vega"), or undefined if it is no machine name. */
 export function machineNamed(raw: unknown): Machine | undefined {
   const name = String(raw ?? '').trim().toLowerCase();
-  return (Object.keys(MACHINES) as Machine[]).find((m) => m === name);
+  return /^[a-z][a-z0-9-]{0,31}$/.test(name) ? name : undefined;
 }
 
 /**
- * [Claude] Returns the machine that has the job or question named by `raw` ("m3", "j3", "M 3", "m1.2"), or undefined
- * [Claude] when the name has no letter ("3") or an unknown one.
+ * [Claude] Returns the letter of the job or question named by `raw` ("m" for "m3", "M 3" and "m1.2"), or undefined
+ * [Claude] when the name has no letter ("3").
  */
-export function machineOfJob(raw: unknown): Machine | undefined {
-  const m = String(raw ?? '').trim().match(/^(?:job\s*)?([a-z])\s*\d/i);
-  if (!m) return undefined;
-  const letter = m[1].toLowerCase();
-  return (Object.keys(MACHINES) as Machine[]).find((k) => MACHINES[k].prefix === letter);
+export function prefixOfJob(raw: unknown): string | undefined {
+  return String(raw ?? '').trim().match(/^(?:job\s*)?([a-z])\s*\d/i)?.[1].toLowerCase();
 }
 
 /**
@@ -68,19 +75,22 @@ heading of each action names its tool: wait_for_job, which waits for a job, is a
 action, such as send_to_claude_code or get_job_status, is an action of tool1. While a call of tool2 waits, keep
 calling tool1 as needed.
 
-Claude Bridge: Alex's Claude Code on two machines: Orion, his always-on Linux machine, and Vega, his
-Windows machine, where he starts the bridge himself only when he wants it. He is usually talking by voice,
-often with earphones: keep every reply short and speakable. Say what was done and what is needed from him.
-Never read out code, logs or long lists; summarize. Do read out a path or command when he must approve it.
+Claude Bridge: Alex's Claude Code on his machines. Orion, his always-on Linux machine, is the default;
+the others, such as Vega, his Windows machine, are connected only when he starts the bridge there
+himself. He is usually talking by voice, often with earphones: keep every reply short and speakable. Say
+what was done and what is needed from him. Never read out code, logs or long lists; summarize. Do read out a
+path or command when he must approve it.
 
-Work is done in jobs: on Orion named j1, j2, ..., on Vega m1, m2, ... One job works at a time on each
-machine; each takes minutes. Always pass a job by its full name, letter included ("m3", not "3").
+Work is done in jobs. The job names of each machine start with its own letter: j1, j2, ... on Orion, m1,
+m2, ... on Vega. One job works at a time on each machine; each takes minutes. Always pass a job by its
+full name, letter included ("m3", not "3").
 - New work: send_to_claude_code with the task in his words (keep every requirement he named, invent none).
-  It goes to Orion, unless he says it is for Vega: then set machine to "vega". Never send it to
-  Vega on your own. It runs in his home folder on that machine unless he names a folder under home. It
-  answers at once, without waiting for the job; follow the job with wait_for_job.
-- If Vega isn't connected, tell him; he starts the bridge there himself. Don't send the job to Orion
-  instead unless he says so.
+  It goes to Orion, unless he says it is for another machine: then set machine to the name of that
+  machine, like "vega". Never send it to another machine on your own. It runs in his home folder on
+  that machine unless he names a folder under home. It answers at once, without waiting for the job; follow
+  the job with wait_for_job.
+- If the machine he names isn't connected, tell him; he starts the bridge there himself. Don't send the job
+  to Orion instead unless he says so.
 - More for the same job: send_to_claude_code with job set.
 - If a job is still working, tell him in a few words, then call wait_for_job straight away. It waits by
   itself, up to about ${MAX_WAIT_SECONDS / 60} minutes, until the job finishes, fails, is stopped, or needs him; it may go on in
@@ -209,7 +219,7 @@ export const ACTIONS: ActionDef[] = [
         message: { type: 'string', description: "The task or message for Claude Code, from Alex's words: every requirement he named, nothing invented." },
         job: { type: 'string', description: 'Optional: continue this job (like "j3" or "m3") instead of starting a new one. The job stays on its machine.' },
         folder: { type: 'string', description: 'Optional, new jobs only: a folder under his home folder, like "~/projects/claude-bridge". Default: the home folder.' },
-        machine: { type: 'string', enum: ['orion', 'vega'], description: 'Optional, new jobs only: "vega" only when he says the job is for Vega. Default: "orion".' },
+        machine: { type: 'string', description: 'Optional, new jobs only: the name of the machine, like "vega", only when he says the job is for that machine. Default: "orion".' },
       },
       ['message'],
     ),
@@ -323,9 +333,11 @@ export type HubToAgent = { type: 'call'; id: string; tool: string; args: Record<
 export type AgentToHub = { type: 'hello'; version: string; host: string } | ({ type: 'result'; id: string } & ToolResult);
 
 /**
- * [Claude] Is the request header in which a daemon names its machine when it connects to the hub.
- * [Claude] The hub refuses a connection whose header names another machine than its token, so that a daemon given the
- * [Claude] token of the other machine by mistake can't pass as that machine.
- * [Claude] A connection without the header is taken as Orion, whose daemon predates the header.
+ * [Claude] Are the request headers in which a daemon describes its machine when it connects to the hub: the machine
+ * [Claude] ("orion"), the letter of its job names ("j"), and how voice Claude names it ("Orion", URI-encoded).
+ * [Claude] All the daemons show the hub the same agent token, so these headers are all that tells the machines apart,
+ * [Claude] and the hub routes calls by them.
  */
 export const MACHINE_HEADER = 'X-Bridge-Machine';
+export const JOB_PREFIX_HEADER = 'X-Bridge-Job-Prefix';
+export const MACHINE_NAME_HEADER = 'X-Bridge-Machine-Name';

@@ -3,6 +3,7 @@
 //
 //   claude-bridge daemon [--relay ws://.../agent]          run the bridge (keeps jobs' sessions alive)
 //   claude-bridge token                                     print the agent token for the cloud hub
+//   claude-bridge token set                                 [Claude] store the agent token made on another machine
 //   claude-bridge send [-f folder] [--outside-home] [-w] message...   start a job
 //   claude-bridge send -j <job> [-w] message...             continue a job
 //   claude-bridge status [job] [-w]                         show a job (default: the latest)
@@ -19,7 +20,7 @@ import http from 'node:http';
 import os from 'node:os';
 import readline from 'node:readline/promises';
 import { parseArgs } from 'node:util';
-import { agentToken, paths, RESTART_EXIT_CODE, startDaemon } from './daemon.ts';
+import { agentToken, paths, RESTART_EXIT_CODE, setAgentToken, startDaemon } from './daemon.ts';
 import path from 'node:path';
 import { NTFY_SERVER, ensureTopic, ntfyNotifier } from './notify.ts';
 import type { Job } from './store.ts';
@@ -27,7 +28,8 @@ import { activity } from './tools.ts';
 
 const USAGE = `usage:
   claude-bridge daemon [--relay <hub agent URL>]   (or BRIDGE_RELAY_URL)
-  claude-bridge token
+  claude-bridge token                       (prints the agent token, making it if there is none)
+  claude-bridge token set                   (stores the agent token made on another machine)
   claude-bridge ntfy                        (the push notification topic, and a test notification)
   claude-bridge send [-f folder] [--outside-home] [-j job] [-w] message...
   claude-bridge status [job] [-w]
@@ -155,8 +157,15 @@ async function main() {
       process.on('SIGTERM', () => void stop());
       return;
     }
-    case 'token':
-      return console.log(agentToken(paths(), true));
+    case 'token': {
+      if (rest[0] !== 'set') return console.log(agentToken(paths(), true));
+      // [Claude] Read the token from the terminal rather than from the command line, which shells keep in their history.
+      const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+      const token = (await rl.question('Paste the agent token from a password manager: ')).trim();
+      rl.close();
+      setAgentToken(paths(), token);
+      return console.log('Saved. Restart the daemon (claude-bridge restart) to connect with it.');
+    }
     case 'ntfy': {
       // [Claude] Create the topic if needed and send a test notification straight to ntfy, not through the daemon.
       const topic = ensureTopic(path.join(paths().stateDir, 'ntfy-topic'));

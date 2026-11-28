@@ -117,8 +117,8 @@ The Worker is the authorization server for the Claude connector: a consent page,
 and only GitHub accounts whose numeric id is in `ALLOWED_GITHUB_IDS` get a token (ids, because a
 username can be renamed and taken by someone else). The id is checked again on every MCP request, so
 removing it cuts off existing tokens. Tokens may only go to redirect URIs on `ALLOWED_REDIRECT_HOSTS`
-(claude.ai and claude.com by default). The Worker keeps no GitHub token. `/agent` (Orion) uses
-`AGENT_TOKEN`; `/health` is open.
+(claude.ai and claude.com by default). The Worker keeps no GitHub token. `/agent` (the daemons of all the
+machines) uses `AGENT_TOKEN`; `/health` is open.
 
 Local run: a GitHub OAuth app with callback `http://localhost:8787/callback`, then `cloud/.dev.vars`
 (never committed):
@@ -154,8 +154,8 @@ printf '%s' "$(cat ~/.claude-bridge/github-client-secret)" | npx wrangler secret
 bin/claude-bridge daemon --relay wss://claude-bridge.example.com/agent
 ```
 
-Secrets on the Worker: `AGENT_TOKEN` (Orion), `AGENT_TOKEN_VEGA`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`,
-`ALLOWED_GITHUB_IDS`.
+Secrets on the Worker: `AGENT_TOKEN` (shared by all the machines, and kept in a password manager), `GITHUB_CLIENT_ID`,
+`GITHUB_CLIENT_SECRET`, `ALLOWED_GITHUB_IDS`.
 
 ## Running unattended (build step 7)
 
@@ -176,20 +176,32 @@ When Claude Code's version changes (checked at start and hourly, kept in `~/.cla
 voice Claude hears it once, at the next `anything_waiting`: the bridge depends on Claude Code's
 screen text, hooks and flags, so an update is the first suspect when jobs act oddly.
 
-## Two machines: Orion and Vega
+## Several machines: Orion, Vega and others
 
-The hub holds one daemon connection per machine (`MACHINES` in `shared/protocol.ts`), told apart by the agent
-token: `AGENT_TOKEN` is Orion, `AGENT_TOKEN_VEGA` is Vega, Alex's Windows machine. A daemon names
-its machine in the header `X-Bridge-Machine` (from `BRIDGE_MACHINE`, default `orion`), and the hub refuses one
-whose header doesn't match its token, so a token given to the wrong machine can't pass as the other.
+The hub holds one daemon connection per machine. All the daemons show the same agent token (`AGENT_TOKEN`), which
+says only that its holder may talk to the Worker (Alex's decision of 2026-11-28). A daemon describes its machine
+in the headers it connects with, from `BRIDGE_MACHINE` (default `orion`) and `MACHINES` in `shared/protocol.ts`:
+`X-Bridge-Machine` (`vega`), `X-Bridge-Job-Prefix` (`m`) and `X-Bridge-Machine-Name` (`Vega`). The hub
+keeps what it learns that way in its storage, and has no list of machines of its own, so adding or removing a
+machine needs no change to the Worker: only a line in `MACHINES`, which only the daemons read.
 
+- A new connection of a machine replaces the old one, so that a restarted daemon is never locked out by its own
+  stale connection. A connection whose job letter is that of another connected machine is refused.
+- One shared token is a deliberate shortcut: a machine could claim the name of another. Separate tokens per machine
+  were rejected because all the machines are Alex's, after a leak he would replace every token anyway, and a
+  machine using the wrong name would be noticed quickly.
 - Jobs on Orion are named j1, j2, ...; on Vega m1, m2, ... (`JOB_PREFIX` in `console/machine.ts`), so a
   job or question name tells the hub where to send a call (`routeOf` in `cloud/routing.ts`). A call without
   one goes to the machine that got the latest new job.
-- `send_to_claude_code` goes to Orion unless `machine` is `"vega"` (Alex's decision: Vega only
-  when he says so). `anything_waiting` asks every connected machine; with only Orion connected, its answer is
-  as before.
+- `send_to_claude_code` goes to Orion unless `machine` names another machine (Alex's decision: another
+  machine only when he says so). `anything_waiting` asks every connected machine; with only Orion connected, its
+  answer is as before.
 - Vega offline is normal: Alex starts the bridge there himself when he wants it.
+
+The token is made once, on Orion, with `bin/claude-bridge token`, and given to the Worker with
+`npx wrangler secret put AGENT_TOKEN --config cloud/wrangler.jsonc`. Every other machine stores it with
+`claude-bridge token set`, which asks for it; Alex pastes it from a password manager. To replace the token, delete
+`~/.claude-bridge/agent-token` on Orion and do all of that again, then `token set` and restart on every machine.
 
 ### The daemon on Windows
 
@@ -216,9 +228,8 @@ Setting it up on Vega (Claude Code there does this):
 1. Needs Node.js 26+, Git for Windows (Git Bash), and Claude Code from the native installer, logged in.
 2. Use the existing clone of this repository (on Vega: `~/Documents/Dev/Claude1st/claude-bridge`), or clone it
    where Alex keeps his Claude-first repositories; then `npm ci` and `npm test`.
-3. `node console/bridge.ts token` makes `~/.claude-bridge/agent-token`; give the same value to the Worker:
-   `Get-Content ~/.claude-bridge/agent-token | npx wrangler secret put AGENT_TOKEN_VEGA --config cloud/wrangler.jsonc`,
-   with `CLOUDFLARE_API_TOKEN` set from a password manager.
+3. `node console/bridge.ts token set` asks for the shared agent token, which Alex pastes from a password manager, and
+   stores it in `~/.claude-bridge/agent-token`.
 4. Copy the ntfy topic of Orion (`ssh orion cat .claude-bridge/ntfy-topic`) to `~/.claude-bridge/ntfy-topic`, so
    that Vega jobs notify the same phone app.
 5. Open `claude` once in `~/jobs` and accept the trust question (and once in each project repository a job will
