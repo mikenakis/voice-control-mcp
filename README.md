@@ -95,7 +95,7 @@ before claude.ai gives up on a tool call (about 270 s).
 The server offers exactly one tool, `claude_code`, whose name, description, parameters and server
 instructions never change, because the Claude app resets the "always allow" permission of a tool whenever
 its definition changes. The tool takes `action` and `parameters`; the actions are `send_to_claude_code`,
-`get_job_status`, `anything_waiting`, `answer` and `stop_job` (`ACTIONS` in `shared/protocol.ts`), plus
+`wait_for_job`, `get_job_status`, `anything_waiting`, `answer` and `stop_job` (`ACTIONS` in `shared/protocol.ts`), plus
 `list_actions`, which returns the guidance for voice Claude (`LISTING_PREAMBLE`) and every action with the
 JSON schema of its parameters. The Worker answers `list_actions` itself, and checks the parameters of every
 other call against the schema of its action (unknown ones are refused, and the error repeats the schema)
@@ -231,13 +231,13 @@ read-only job took 16 s, of which about 5 s was Claude Code starting, 2 s prepar
 8.5 s two model calls (Opus 5.5, medium effort). Voice Claude also heard late, up to 28 s after a job
 finished. Fixes:
 
-- `get_job_status` waits up to 3.5 minutes (210 s) for the job to finish, fail, stop or need Alex
+- `wait_for_job` waits up to 3.5 minutes (210 s) for the job to finish, fail, stop or need Alex
   (`MAX_WAIT_SECONDS` in `shared/protocol.ts`), and voice Claude keeps one such wait going while a job works
-  (2026-11-25). A call that takes more than about 10 s goes on in the background while voice Claude talks.
+  (2026-11-25). It is the only action that waits: `get_job_status` answers at once (2026-11-28). A call that takes more than about 10 s goes on in the background while voice Claude talks.
   claude.ai hangs up on a call of this connector after 240 s without a byte of the reply ("The connector's
   server isn't responding", job j118), so a 240 s wait always failed; 210 s leaves a margin. Progress steps don't end the wait, because a
   result arriving in the background can cut voice Claude off mid-sentence; voice Claude tells them when
-  Alex asks (`wait_seconds` 0, with `after`). A wait that runs out answers "Nothing yet", without steps.
+  Alex asks (`get_job_status`, with `after`). A wait that runs out answers "Nothing yet", without steps.
   `send_to_claude_code` and `answer` answer at once.
 - A warm session: while nothing is busy (after 15 s of quiet), the daemon keeps one Claude Code
   session started in `~/jobs` for the next home-folder job, which types into it. `BRIDGE_WARM=0` turns

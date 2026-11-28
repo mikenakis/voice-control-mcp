@@ -36,7 +36,7 @@ interface Props {
 
 const SCOPE = 'claude-bridge';
 
-// [Claude] claude.ai hangs up on a call after 240 s without a reply, so even the longest get_job_status wait
+// [Claude] claude.ai hangs up on a call after 240 s without a reply, so even the wait of wait_for_job
 // [Claude] (MAX_WAIT_SECONDS), with the margins below, answers before that.
 const CALL_TIMEOUT_MS = 15_000;
 const WAIT_TOOL_EXTRA_MS = 5_000;

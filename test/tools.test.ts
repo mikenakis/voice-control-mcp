@@ -73,21 +73,28 @@ test('send_to_claude_code answers at once with the default waits, without waitin
   assert.ok(Date.now() - t0 < 1000);
 });
 
-test('get_job_status waits by default, and wait_seconds 0 answers at once', async () => {
-  const { sessions, call } = setup((name, args) => (name === 'get_job_status' && args.wait_seconds === undefined ? 5 : 0));
+test('only wait_for_job waits; get_job_status answers at once', async () => {
+  const { toolWaitSeconds } = await import('../shared/protocol.ts');
+  assert.equal(toolWaitSeconds('wait_for_job', {}), 210);
+  for (const a of ACTIONS.filter((a) => a.name !== 'wait_for_job')) assert.equal(toolWaitSeconds(a.name, {}), 0, a.name);
+  const { sessions, call } = setup((name) => (name === 'wait_for_job' ? 5 : 0));
   await call('send_to_claude_code', { message: 'slow one' });
-  assert.equal((await call('get_job_status', { wait_seconds: 0 })).text, 'j1 is working on: slow one. Last activity less than a minute ago.');
+  assert.equal((await call('get_job_status')).text, 'j1 is working on: slow one. Last activity less than a minute ago.');
   setTimeout(() => sessions[0].stop('Done.'), 300);
-  assert.equal((await call('get_job_status')).text, 'j1 finished. Done.');
+  const t0 = Date.now();
+  assert.equal((await call('wait_for_job')).text, 'j1 finished. Done.');
+  assert.ok(Date.now() - t0 < 2000);
 });
 
-test('get_job_status waits for the job to finish', async () => {
-  const { sessions, call } = setup((name, args) => (name === 'get_job_status' ? Number(args.wait_seconds) || 0 : 0));
-  await call('send_to_claude_code', { message: 'quick one' });
-  setTimeout(() => sessions[0].stop('Done quickly.'), 300);
+test('get_job_status answers while a wait_for_job is going', async () => {
+  const { sessions, call } = setup((name) => (name === 'wait_for_job' ? 5 : 0));
+  await call('send_to_claude_code', { message: 'slow one' });
+  const waiting = call('wait_for_job', { job: 'j1' });
   const t0 = Date.now();
-  assert.equal((await call('get_job_status', { wait_seconds: 5 })).text, 'j1 finished. Done quickly.');
-  assert.ok(Date.now() - t0 < 2000);
+  assert.match((await call('get_job_status', { job: 'j1' })).text, /^j1 is working on: slow one\./);
+  assert.ok(Date.now() - t0 < 200);
+  sessions[0].stop('Done.');
+  assert.equal((await waiting).text, 'j1 finished. Done.');
 });
 
 test('a working job is described with its latest progress note and the time since its last activity', () => {
@@ -121,17 +128,17 @@ test('steps: only those not heard yet, notes in full, an automatic step only whe
   assert.equal(stepNumber(undefined), undefined);
 });
 
-test('get_job_status: steps do not end a wait, a wait that runs out tells no steps, and wait_seconds 0 tells them all', async () => {
-  const { runner, sessions, call } = setup((name, args) => (name === 'get_job_status' ? Number(args.wait_seconds) || 0 : 0));
+test('steps do not end a wait_for_job, a wait that runs out tells no steps, and get_job_status tells them all', async () => {
+  const { runner, sessions, call } = setup((name) => (name === 'wait_for_job' ? 1 : 0));
   await call('send_to_claude_code', { message: 'slow one' });
   runner.progress('j1', 'Read the spec'); // 1
   setTimeout(() => runner.progress('j1', 'Wrote the parser'), 300); // 2
   setTimeout(() => sessions[0].tool('Bash', { command: 'npm test', description: 'Run the tests' }), 400); // 3
   const t0 = Date.now();
-  assert.equal((await call('get_job_status', { wait_seconds: 1, after: 1 })).text, 'Nothing yet: j1 is still working. Call get_job_status again to keep waiting.');
+  assert.equal((await call('wait_for_job')).text, 'Nothing yet: j1 is still working. Call wait_for_job again to keep waiting.');
   assert.ok(Date.now() - t0 >= 1000);
-  assert.equal((await call('get_job_status', { wait_seconds: 0, after: 1 })).text, 'j1 is working on: slow one. New steps: Wrote the parser. Run the tests. Last activity less than a minute ago. (Heard up to step 3.)');
-  assert.equal((await call('get_job_status', { wait_seconds: 0, after: 3 })).text, 'j1 is working on: slow one. Last activity less than a minute ago. (Heard up to step 3.)');
+  assert.equal((await call('get_job_status', { after: 1 })).text, 'j1 is working on: slow one. New steps: Wrote the parser. Run the tests. Last activity less than a minute ago. (Heard up to step 3.)');
+  assert.equal((await call('get_job_status', { after: 3 })).text, 'j1 is working on: slow one. Last activity less than a minute ago. (Heard up to step 3.)');
 });
 
 test('a follow-up that is still working reports its new steps', async () => {
@@ -161,7 +168,7 @@ test('MCP: initialize, tools/list, tools/call, notifications, unknown tool', asy
   const call = async (args: Record<string, unknown>) =>
     ((await handleRpc({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'claude_code', arguments: args } }, run)) as any).result;
   assert.deepEqual((await call({ action: 'anything_waiting' })).content, [{ type: 'text', text: 'ran anything_waiting {}' }]);
-  assert.equal((await call({ action: 'get_job_status', parameters: { job: 'j2', wait_seconds: 0 } })).content[0].text, 'ran get_job_status {"job":"j2","wait_seconds":0}');
+  assert.equal((await call({ action: 'get_job_status', parameters: { job: 'j2', after: 0 } })).content[0].text, 'ran get_job_status {"job":"j2","after":0}');
   assert.equal((await call({ action: 'stop_job', parameters: '{"job":"j2"}' })).content[0].text, 'ran stop_job {"job":"j2"}');
   assert.equal(await handleRpc({ jsonrpc: '2.0', method: 'notifications/initialized' }, run), null);
   const bad = (await handleRpc({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'rm_rf' } }, run)) as any;
@@ -190,8 +197,9 @@ test('parameters are checked against the schema of the action', async () => {
   assert.match(await refused({ action: 'send_to_claude_code' }), /"message" is missing/);
   assert.match(await refused({ action: 'send_to_claude_code', parameters: {} }), /^Wrong parameters for "send_to_claude_code": "message" is missing\.\n\nIts parameters: \{/);
   assert.match(await refused({ action: 'get_job_status', parameters: { job: 'j1', verbose: true } }), /There is no parameter "verbose"/);
-  assert.match(await refused({ action: 'get_job_status', parameters: { wait_seconds: 'soon' } }), /"wait_seconds" must be a whole number/);
-  assert.match(await refused({ action: 'get_job_status', parameters: { wait_seconds: 9999 } }), /"wait_seconds" must be at most 210/);
+  assert.match(await refused({ action: 'get_job_status', parameters: { wait_seconds: 0 } }), /There is no parameter "wait_seconds"/);
+  assert.match(await refused({ action: 'get_job_status', parameters: { after: 'soon' } }), /"after" must be a whole number/);
+  assert.match(await refused({ action: 'get_job_status', parameters: { after: -1 } }), /"after" must be at least 0/);
   assert.match(await refused({ action: 'stop_job', parameters: { job: 3 } }), /"job" must be a string/);
   assert.match(await refused({ action: 'stop_job', parameters: '{job' }), /not a string that is not JSON/);
   assert.match(await refused({ action: 'rm_rf' }), /^There is no action "rm_rf"\. The actions are: list_actions, send_to_claude_code, /);

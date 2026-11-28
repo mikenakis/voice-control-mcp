@@ -1,7 +1,7 @@
 // [Claude] The actions of the MCP tool (shared/protocol.ts), run on Orion against the job runner. Every reply is a few
 // short plain sentences, because voice Claude reads it aloud.
 
-import { type ToolResult, toolWaitSeconds } from '../shared/protocol.ts';
+import { type ToolResult, toolWaitSeconds, WAIT_ACTION } from '../shared/protocol.ts';
 import path from 'node:path';
 import { BridgeError } from './errors.ts';
 import { type JobRunner, latestStep, questionIn } from './jobs.ts';
@@ -179,15 +179,16 @@ async function run(runner: JobRunner, name: string, args: Record<string, unknown
       return { text: job.status === 'working' ? `Started ${job.id} in ${where(job, runner.home)}. It's still working.${spokenSteps(job, 0)}${heardMarker(job)}` : describe(job) };
     }
 
-    case 'get_job_status': {
-      const after = stepNumber(args.after);
-      const wait = waits(name, args);
-      const job = await settle(runner, pick(args.job).id, wait);
+    case WAIT_ACTION: {
+      const job = await settle(runner, pick(args.job).id, waits(name, args));
       // [Claude] Leave the steps and the "(Heard up to step N.)" marker out of a wait that ran out, because voice
       // [Claude] Claude starts the next wait without a word to Alex, so the steps must still be new when he asks.
-      if (wait > 0 && job.status === 'working') return { text: `Nothing yet: ${job.id} is still working. Call get_job_status again to keep waiting.` };
-      return { text: describe(job, Date.now(), after) };
+      if (job.status === 'working') return { text: `Nothing yet: ${job.id} is still working. Call ${WAIT_ACTION} again to keep waiting.` };
+      return { text: describe(job) };
     }
+
+    case 'get_job_status':
+      return { text: describe(pick(args.job), Date.now(), stepNumber(args.after)) };
 
     case 'anything_waiting': {
       const notices = runner.takeNotices().join(' ');
