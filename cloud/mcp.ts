@@ -2,7 +2,7 @@
 // Android. Pure: the tool runner is passed in, so tests run in Node.
 // From GoldenGuts/voice-bridge-claude-code-oss (MIT), bridge/worker/mcp.ts, adapted.
 
-import { ACTIONS, actionListing, checkParameters, LISTING_ACTION, SERVER_INSTRUCTIONS, TOOL, TOOL_NAME, type ToolResult } from '../shared/protocol.ts';
+import { ACTIONS, actionListing, checkParameters, LISTING_ACTION, SERVER_INSTRUCTIONS, TOOL_NAMES, TOOLS, type ToolName, type ToolResult } from '../shared/protocol.ts';
 
 export const PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 
@@ -17,17 +17,19 @@ export interface RpcMessage {
 export type ToolRunner = (name: string, args: Record<string, unknown>) => Promise<ToolResult>;
 
 /**
- * [Claude] Runs the action that a call of the tool `claude_code` names, after checking its parameters.
+ * [Claude] Runs the action that a call of the tool `tool` names, after checking its parameters.
  * [Claude] `list_actions` and every refusal are answered here in the Worker, so they work even while Orion is offline.
+ * [Claude] `list_actions` is answered on both tools, because voice Claude may look for it on either.
  */
-export async function dispatch(args: Record<string, unknown>, runTool: ToolRunner): Promise<ToolResult> {
+export async function dispatch(tool: ToolName, args: Record<string, unknown>, runTool: ToolRunner): Promise<ToolResult> {
   const name = String(args.action ?? '').trim();
   if (name === LISTING_ACTION) return { text: actionListing() };
   const action = ACTIONS.find((a) => a.name === name);
   if (!action) {
-    const names = [LISTING_ACTION, ...ACTIONS.map((a) => a.name)].join(', ');
-    return { text: `There is no action "${name}". The actions are: ${names}. Call "${LISTING_ACTION}" to see their parameters.`, isError: true };
+    const names = [LISTING_ACTION, ...ACTIONS.filter((a) => a.tool === tool).map((a) => a.name)].join(', ');
+    return { text: `There is no action "${name}". The actions of ${tool} are: ${names}. Call "${LISTING_ACTION}" to see the actions of both tools and their parameters.`, isError: true };
   }
+  if (action.tool !== tool) return { text: `"${name}" is an action of ${action.tool}, not of ${tool}: call ${action.tool}.`, isError: true };
   const checked = checkParameters(action, args.parameters);
   if ('error' in checked) return { text: checked.error, isError: true };
   return runTool(action.name, checked.parameters);
@@ -52,13 +54,14 @@ export async function handleRpc(m: RpcMessage, runTool: ToolRunner): Promise<unk
     case 'ping':
       return isNotification ? null : ok({});
     case 'tools/list':
-      return ok({ tools: [TOOL] });
+      return ok({ tools: TOOLS });
     case 'tools/call': {
       const name = String(m.params?.name ?? '');
-      if (name !== TOOL_NAME) return fail(-32602, `Unknown tool: ${name}`);
+      const tool = TOOL_NAMES.find((t) => t === name);
+      if (!tool) return fail(-32602, `Unknown tool: ${name}`);
       const args = (m.params?.arguments ?? {}) as Record<string, unknown>;
       try {
-        const { text, isError } = await dispatch(args, runTool);
+        const { text, isError } = await dispatch(tool, args, runTool);
         return ok({ content: [{ type: 'text', text }], ...(isError ? { isError: true } : {}) });
       } catch (e) {
         return ok({ content: [{ type: 'text', text: `Something went wrong: ${(e as Error).message}` }], isError: true });

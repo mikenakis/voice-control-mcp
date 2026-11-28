@@ -92,17 +92,21 @@ A Cloudflare Worker (`cloud/`) with one Durable Object, the hub. Voice Claude ca
 `/mcp`; the hub forwards each call over the daemon's outbound WebSocket (`/agent`) and answers well
 before claude.ai gives up on a tool call (about 270 s).
 
-The server offers exactly one tool, `claude_code`, whose name, description, parameters and server
-instructions never change, because the Claude app resets the "always allow" permission of a tool whenever
-its definition changes. The tool takes `action` and `parameters`; the actions are `send_to_claude_code`,
-`wait_for_job`, `get_job_status`, `anything_waiting`, `answer` and `stop_job` (`ACTIONS` in `shared/protocol.ts`), plus
-`list_actions`, which returns the guidance for voice Claude (`LISTING_PREAMBLE`) and every action with the
-JSON schema of its parameters. The Worker answers `list_actions` itself, and checks the parameters of every
-other call against the schema of its action (unknown ones are refused, and the error repeats the schema)
-before forwarding the call to Orion. Actions can be added or changed freely; the tool definition
-(`TOOL`, `SERVER_INSTRUCTIONS`) must stay as it is.
+The server offers two tools, `tool1` and `tool2` (since 2026-11-28; before that, one tool, `claude_code`),
+whose names, descriptions, parameters and server instructions never change, because the Claude app resets
+the "always allow" permission of a tool whenever its definition changes. Both definitions are the same
+except for the name. Each tool takes `action` and `parameters`. The actions of `tool1` are
+`send_to_claude_code`, `get_job_status`, `anything_waiting`, `answer` and `stop_job`; the only action of
+`tool2` is `wait_for_job`, the long wait (`ACTIONS` in `shared/protocol.ts`). The wait has a tool of its own
+because claude.ai runs one call of a tool at a time: while `wait_for_job` waits, voice Claude can still call
+`tool1`. Both tools also take `list_actions`, which returns the guidance for voice Claude
+(`LISTING_PREAMBLE`) and every action with its tool and the JSON schema of its parameters. The Worker answers
+`list_actions` itself, and checks the parameters of every other call against the schema of its action
+(unknown ones are refused, and the error repeats the schema; an action called on the wrong tool is refused
+with the name of its tool) before forwarding the call to Orion. Actions can be added, changed or moved
+between the tools freely; the tool definitions (`TOOLS`, `SERVER_INSTRUCTIONS`) must stay as they are.
 
-The tool is marked read-only (`readOnlyHint`), though three actions act,
+The tools are marked read-only (`readOnlyHint`), though three actions act,
 because the Claude app's voice mode asks for approval on every call to any other tool, despite
 "always allow"; the safeguards are the job permission rules and the yes or no questions on Orion.
 Since the app may retry a read-only call, `answer` is idempotent: every question a job asks gets a
