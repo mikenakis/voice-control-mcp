@@ -46,15 +46,25 @@ export function socketPath(stateDir: string, platform = process.platform): strin
   return `\\\\.\\pipe\\claude-bridge-${id}`;
 }
 
-/** The secret the daemon shows the cloud hub (AGENT_TOKEN there). Created on first use, owner-only. */
+/**
+ * [Claude] Returns the secret the daemon shows the cloud hub (AGENT_TOKEN there), which is the same on every machine.
+ * [Claude] With `create`, a missing one is made, owner-only; that is done on one machine, and the others get the token
+ * [Claude] with `setAgentToken`.
+ */
 export function agentToken(p: DaemonPaths, create = false): string | undefined {
   const file = path.join(p.stateDir, 'agent-token');
   if (fs.existsSync(file)) return fs.readFileSync(file, 'utf8').trim();
   if (!create) return undefined;
-  fs.mkdirSync(p.stateDir, { recursive: true, mode: 0o700 });
   const token = randomBytes(32).toString('base64url');
-  fs.writeFileSync(file, token + '\n', { mode: 0o600 });
+  setAgentToken(p, token);
   return token;
+}
+
+/** [Claude] Stores the agent token that another machine made, owner-only, in place of any token stored before. */
+export function setAgentToken(p: DaemonPaths, token: string): void {
+  if (!/^\S{20,}$/.test(token)) throw new BridgeError('That is not an agent token: it is a single word of at least 20 characters.');
+  fs.mkdirSync(p.stateDir, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(path.join(p.stateDir, 'agent-token'), token + '\n', { mode: 0o600 });
 }
 
 /** [Claude] How long a requested restart waits, once no job is busy, before the daemon exits. */
@@ -310,7 +320,7 @@ export async function startDaemon(
   let relay: Relay | undefined;
   if (opts.relayUrl) {
     const token = agentToken(p);
-    if (!token) throw new BridgeError('No agent token yet: run claude-bridge token, and give the same value to the hub as AGENT_TOKEN.');
+    if (!token) throw new BridgeError('No agent token yet: run claude-bridge token set, and paste the agent token from a password manager.');
     relay = new Relay({ url: opts.relayUrl, token, runTool: (name, args) => runTool(runner, name, args), log });
     relay.start();
   }

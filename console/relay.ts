@@ -3,8 +3,8 @@
 // The hub sends tool calls; each is run against the job runner and its result sent back.
 
 import os from 'node:os';
-import { type AgentToHub, type HubToAgent, MACHINE_HEADER, type ToolResult } from '../shared/protocol.ts';
-import { MACHINE, MACHINE_NAME } from './machine.ts';
+import { type AgentToHub, type HubToAgent, JOB_PREFIX_HEADER, MACHINE_HEADER, MACHINE_NAME_HEADER, type ToolResult } from '../shared/protocol.ts';
+import { JOB_PREFIX, MACHINE, MACHINE_NAME } from './machine.ts';
 
 export interface RelayOptions {
   url: string; // the hub's agent endpoint, e.g. ws://127.0.0.1:8787/agent
@@ -55,8 +55,13 @@ export class Relay {
   private connect() {
     if (this.stopped) return;
     // Node's WebSocket (undici) takes request headers; the hub checks the token before upgrading.
-    // [Claude] The hub also checks that the token is the one of the machine named in MACHINE_HEADER.
-    const headers = { Authorization: `Bearer ${this.o.token}`, [MACHINE_HEADER]: MACHINE };
+    // [Claude] Every machine shows the same token, so the headers after it tell the hub which machine this is.
+    const headers = {
+      Authorization: `Bearer ${this.o.token}`,
+      [MACHINE_HEADER]: MACHINE,
+      [JOB_PREFIX_HEADER]: JOB_PREFIX,
+      [MACHINE_NAME_HEADER]: encodeURIComponent(MACHINE_NAME),
+    };
     const ws = new WebSocket(this.o.url, { headers } as unknown as string[]);
     this.ws = ws;
     ws.addEventListener('open', () => {
