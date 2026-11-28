@@ -162,7 +162,7 @@ export interface ActionDef {
 function toolDef(name: ToolName): ToolDef {
   return {
     name,
-    title: `Claude Code (${name})`,
+    title: name,
     description:
       "Works with Alex's Claude Code on his always-on Linux machine (Orion), through actions. " +
       `Call tool1 with action "${LISTING_ACTION}" first in every conversation, to learn how to work with Alex and his ` +

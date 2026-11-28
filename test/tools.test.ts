@@ -196,8 +196,9 @@ test('list_actions: the guidance, then every action with its parameters, without
   assert.deepEqual(ACTIONS.filter((a) => a.tool === 'tool2').map((a) => a.name), ['wait_for_job']);
 });
 
-test('the two tools have the same fixed definition except for the name and title', () => {
+test('the two tools have the same fixed definition except for the name, which is also the title', () => {
   assert.deepEqual(TOOLS.map((t) => t.name), ['tool1', 'tool2']);
+  for (const tool of TOOLS) assert.equal(tool.title, tool.name);
   const { name: _1, title: _2, ...first } = TOOLS[0];
   const { name: _3, title: _4, ...second } = TOOLS[1];
   assert.deepEqual(first, second);
