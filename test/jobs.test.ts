@@ -233,7 +233,7 @@ test('notifications: finished, a question, a yes or no, and a failure; a stop se
   runner.start({ message: 'tidy up' });
   assert.equal(sent.length, 0);
   sessions[0].stop('Tidied.');
-  assert.deepEqual(sent.pop(), { title: 'j1 finished', message: 'Tidied.', priority: 3 });
+  assert.deepEqual(sent.pop(), { title: 'j1 finished', message: 'Tidied.', priority: 4 });
   runner.send('j1', 'more');
   sessions[0].stop('Hmm.\nQUESTION: Which folder?');
   assert.deepEqual(sent.pop(), { title: 'j1 asks you something', message: 'Which folder?', priority: 4 });
