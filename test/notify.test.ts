@@ -21,8 +21,8 @@ test('ntfyNotifier: sends up to 4096 bytes of the message', async () => {
     return new Response('');
   }) as typeof fetch;
   const notify = ntfyNotifier('topic', () => {}, post);
-  notify({ title: 't', message: 'x'.repeat(2000), priority: 4 });
-  notify({ title: 't', message: '€'.repeat(2000), priority: 4 });
+  notify({ title: 't', message: 'x'.repeat(2000), priority: 3 });
+  notify({ title: 't', message: '€'.repeat(2000), priority: 3 });
   assert.equal(bodies[0].length, 2000);
   assert.equal(Buffer.byteLength(bodies[1], 'utf8'), 4095);
 });
