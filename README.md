@@ -1,8 +1,8 @@
 # Claude Bridge
 
 Voice Claude driving Claude Code on Orion, and on Vega (Windows) when Alex starts the bridge
-there, through a Cloudflare relay. The design, decisions and build plan live in the Claude Doc "Claude
-Bridge"; `spike/FINDINGS.md` holds the build step 1 results.
+there, through a Cloudflare relay. The design lives in the item "Claude Bridge" of the design notes, in the
+notes; `spike/FINDINGS.md` holds the build step 1 results.
 
 Designation: claude-first. Claude commits and pushes changes here without asking.
 
