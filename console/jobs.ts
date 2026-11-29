@@ -256,7 +256,9 @@ export class JobRunner {
     const reply = (job.lastReply ?? '').trim();
     switch (job.status) {
       case 'done':
-        return this.o.notify({ title: `${job.id} finished`, message: reply || job.title, priority: 3 });
+        // [Claude] Send the notice at high priority, because Android can hold normal-priority messages back for minutes
+        // [Claude] while the phone is idle.
+        return this.o.notify({ title: `${job.id} finished`, message: reply || job.title, priority: 4 });
       case 'question':
         return this.o.notify({ title: `${job.id} asks you something`, message: questionIn(reply) ?? reply, priority: 4 });
       case 'permission':
