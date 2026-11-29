@@ -46,6 +46,8 @@ process.stdin.on('data', (chunk: string) => {
       line = '';
       if (text === '/exit') process.exit(0);
       if (text) turn(text);
+    } else if (ch === '\x03') {
+      line = ''; // [Claude] Ctrl+C empties the input box, as in Claude Code.
     } else if (ch !== '\x1b') {
       line += ch;
       process.stdout.write(ch);
