@@ -233,13 +233,13 @@ test('notifications: finished, a question, a yes or no, and a failure; a stop se
   runner.start({ message: 'tidy up' });
   assert.equal(sent.length, 0);
   sessions[0].stop('Tidied.');
-  assert.deepEqual(sent.pop(), { title: 'j1 finished', message: 'Tidied.', priority: 4 });
+  assert.deepEqual(sent.pop(), { title: 'j1 finished', message: 'Tidied.', priority: 3 });
   runner.send('j1', 'more');
   sessions[0].stop('Hmm.\nQUESTION: Which folder?');
-  assert.deepEqual(sent.pop(), { title: 'j1 asks you something', message: 'Which folder?', priority: 5 });
+  assert.deepEqual(sent.pop(), { title: 'j1 asks you something', message: 'Which folder?', priority: 4 });
   runner.send('j1', 'Downloads');
   runner.requestPermission('j1', { tool_name: 'Bash', tool_input: { command: 'rm x' } });
-  assert.deepEqual(sent.pop(), { title: 'j1 needs a yes or no', message: 'It wants to run the command: rm x.', priority: 5 });
+  assert.deepEqual(sent.pop(), { title: 'j1 needs a yes or no', message: 'It wants to run the command: rm x.', priority: 4 });
   runner.stop('j1');
   assert.equal(sent.length, 0);
   runner.send('j1', 'again');
@@ -259,7 +259,7 @@ test('stuck: a quiet working job is reported once per quiet spell, and never sto
   runner.checkStuck(at + STUCK_AFTER_MS - 1);
   assert.equal(sent.length, 0);
   runner.checkStuck(at + STUCK_AFTER_MS);
-  assert.deepEqual(sent.pop(), { title: 'j1 looks stuck', message: 'No activity for 10 minutes on: long build. Latest step: Started the build', priority: 5 });
+  assert.deepEqual(sent.pop(), { title: 'j1 looks stuck', message: 'No activity for 10 minutes on: long build. Latest step: Started the build', priority: 4 });
   runner.checkStuck(at + 2 * STUCK_AFTER_MS);
   assert.equal(sent.length, 0); // [Claude] once per quiet spell
   assert.equal(runner.get('j1').status, 'working');
@@ -615,7 +615,7 @@ test('a turn cut off by a bridge restart fails the job and tells Alex', () => {
   // [Claude] Start a second runner on the same jobs file without closing the first, like a daemon that was killed.
   const again = make(new Store(file));
   assert.equal(again.get('j1').status, 'failed');
-  assert.deepEqual(sent.pop(), { title: 'j1 failed', message: 'The bridge restarted during this turn. Send a message to continue the job.', priority: 5 });
+  assert.deepEqual(sent.pop(), { title: 'j1 failed', message: 'The bridge restarted during this turn. Send a message to continue the job.', priority: 4 });
   again.shutdown();
   runner.shutdown();
 });

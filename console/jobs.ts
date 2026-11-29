@@ -256,13 +256,13 @@ export class JobRunner {
     const reply = (job.lastReply ?? '').trim();
     switch (job.status) {
       case 'done':
-        return this.o.notify({ title: `${job.id} finished`, message: reply || job.title, priority: 4 });
+        return this.o.notify({ title: `${job.id} finished`, message: reply || job.title, priority: 3 });
       case 'question':
-        return this.o.notify({ title: `${job.id} asks you something`, message: questionIn(reply) ?? reply, priority: 5 });
+        return this.o.notify({ title: `${job.id} asks you something`, message: questionIn(reply) ?? reply, priority: 4 });
       case 'permission':
-        return this.o.notify({ title: `${job.id} needs a yes or no`, message: `It wants to ${job.permission?.summary ?? 'do something'}.`, priority: 5 });
+        return this.o.notify({ title: `${job.id} needs a yes or no`, message: `It wants to ${job.permission?.summary ?? 'do something'}.`, priority: 4 });
       case 'failed':
-        return this.o.notify({ title: `${job.id} failed`, message: job.error ?? job.title, priority: 5 });
+        return this.o.notify({ title: `${job.id} failed`, message: job.error ?? job.title, priority: 4 });
     }
   }
 
@@ -280,7 +280,7 @@ export class JobRunner {
       this.stuckAlerted.set(job.id, since);
       const step = latestStep(job);
       const note = step ? ` Latest step: ${step.note}` : '';
-      this.o.notify?.({ title: `${job.id} looks stuck`, message: `No activity for ${Math.floor((now - since) / 60_000)} minutes on: ${job.title}.${note}`, priority: 5 });
+      this.o.notify?.({ title: `${job.id} looks stuck`, message: `No activity for ${Math.floor((now - since) / 60_000)} minutes on: ${job.title}.${note}`, priority: 4 });
     }
   }
 
@@ -684,7 +684,7 @@ export class JobRunner {
   private notUnderstood(job: Job, what: string, handle: SessionHandle) {
     const error = `Claude Code sent something the bridge doesn't understand: ${what}. A Claude Code update may have changed it. Send the message again.`;
     if (BUSY.has(job.status)) return this.fail(job, error, handle);
-    this.o.notify?.({ title: `${job.id}: Claude Code sent something unknown`, message: error, priority: 5 });
+    this.o.notify?.({ title: `${job.id}: Claude Code sent something unknown`, message: error, priority: 4 });
   }
 
   /** [Claude] Called with a line of the events file of a job that isn't one JSON object. */

@@ -171,7 +171,7 @@ async function main() {
       const topic = ensureTopic(path.join(paths().stateDir, 'ntfy-topic'));
       console.log(`Subscribe to this in the ntfy app: ${NTFY_SERVER}/${topic}`);
       let failure = '';
-      ntfyNotifier(topic, (m) => (failure = m))({ title: 'Claude Bridge test', message: 'Notifications from Claude Bridge arrive here.', priority: 4 });
+      ntfyNotifier(topic, (m) => (failure = m))({ title: 'Claude Bridge test', message: 'Notifications from Claude Bridge arrive here.', priority: 3 });
       await new Promise((r) => setTimeout(r, 5000));
       console.log(failure || 'Test notification sent. Restart the daemon (claude-bridge restart) if it ran without a topic.');
       return;
