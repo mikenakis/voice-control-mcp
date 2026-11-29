@@ -8,8 +8,13 @@ import { randomBytes } from 'node:crypto';
 
 export const NTFY_SERVER = 'https://ntfy.sh';
 
-/** [Claude] ntfy priorities (https://docs.ntfy.sh/publish/#message-priority); both make a sound on the phone. */
-export type Priority = 3 | 4;
+/**
+ * [Claude] ntfy priorities (https://docs.ntfy.sh/publish/#message-priority): 4 (high) for a job that finished, 5 (max)
+ * [Claude] for a job that waits for Alex or went wrong.
+ * [Claude] Normal priority (3) is not used, because Android can hold normal-priority messages back for minutes while
+ * [Claude] the phone is idle.
+ */
+export type Priority = 4 | 5;
 
 export interface Notice {
   title: string;
