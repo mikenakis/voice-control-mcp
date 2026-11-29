@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { DELIVERY_TIMEOUT_MS, Typist } from '../console/typist.ts';
+import { CLEAR_INPUT, DELIVERY_TIMEOUT_MS, Typist } from '../console/typist.ts';
 
 function setup() {
   let clock = 0;
@@ -26,6 +26,22 @@ test('typist: waits for SessionStart, types once, presses Enter until UserPrompt
   assert.equal(t.busy, false);
   t.tick();
   assert.equal(keys.length, 4);
+  assert.deepEqual(failures, []);
+});
+
+test('typist: after an interrupt, the input box is emptied once before the next message is typed (m6)', () => {
+  const { t, keys, failures } = setup();
+  t.sessionStarted();
+  t.interrupted();
+  t.type('more');
+  t.tick();
+  t.tick();
+  t.tick();
+  assert.deepEqual(keys, [CLEAR_INPUT, 'more', '\r']);
+  t.submitted('more');
+  t.type('and more');
+  t.tick();
+  assert.deepEqual(keys, [CLEAR_INPUT, 'more', '\r', 'and more']);
   assert.deepEqual(failures, []);
 });
 

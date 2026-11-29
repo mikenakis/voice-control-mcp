@@ -589,14 +589,17 @@ export class JobRunner {
           handle.close();
         },
         onExit: (code, tail) => {
-          if (this.live?.handle === handle) this.live = undefined;
+          const wasLive = this.live?.handle === handle;
+          if (wasLive) this.live = undefined;
           if (this.warm?.handle === handle) {
             this.warm = undefined;
             this.warmPausedUntil = Math.max(this.warmPausedUntil, Date.now() + 60_000); // exited unused: back off
           }
           // [Claude] Forget the background tasks of the session, because they end with it.
           if (this.adopted(job) && job.background) this.update(job, { background: undefined });
-          if (this.adopted(job) && BUSY.has(job.status)) {
+          // [Claude] Fail the turn only when the live session exits, because the turn of a job that was continued in a
+          // [Claude] new session runs there, while its old session may still be exiting.
+          if (wasLive && this.adopted(job) && BUSY.has(job.status)) {
             this.update(job, { status: 'failed', permission: undefined, error: `Claude Code exited (code ${code}) during the turn. Last screen: ${tail.trim().slice(-300)}` });
           }
           this.scheduleWarm();

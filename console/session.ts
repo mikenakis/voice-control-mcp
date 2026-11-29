@@ -268,6 +268,7 @@ export class PtySession implements SessionHandle {
   private timer: NodeJS.Timeout;
   private trustSeen = false;
   private exited = false;
+  private closing = false;
   private typist: Typist;
   private typing?: NodeJS.Timeout;
   private eventsFile: string;
@@ -331,8 +332,12 @@ export class PtySession implements SessionHandle {
     });
   }
 
+  /**
+   * [Claude] Whether the session still takes messages: false as soon as close() is called, because a message typed
+   * [Claude] into a session that is exiting is lost, and the turn fails when /exit takes effect (m6 on 2026-11-29).
+   */
   get alive() {
-    return !this.exited;
+    return !this.exited && !this.closing;
   }
 
   private writeScreenFile(data: Buffer | string) {
@@ -399,7 +404,7 @@ export class PtySession implements SessionHandle {
 
   /** [Claude] Types a message and presses Enter until Claude Code takes it (typist.ts). */
   type(text: string) {
-    if (this.exited) return;
+    if (!this.alive) return;
     this.typist.type(text);
     // [Claude] Read the events file before each keystroke, so that Enter stops as soon as UserPromptSubmit is written.
     this.typing ??= setInterval(() => {
@@ -419,11 +424,13 @@ export class PtySession implements SessionHandle {
   interrupt() {
     this.stopTyping();
     this.key('\x1b');
+    this.typist.interrupted();
   }
 
   /** [Claude] Ends the session: /exit, then kills it if it is still there after 5 s (SIGTERM on Linux). */
   close() {
-    if (this.exited) return;
+    if (!this.alive) return;
+    this.closing = true;
     this.stopTyping();
     // [Claude] Press Enter separately, because the TUI takes an Enter that arrives with the text as a pasted newline.
     this.key('/exit');

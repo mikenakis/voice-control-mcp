@@ -7,11 +7,20 @@
 // [Claude] - The prompt in UserPromptSubmit is exactly the typed text, so comparing the two catches a garbled message.
 // [Claude]   The exception is a long message (j30, 1,176 characters, Claude Code 2.1.326):
 // [Claude]   Claude Code takes it as a paste and wraps it in a <pasted_content> element, which is removed before comparing.
+// [Claude] Findings of 2026-11-29 (Claude Code on Orion, after m6 on Vega):
+// [Claude] - A turn interrupted with Esc before its first tool call puts its message back into the input box, so a
+// [Claude]   message typed next would be appended to that text.
+// [Claude] - Ctrl+C empties the input box, however long its text; a burst of Ctrl+U doesn't do so reliably.
+// [Claude]   Ctrl+C on an empty input box only shows "Press Ctrl-C again to exit", which the text typed next dismisses.
+// [Claude] - Ctrl+C right after SessionStart ends Claude Code (exit code 130), so Ctrl+C is pressed only after an
+// [Claude]   interrupt, when the TUI is surely up.
 
 /** [Claude] How long a message may take from type() until Claude Code takes it. */
 export const DELIVERY_TIMEOUT_MS = 30_000;
 /** [Claude] How often Enter is pressed until Claude Code takes the message. */
 export const ENTER_INTERVAL_MS = 200;
+/** [Claude] The key that empties the input box of Claude Code (Ctrl+C). */
+export const CLEAR_INPUT = '\x03';
 
 interface Outgoing {
   text: string;
@@ -21,6 +30,8 @@ interface Outgoing {
 
 export class Typist {
   private started = false;
+  /** [Claude] Whether the input box may hold text that was not typed by the typist (after an interrupt). */
+  private inputDirty = false;
   private outbox: Outgoing[] = [];
   private key: (k: string) => void;
   private onFail: (why: string) => void;
@@ -47,6 +58,11 @@ export class Typist {
     this.started = true;
   }
 
+  /** [Claude] Called after Esc interrupted a turn, which may have put its message back into the input box. */
+  interrupted() {
+    this.inputDirty = true;
+  }
+
   /** [Claude] Called for the UserPromptSubmit hook; a prompt that isn't the typed message fails the delivery. */
   submitted(prompt: string | undefined) {
     const next = this.outbox[0];
@@ -58,7 +74,10 @@ export class Typist {
     }
   }
 
-  /** [Claude] Types the next message, or presses Enter again, or gives up once the deadline has passed. */
+  /**
+   * [Claude] Empties the input box if an interrupt may have left text in it, otherwise types the next message, or
+   * [Claude] presses Enter again, or gives up once the deadline has passed.
+   */
   tick() {
     const next = this.outbox[0];
     if (!next) return;
@@ -69,9 +88,12 @@ export class Typist {
       return;
     }
     if (!this.started) return;
-    // [Claude] Press the first Enter one tick after the text, because the TUI takes an Enter that arrives with the
-    // [Claude] text as a pasted newline.
-    if (!next.typed) {
+    // [Claude] Press Ctrl+C one tick before the text, and the first Enter one tick after the text, because the TUI
+    // [Claude] takes keys that arrive together with text as part of a paste.
+    if (!next.typed && this.inputDirty) {
+      this.key(CLEAR_INPUT);
+      this.inputDirty = false;
+    } else if (!next.typed) {
       this.key(next.text);
       next.typed = true;
     } else this.key('\r');

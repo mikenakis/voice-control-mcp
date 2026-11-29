@@ -312,6 +312,24 @@ test('an undelivered message fails the job and closes its session; the next mess
   assert.equal(sessions[1].opts.prompt, 'more');
 });
 
+test('a message sent while the session is still exiting goes to a new session, which the old exit does not fail (m6)', () => {
+  const { runner, sessions } = setup();
+  runner.start({ message: 'first' });
+  sessions[0].slowExit = true;
+  sessions[0].stop('ok');
+  runner.send('j1', 'more');
+  sessions[0].cb.onUndelivered('Claude Code received a different message than the one typed: "firstmore".');
+  assert.equal(sessions[0].closed, true);
+  runner.send('j1', 'more');
+  assert.deepEqual(sessions[0].typed, ['more']);
+  assert.equal(sessions.length, 2);
+  assert.equal(sessions[1].opts.resume, true);
+  sessions[0].exit(0);
+  assert.equal(runner.get('j1').status, 'working');
+  sessions[1].stop('done');
+  assert.equal(runner.get('j1').status, 'done');
+});
+
 test('a restart fails turns that were running', () => {
   const { runner, state } = setup();
   runner.start({ message: 'x' });

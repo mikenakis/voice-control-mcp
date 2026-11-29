@@ -26,10 +26,15 @@ export class FakeSession implements SessionHandle {
   typed: string[] = [];
   interrupted = 0;
   closed = false;
-  alive = true;
+  exited = false;
+  /** [Claude] Whether close() leaves the process running until exit() is called, as a real /exit takes a moment. */
+  slowExit = false;
   constructor(opts: SessionOptions, cb: SessionCallbacks) {
     this.opts = opts;
     this.cb = cb;
+  }
+  get alive() {
+    return !this.exited && !this.closed;
   }
   type(t: string) {
     this.typed.push(t);
@@ -39,11 +44,11 @@ export class FakeSession implements SessionHandle {
   }
   close() {
     this.closed = true;
-    this.exit(0);
+    if (!this.slowExit) this.exit(0);
   }
   exit(code: number | null) {
-    if (!this.alive) return;
-    this.alive = false;
+    if (this.exited) return;
+    this.exited = true;
     this.cb.onExit(code, 'screen');
   }
   stop(reply: string) {
