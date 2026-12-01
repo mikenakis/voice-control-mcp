@@ -237,6 +237,9 @@ export class JobRunner {
         this.update(j, { status: 'failed', permission: undefined, error: 'The bridge restarted during this turn. Send a message to continue the job.' });
       }
     }
+    for (const j of o.store.all()) {
+      if (j.status === 'held') this.runHeld(j);
+    }
     this.scheduleWarm();
     if (o.notify) {
       this.stuckTimer = setInterval(() => this.checkStuck(Date.now()), o.stuckCheckMs ?? STUCK_CHECK_MS);
@@ -304,12 +307,30 @@ export class JobRunner {
     return this.o.store.all().find((j) => BUSY.has(j.status));
   }
 
+  /** [Claude] The job that is held until the bridge has restarted, if any. */
+  held(): Job | undefined {
+    return this.o.store.all().find((j) => j.status === 'held');
+  }
+
   private refuseIfBusy() {
-    if (this.onIdle) throw new BridgeError('The bridge is restarting to apply an update. Send the message again in half a minute.', 503);
-    const b = this.busy();
+    const b = this.busy() ?? this.held();
     if (b) {
-      const what = b.status === 'permission' ? `waiting for a yes or no (${b.permission?.summary})` : 'still working';
+      const what = b.status === 'permission' ? `waiting for a yes or no (${b.permission?.summary})` : b.status === 'held' ? 'held until the bridge has restarted' : 'still working';
       throw new BridgeError(`Job ${b.id} is ${what}. One job at a time.`, 409);
+    }
+  }
+
+  /**
+   * [Claude] Runs a job held by an earlier daemon while its restart was pending.
+   * [Claude] A held job that has had turns resumes its session, provided Claude Code saved a transcript of it.
+   */
+  private runHeld(job: Job) {
+    const message = job.heldMessage ?? '';
+    this.o.store.update(job, { heldMessage: undefined });
+    try {
+      this.spawn(job, message, job.turns > 0 && (this.o.hasTranscript ?? hasTranscript)(job.sessionId));
+    } catch (e) {
+      this.update(job, { status: 'failed', error: `The bridge could not start the held job after its restart: ${(e as Error).message}` });
     }
   }
 
@@ -321,7 +342,10 @@ export class JobRunner {
     const id = this.o.store.nextId(); // taken only if the job starts
     const place = prepareWorkplace(folder, this.o.home, this.jobsDir());
     const title = message.split(/\s+/).slice(0, 8).join(' ').slice(0, 60);
-    const warm = this.takeWarm(folder, id);
+    // [Claude] Hold the new job instead of running it while a restart is pending, because the daemon exits within seconds
+    // [Claude] and would cut off a turn started now (j172 on 2026-11-29).
+    // [Claude] The next daemon runs the held job.
+    const warm = this.onIdle ? undefined : this.takeWarm(folder, id);
     if (warm) {
       // The warm session was started for exactly this: the next id, in the home folder.
       const now = Date.now();
@@ -340,13 +364,14 @@ export class JobRunner {
       folder,
       ...place,
       sessionId: randomUUID(),
-      status: 'working',
+      status: this.onIdle ? 'held' : 'working',
+      heldMessage: this.onIdle ? message : undefined,
       turns: 0,
       createdAt: now,
       updatedAt: now,
     };
     this.o.store.add(job);
-    this.spawn(job, message, false);
+    if (!this.onIdle) this.spawn(job, message, false);
     return job;
   }
 
@@ -354,7 +379,9 @@ export class JobRunner {
     const job = this.get(id);
     if (!message?.trim()) throw new BridgeError('The message is empty.');
     this.refuseIfBusy();
-    if (this.live?.jobId === id && this.live.handle.alive) {
+    if (this.onIdle) {
+      this.update(job, { status: 'held', heldMessage: message.trim() });
+    } else if (this.live?.jobId === id && this.live.handle.alive) {
       this.live.handle.type(message.trim());
       this.markWorking(job);
     } else {
@@ -375,7 +402,11 @@ export class JobRunner {
   }
 
   stop(id?: string): Job {
-    const job = id ? this.get(id) : this.busy();
+    const job = id ? this.get(id) : (this.busy() ?? this.held());
+    if (job?.status === 'held') {
+      this.update(job, { status: 'stopped', heldMessage: undefined, lastReply: 'Stopped on request.' });
+      return job;
+    }
     if (!job || !BUSY.has(job.status)) throw new BridgeError(id ? `Job ${id} isn't running.` : 'No job is running.', 409);
     // [Claude] Forget the background tasks of the job, because a message that continues the job resumes the same
     // [Claude] session, and its turn would otherwise wait again for a task whose end the bridge missed (j128).
@@ -415,8 +446,9 @@ export class JobRunner {
   }
 
   /**
-   * [Claude] Calls `restart` as soon as no job is working or waiting for a yes or no, and refuses new jobs and messages
+   * [Claude] Calls `restart` as soon as no job is working or waiting for a yes or no, and holds new jobs and messages
    * [Claude] from now on, so that a restart that applies an update never cuts off a turn (j49 on 2026-11-19).
+   * [Claude] A held job is kept in the store with status `held`, and the next daemon runs it.
    */
   restartWhenIdle(restart: () => void) {
     this.onIdle = restart;

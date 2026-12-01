@@ -11,6 +11,20 @@
  */
 export const MAX_WAIT_SECONDS = 210;
 
+/**
+ * [Claude] Is the WebSocket close code with which a daemon ends its connection to the hub when it exits for a restart.
+ * [Claude] The hub holds the calls for that machine until the daemon is back (up to RESTART_HOLD_SECONDS), instead of
+ * [Claude] answering that the machine is not connected.
+ */
+export const RESTART_CLOSE_CODE = 4012;
+
+/**
+ * [Claude] Is how long after a restart of a daemon the hub holds the calls for its machine.
+ * [Claude] systemd starts the daemon on Orion again 5 s after it exits, and the daemon connects within a few seconds
+ * [Claude] more.
+ */
+export const RESTART_HOLD_SECONDS = 60;
+
 /** [Claude] Is the name of the only action that waits for a job, an action of the tool `tool2`. */
 export const WAIT_ACTION = 'wait_for_job';
 

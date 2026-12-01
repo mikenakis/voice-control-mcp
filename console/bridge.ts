@@ -103,7 +103,7 @@ async function follow(id: string) {
       last = key;
       if (job.status === 'working') console.log(`${job.id} working...`);
     }
-    if (['done', 'question', 'failed', 'stopped'].includes(job.status)) return show(job);
+    if (['done', 'question', 'failed', 'stopped', 'held'].includes(job.status)) return show(job);
     if (job.status === 'permission' && job.permission) {
       if (!process.stdin.isTTY) {
         console.log(`${job.id} waits for a yes or no: ${job.permission.summary}  (claude-bridge answer yes|no)`);
@@ -150,7 +150,7 @@ async function main() {
     case 'daemon': {
       const d = await startDaemon({ relayUrl: opt.relay ?? process.env.BRIDGE_RELAY_URL, exit: () => void stop(RESTART_EXIT_CODE) });
       const stop = async (code = 0) => {
-        await d.close();
+        await d.close(code === RESTART_EXIT_CODE);
         process.exit(code);
       };
       process.on('SIGINT', () => void stop());

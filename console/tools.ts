@@ -120,6 +120,8 @@ export function describe(job: Job, now = Date.now(), after?: number): string {
       return `${job.id} failed. ${job.error ?? ''}`.trim();
     case 'stopped':
       return `${job.id} was stopped.`;
+    case 'held':
+      return `${job.id} is held while the bridge restarts to apply an update. It starts by itself as soon as the bridge is back, in a few seconds.`;
   }
 }
 
@@ -231,10 +233,10 @@ async function run(runner: JobRunner, name: string, args: Record<string, unknown
     case 'stop_job': {
       // Idempotent like answer, because the app may send the same call again.
       const id = jobId(args.job);
-      const job = id ? runner.get(id) : runner.busy();
+      const job = id ? runner.get(id) : (runner.busy() ?? runner.held());
       if (!job) return { text: 'No job is running, so there is nothing to stop.' };
       if (job.status === 'stopped') return { text: `${job.id} is already stopped.` };
-      if (job.status !== 'working' && job.status !== 'permission') return { text: `${job.id} isn't running, so there is nothing to stop. ${describe(job)}` };
+      if (job.status !== 'working' && job.status !== 'permission' && job.status !== 'held') return { text: `${job.id} isn't running, so there is nothing to stop. ${describe(job)}` };
       runner.stop(job.id);
       return { text: `Stopped ${job.id}. New jobs can start now, and ${job.id} can be continued with a new message.` };
     }

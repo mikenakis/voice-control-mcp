@@ -40,11 +40,27 @@ export class Relay {
     this.connect();
   }
 
-  stop() {
+  /**
+   * [Claude] Closes the connection to the hub with `code`, and resolves once the hub has acknowledged the close, or
+   * [Claude] after a second, so that the hub learns the code even when the process exits right after.
+   */
+  stop(code = 1000, reason = 'stopping'): Promise<void> {
     this.stopped = true;
     clearTimeout(this.reconnectTimer);
     this.clearTimers();
-    this.ws?.close(1000, 'stopping');
+    const ws = this.ws;
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      ws?.close();
+      return Promise.resolve();
+    }
+    return new Promise((resolve) => {
+      const timer = setTimeout(resolve, 1000);
+      ws.addEventListener('close', () => {
+        clearTimeout(timer);
+        resolve();
+      });
+      ws.close(code, reason);
+    });
   }
 
   private clearTimers() {
