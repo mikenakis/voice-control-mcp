@@ -172,6 +172,19 @@ systemctl --user restart claude-bridge      # at once, cutting off a running tur
 journalctl --user -u claude-bridge -f       # its log
 ```
 
+A restart never cuts off a job, on any machine, as long as it goes through `claude-bridge restart`; a job that
+changes the bridge ends with `claude-bridge restart`, which waits for the turn of that job itself to end.
+
+- The daemon exits only once no job is working or waiting for a yes or no.
+- Meanwhile it holds a new job or a message to a job instead of running it: the job gets the status `held`, is kept
+  in `jobs.json`, and the next daemon runs it as it starts. A held job can be stopped.
+- The daemon closes its connection to the hub with the code `RESTART_CLOSE_CODE` (`shared/protocol.ts`), and the hub
+  holds calls for that machine until its daemon connects again, up to `RESTART_HOLD_SECONDS`, instead of answering
+  that the machine is not connected.
+- `systemctl --user restart claude-bridge` (or `systemctl --user stop`) stays the way to restart at once, for
+  example when a job hangs: it cuts off a running turn, and the hub answers calls at once that the machine is not
+  connected.
+
 When Claude Code's version changes (checked at start and hourly, kept in `~/.claude-bridge/claude-version`),
 voice Claude hears it once, at the next `anything_waiting`: the bridge depends on Claude Code's
 screen text, hooks and flags, so an update is the first suspect when jobs act oddly.

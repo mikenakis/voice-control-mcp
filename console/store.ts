@@ -9,7 +9,8 @@ export type Status =
   | 'question' // the turn ended with a question for Alex
   | 'done' // the turn ended
   | 'failed'
-  | 'stopped';
+  | 'stopped'
+  | 'held'; // [Claude] a new job or message that arrived while a restart was pending; it runs once the bridge is back
 
 export interface PermissionAsk {
   tool: string;
@@ -51,6 +52,7 @@ export interface Job {
   lastStep?: number; // [Claude] the number of the latest step of any kind, counting on across turns
   activityAt?: number; // [Claude] the last sign of life of the job: a turn started, a hook event or a progress note
   background?: string[]; // [Claude] the ids of the background tasks of the session that are still running
+  heldMessage?: string; // [Claude] the message of a held job, given to Claude Code once the bridge has restarted
   replies?: string[]; // [Claude] the replies of the current turn, held back until its background tasks have ended
   createdAt: number;
   updatedAt: number;

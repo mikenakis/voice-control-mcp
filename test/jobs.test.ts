@@ -667,17 +667,56 @@ test('a signal the bridge does not understand fails a busy job with the reason, 
   runner.shutdown();
 });
 
-test('a requested restart waits until no job is busy and refuses new work meanwhile', () => {
+test('a requested restart waits until no job is busy', () => {
   const { runner, sessions } = setup();
   runner.start({ message: 'x' });
   let restarts = 0;
   runner.restartWhenIdle(() => restarts++);
   assert.equal(restarts, 0);
-  assert.throws(() => runner.start({ message: 'y' }), /restarting/);
+  assert.throws(() => runner.start({ message: 'y' }), /still working/);
   sessions[0].stop('ok');
   assert.equal(restarts, 1);
-  assert.throws(() => runner.send('j1', 'more'), /restarting/);
   runner.shutdown();
+});
+
+test('a new job during a pending restart is held, and the next daemon runs it', () => {
+  const { runner, sessions, state, home } = setup();
+  runner.restartWhenIdle(() => {});
+  const job = runner.start({ message: 'held work' });
+  assert.equal(job.status, 'held');
+  assert.equal(sessions.length, 0);
+  assert.throws(() => runner.start({ message: 'another' }), /held until the bridge has restarted/);
+  runner.shutdown();
+  const next = fakeFactory();
+  const again = new JobRunner({ store: new Store(path.join(state, 'jobs.json')), factory: next.factory, home, eventsDir: state, screensDir: state, permissionHook: () => '', hasTranscript: () => false });
+  assert.equal(again.get('j1').status, 'working');
+  assert.equal(again.get('j1').heldMessage, undefined);
+  assert.equal(next.sessions[0].opts.prompt, 'held work');
+  assert.equal(next.sessions[0].opts.resume, false);
+  again.shutdown();
+});
+
+test('a message to a job during a pending restart is held, and the next daemon resumes the job with it', () => {
+  const { runner, sessions, state, home } = setup();
+  runner.start({ message: 'x' });
+  sessions[0].stop('ok');
+  runner.restartWhenIdle(() => {});
+  assert.equal(runner.send('j1', 'more').status, 'held');
+  runner.shutdown();
+  const next = fakeFactory();
+  const again = new JobRunner({ store: new Store(path.join(state, 'jobs.json')), factory: next.factory, home, eventsDir: state, screensDir: state, permissionHook: () => '', hasTranscript: () => true });
+  assert.equal(again.get('j1').status, 'working');
+  assert.equal(next.sessions[0].opts.prompt, 'more');
+  assert.equal(next.sessions[0].opts.resume, true);
+  again.shutdown();
+});
+
+test('a held job can be stopped', () => {
+  const { runner } = setup();
+  runner.restartWhenIdle(() => {});
+  runner.start({ message: 'held work' });
+  assert.equal(runner.stop().status, 'stopped');
+  assert.equal(runner.get('j1').heldMessage, undefined);
 });
 
 test('a requested restart with no busy job happens at once', () => {

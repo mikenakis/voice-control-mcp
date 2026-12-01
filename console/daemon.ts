@@ -20,6 +20,7 @@ import { JobRunner } from './jobs.ts';
 import { JOB_PREFIX } from './machine.ts';
 import { type Notifier, ntfyNotifier, readTopic } from './notify.ts';
 import { Relay } from './relay.ts';
+import { RESTART_CLOSE_CODE } from '../shared/protocol.ts';
 import { runTool } from './tools.ts';
 import { checkVersion, claudeVersion } from './version.ts';
 import { type HookCommand, ptySessionFactory, type SessionFactory } from './session.ts';
@@ -328,13 +329,15 @@ export async function startDaemon(
   return {
     runner,
     relay,
-    close: () =>
-      new Promise<void>((resolve) => {
-        clearInterval(versionTimer);
-        relay?.stop();
-        runner.shutdown();
+    /** [Claude] Ends the daemon; `restarting` tells the hub to hold the calls for this machine until it is back. */
+    close: async (restarting = false) => {
+      clearInterval(versionTimer);
+      await (restarting ? relay?.stop(RESTART_CLOSE_CODE, 'restarting') : relay?.stop());
+      runner.shutdown();
+      await new Promise<void>((resolve) => {
         server.close(() => resolve());
         server.closeAllConnections();
-      }),
+      });
+    },
   };
 }

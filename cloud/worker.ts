@@ -11,7 +11,7 @@
 
 import { DurableObject } from 'cloudflare:workers';
 import { AuthorizationError, CimdFetchError, OAuthProvider, authorizationErrorRedirect, type OAuthHelpers } from '@cloudflare/workers-oauth-provider';
-import { type AgentToHub, DEFAULT_MACHINE, type HubToAgent, type Machine, MAX_WAIT_SECONDS, type ToolResult, toolWaitSeconds } from '../shared/protocol.ts';
+import { type AgentToHub, DEFAULT_MACHINE, type HubToAgent, type Machine, MAX_WAIT_SECONDS, RESTART_CLOSE_CODE, RESTART_HOLD_SECONDS, type ToolResult, toolWaitSeconds } from '../shared/protocol.ts';
 import { agentOf, joinWaiting, type KnownMachine, routeOf } from './routing.ts';
 import { consentPage, isAllowed, messagePage, redirectHostAllowed, refusedPage } from './auth.ts';
 import { handleMcpHttp, json, sameSecret } from './mcp.ts';
@@ -221,8 +221,11 @@ export default {
 
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
-/** [Claude] Represents a machine that has connected, with the time it was last seen connected. */
-type SeenMachine = KnownMachine & { lastSeen: number };
+/**
+ * [Claude] Represents a machine that has connected, with the time it was last seen connected, and the time its daemon
+ * [Claude] exited for a restart, if it has not connected again since.
+ */
+type SeenMachine = KnownMachine & { lastSeen: number; restartingAt?: number };
 
 /**
  * [Claude] Is the storage key of the machines that have connected, by machine.
@@ -243,10 +246,12 @@ export class Hub extends DurableObject<Env> {
     return (await this.ctx.storage.get<Record<Machine, SeenMachine>>(MACHINES_KEY)) ?? {};
   }
 
-  private async seen(machine: Machine): Promise<void> {
+  /** [Claude] Records that `machine` was seen connected just now, and whether its daemon is exiting for a restart. */
+  private async seen(machine: Machine, restarting = false): Promise<void> {
     const machines = await this.machines();
     if (!machines[machine]) return;
     machines[machine].lastSeen = Date.now();
+    if (restarting) machines[machine].restartingAt = Date.now();
     await this.ctx.storage.put(MACHINES_KEY, machines);
   }
 
@@ -319,8 +324,23 @@ export class Hub extends DurableObject<Env> {
     return joinWaiting(replies, online.includes(DEFAULT_MACHINE) ? undefined : await this.offline(DEFAULT_MACHINE));
   }
 
+  /**
+   * [Claude] Returns the open socket of `machine`, waiting for its daemon to connect again while it restarts (up to
+   * [Claude] RESTART_HOLD_SECONDS after it exited), so that a call made during a restart is held instead of refused.
+   */
+  private async agentAfterRestart(machine: Machine): Promise<WebSocket | undefined> {
+    const restartingAt = (await this.machines())[machine]?.restartingAt ?? 0;
+    const until = restartingAt + RESTART_HOLD_SECONDS * 1000;
+    let ws = this.agent(machine);
+    while (!ws && Date.now() < until) {
+      await new Promise((r) => setTimeout(r, 500));
+      ws = this.agent(machine);
+    }
+    return ws;
+  }
+
   private async callOn(machine: Machine, name: string, args: Record<string, unknown>): Promise<ToolResult> {
-    const ws = this.agent(machine);
+    const ws = await this.agentAfterRestart(machine);
     if (!ws) return this.offline(machine);
     const spoken = capital(await this.nameOf(machine));
     const id = crypto.randomUUID();
@@ -374,7 +394,7 @@ export class Hub extends DurableObject<Env> {
 
   async webSocketClose(ws: WebSocket, code: number): Promise<void> {
     const machine = this.machineOf(ws);
-    if (machine) await this.seen(machine);
+    if (machine) await this.seen(machine, code === RESTART_CLOSE_CODE);
     try {
       ws.close(code, 'closed');
     } catch {
