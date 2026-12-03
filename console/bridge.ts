@@ -26,19 +26,113 @@ import { NTFY_SERVER, ensureTopic, ntfyNotifier } from './notify.ts';
 import type { Job } from './store.ts';
 import { activity } from './tools.ts';
 
-const USAGE = `usage:
-  claude-bridge daemon [--relay <hub agent URL>]   (or BRIDGE_RELAY_URL)
-  claude-bridge token                       (prints the agent token, making it if there is none)
-  claude-bridge token set                   (stores the agent token made on another machine)
-  claude-bridge ntfy                        (the push notification topic, and a test notification)
-  claude-bridge send [-f folder] [--outside-home] [-j job] [-w] message...
-  claude-bridge status [job] [-w]
-  claude-bridge list
-  claude-bridge answer yes|no [job]
-  claude-bridge stop [job]
-  claude-bridge progress [-j job] note...   (also: bridge-progress note...)
-  claude-bridge restart                     (once no job is busy; systemd, or the start script on Windows, starts the daemon again)
-options: --json for raw output`;
+/** [Claude] The help of each command, shown by `claude-bridge help <command>` and `claude-bridge <command> --help`. */
+const HELP: Record<string, string> = {
+  daemon: `claude-bridge daemon [--relay <URL>]
+
+Runs the bridge on this machine and keeps running until stopped. The daemon owns the jobs: it starts the
+Claude Code session of each job, follows it through hooks, and answers the other commands through an
+owner-only socket in the state folder. Normally systemd runs it (deploy/claude-bridge.service); on Windows
+a start script does.
+
+  --relay <URL>   The agent address of the cloud hub, like wss://claude-bridge.example.com/agent, so that
+                  voice Claude can reach this machine. Default: the environment variable BRIDGE_RELAY_URL.
+                  Without either, the daemon serves only this terminal.
+
+Environment:
+  BRIDGE_MACHINE    The name of this machine (default: orion). It decides the letter of the job names.
+  BRIDGE_STATE_DIR  The state folder (default: ~/.claude-bridge).
+  BRIDGE_WARM=0     Turns off the warm session kept ready for the next job in the home folder.`,
+
+  token: `claude-bridge token
+claude-bridge token set
+
+Without "set": prints the agent token, with which the daemon signs in to the cloud hub, making the token
+first if there is none. The cloud hub needs the same token as its secret AGENT_TOKEN.
+
+With "set": asks for a token made on another machine (all machines share one) and stores it in place of
+the old one. Restart the daemon afterwards (claude-bridge restart).`,
+
+  ntfy: `claude-bridge ntfy
+
+Prints the ntfy topic to which the daemon sends push notifications (a failed job, a job that looks stuck),
+making the topic first if there is none, and sends a test notification to it. Subscribe to the printed
+address in the ntfy app.`,
+
+  send: `claude-bridge send [-f <folder>] [--outside-home] [-w] <message>
+claude-bridge send -j <job> [-w] <message>
+
+Starts a new job with the message as its task, or, with -j, sends the message to an existing job, which
+continues in its own session and folder. All words after the options form the message. Only one job works
+at a time; a message sent while another job works is refused.
+
+  -f, --folder <folder>   The folder the new job works in (default: the home folder). A job in a project
+                          repository runs in that folder; a job anywhere else starts in ~/jobs with the
+                          folder added.
+  --outside-home          Allows a folder outside the home folder.
+  -j, --job <job>         Continue this job (like j3) instead of starting a new one.
+  -w, --wait              Follow the job until its turn ends, asking its permission questions here.
+  --json                  Print the job as raw JSON.`,
+
+  status: `claude-bridge status [<job>] [-w]
+
+Shows a job (default: the latest): its status, folder and branch, what it is doing if it works, the
+permission question it waits on, its error if it failed, and its last reply.
+
+  -w, --wait   Follow the job until its turn ends, asking its permission questions here.
+  --json       Print the job as raw JSON.`,
+
+  list: `claude-bridge list
+
+Lists all jobs, newest first, one line each: name, status, title and folder.
+
+  --json   Print the jobs as raw JSON.`,
+
+  answer: `claude-bridge answer yes|no [<job>]
+
+Answers the permission question that a job waits on (default: the job that waits). An answer given in the
+Claude app first wins.`,
+
+  stop: `claude-bridge stop [<job>]
+
+Interrupts the turn of a job (default: the latest). The job keeps its session, so a later send -j
+continues it.`,
+
+  progress: `claude-bridge progress [-j <job>] <note>
+bridge-progress <note>
+
+Records a short progress note of a running job, which voice Claude reads out to Alex. Jobs run it at
+the start of each step of their work. A note says what the job is doing; it must not ask Alex for
+anything, because nobody is told about notes: one that looks like a request (it ends with a question mark,
+says "please", or starts with "Alex,") is refused. To ask, a job ends its turn with a last line that
+starts with "QUESTION:".
+
+  -j, --job <job>   The job (default: the environment variable BRIDGE_JOB, which the daemon gives every
+                    job).`,
+
+  restart: `claude-bridge restart
+
+Restarts the daemon as soon as no job is busy, including the turn of the job that runs the command, and
+holds new jobs until the restart is done. systemd (or the start script on Windows) starts the daemon again.
+Use this rather than systemctl, which cuts off the running job.`,
+};
+
+const USAGE = `usage: claude-bridge <command> [options]
+
+Commands:
+  daemon     Runs the bridge on this machine.
+  send       Starts a job, or sends a message to a job.
+  status     Shows a job.
+  list       Lists all jobs.
+  answer     Answers the permission question of a job.
+  stop       Interrupts a job.
+  progress   Records a progress note of a running job (also: bridge-progress).
+  restart    Restarts the daemon once no job is busy.
+  token      Prints or stores the agent token.
+  ntfy       Shows the push notification topic and sends a test notification.
+  help       Shows this list, or the help of a command.
+
+Run "claude-bridge help <command>" or "claude-bridge <command> --help" for the options of a command.`;
 
 const { values: opt, positionals } = parseArgs({
   allowPositionals: true,
@@ -145,7 +239,12 @@ async function latestId(): Promise<string> {
 }
 
 async function main() {
-  if (opt.help || !command) return console.log(USAGE);
+  if (!command || (command === 'help' && !rest[0])) return console.log(USAGE);
+  if (command === 'help' || opt.help) {
+    const topic = command === 'help' ? rest[0] : command;
+    if (!HELP[topic]) throw new Error(`Unknown command ${topic}.\n${USAGE}`);
+    return console.log(HELP[topic]);
+  }
   switch (command) {
     case 'daemon': {
       const d = await startDaemon({ relayUrl: opt.relay ?? process.env.BRIDGE_RELAY_URL, exit: () => void stop(RESTART_EXIT_CODE) });
