@@ -25,7 +25,11 @@ bin/claude-bridge status [job] [-w] | list | answer yes|no [job] | stop [job]
   branches, stash, or discard changes it didn't make. One job at a time, so jobs can't collide.
 - Permission questions wait for `answer yes|no`, or are asked in the terminal with `-w`. An answer
   given in the Claude app first wins, and the bridge drops the question.
-- A job's reply that ends with `QUESTION: ...` marks the job as asking.
+- A job's reply that ends with `QUESTION: ...` marks the job as asking. Jobs are told to ask that way for
+  anything they need from Alex (an action too, like unlocking something), because only events like a
+  question end the wait of voice Claude. `bridge-progress` refuses a note that looks like a request (it ends
+  with a question mark, says "please", or starts with "Alex,") and tells the job to end its turn with
+  `QUESTION:` instead.
 - A turn that Claude Code ends with an API error (logged out, usage limit, service error) fails the job
   with the reason, through the StopFailure hook, and closes its session, so the next message starts a new
   process that reads the login again. A turn that ends unreported fails the job too: Claude Code's
