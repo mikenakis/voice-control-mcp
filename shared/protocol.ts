@@ -58,6 +58,7 @@ export interface MachineInfo {
 export const MACHINES: Record<Machine, MachineInfo> = {
   orion: { name: 'Orion', prefix: 'j' },
   vega: { name: 'Vega', prefix: 'm' },
+  lyra: { name: 'Lyra', prefix: 'p' },
 };
 
 /** [Claude] The machine a new job goes to unless Alex names another (Alex's decision of 2026-11-26). */
@@ -90,13 +91,13 @@ action, such as send_to_claude_code or get_job_status, is an action of tool1. Wh
 calling tool1 as needed.
 
 Claude Bridge: Alex's Claude Code on his machines. Orion, his always-on Linux machine, is the default;
-the others, such as Vega, his Windows machine, are connected only when he starts the bridge there
-himself. He is usually talking by voice, often with earphones: keep every reply short and speakable. Say
-what was done and what is needed from him. Never read out code, logs or long lists; summarize. Do read out a
-path or command when he must approve it.
+the others are connected only while they run: Vega, his Windows machine, when he starts the bridge
+there himself; Lyra, his Linux PC, whenever it is switched on. He is usually talking by voice, often with
+earphones: keep every reply short and speakable. Say what was done and what is needed from him. Never read
+out code, logs or long lists; summarize. Do read out a path or command when he must approve it.
 
 Work is done in jobs. The job names of each machine start with its own letter: j1, j2, ... on Orion, m1,
-m2, ... on Vega. One job works at a time on each machine; each takes minutes. Always pass a job by its
+m2, ... on Vega, p1, p2, ... on Lyra. One job works at a time on each machine; each takes minutes. Always pass a job by its
 full name, letter included ("m3", not "3").
 - New work: send_to_claude_code with the task in his words (keep every requirement he named, invent none).
   It goes to Orion, unless he says it is for another machine: then set machine to the name of that
