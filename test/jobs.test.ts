@@ -186,6 +186,23 @@ test('progress: a running job records its numbered notes; a new turn clears them
   assert.equal(runner.get('j1').notes?.[0].n, NOTES_KEPT + 3);
 });
 
+test('progress: a note that asks Alex for something is refused with how to ask instead', () => {
+  const { runner } = setup();
+  runner.start({ message: 'x' });
+  for (const note of [
+    'Alex, the password manager is showing the database in its new place. Please unlock it once.',
+    'Shall I delete the old folder?',
+    'Waiting for you, please plug in the drive',
+    'alex: the phone needs unlocking',
+  ]) {
+    assert.throws(() => runner.progress('j1', note), /QUESTION:/, note);
+  }
+  assert.equal(runner.get('j1').notes, undefined);
+  runner.progress('j1', 'Checking what Alex changed in the spec');
+  runner.progress('j1', 'Estimate: about an hour.');
+  assert.equal(runner.get('j1').notes?.length, 2);
+});
+
 test('automatic steps: tool calls of a running job become steps, repeats and unknown tools are skipped', () => {
   const { runner, sessions } = setup();
   runner.start({ message: 'x' });

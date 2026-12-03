@@ -150,6 +150,14 @@ export function questionIn(reply: string): string | undefined {
 }
 
 /**
+ * [Claude] Tells whether a progress note seems to ask Alex for something: it ends with a question mark, says
+ * [Claude] "please", or addresses him by name ("Alex, ...").
+ */
+export function looksLikeRequest(note: string): boolean {
+  return /\?\W*$/.test(note) || /\bplease\b/i.test(note) || /^\W*alex\s*[,:!]/i.test(note);
+}
+
+/**
  * [Claude] Returns the id of the background task that a tool call started (PostToolUse), if it started one: a command
  * [Claude] run in the background, or a subagent run in the background.
  */
@@ -212,6 +220,7 @@ export function systemPrompt(job: Job): string {
     `Change files in Alex's home folder only with the Write, Edit, MultiEdit or NotebookEdit tools, never with shell commands (sed -i, mv, cp, redirections): before such a tool changes a home file the home config repository doesn't track yet, the bridge commits that file so its original is saved, and it can't see shell commands.`,
     `Keep your final reply short and plain: it is read aloud.`,
     `If you need a decision or information from Alex before you can go on, end your reply with a last line that starts with "QUESTION:" followed by the question.`,
+    `The same goes for anything else you need from him, such as unlocking something or plugging something in: end your turn with a QUESTION: line saying what to do and to tell you when it is done. Never ask him for anything in a progress note (bridge-progress) or in the middle of a turn: nobody is told about those, so the job would wait unnoticed.`,
   ].join(' ');
 }
 
@@ -535,6 +544,14 @@ export class JobRunner {
     const job = this.get(id);
     const text = note.replace(/\s+/g, ' ').trim();
     if (!text) throw new BridgeError('The progress note is empty.');
+    // [Claude] Refuse a note that asks Alex for something, because the wait of voice Claude ends only on events such
+    // [Claude] as a question, never on a progress note, so a request made in a note leaves the job waiting unnoticed.
+    // [Claude] The error tells the job how to ask instead.
+    if (looksLikeRequest(text)) {
+      throw new BridgeError(
+        'This progress note seems to ask Alex for something, but progress notes are never answered and nobody is told about them. To ask Alex for a decision, information or an action, end your turn with a last line that starts with "QUESTION:". If the note asks nothing, reword it as a plain statement of what you are doing.',
+      );
+    }
     if (!BUSY.has(job.status)) throw new BridgeError(`Job ${id} isn't running, so it can't report progress.`, 409);
     const now = Date.now();
     const n = (job.lastStep ?? 0) + 1;
