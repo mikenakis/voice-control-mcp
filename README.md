@@ -254,6 +254,23 @@ Setting it up on Vega (Claude Code there does this):
 6. Add the rule about `bridge-progress` to `~/.claude/CLAUDE.md` on Vega, as on Orion.
 7. Start `deploy/claude-bridge-vega.cmd`; `https://claude-bridge.example.com/health` then shows Vega online.
 
+### The daemon on Lyra
+
+Lyra (Ubuntu) runs the daemon like Orion, as the systemd user service `deploy/claude-bridge.service`, with
+lingering on, so it connects whenever Lyra is switched on. A drop-in,
+`~/.config/systemd/user/claude-bridge.service.d/machine.conf`, sets `BRIDGE_MACHINE=lyra`; its jobs are p1,
+p2, ... Set up from Orion over `ssh alex@lyra` on 2026-12-03:
+
+- Node.js 26 from NodeSource (the same apt source as on Orion) and Claude Code from the native installer.
+- Lyra has no GitHub credentials, so the repository is copied from Orion rather than cloned:
+  `rsync -a --exclude node_modules --exclude cloud/.dev.vars --exclude cloud/.wrangler ~/projects/claude-bridge/ alex@lyra:projects/claude-bridge/`,
+  then `ssh alex@lyra claude-bridge restart` (with the full path `~/projects/claude-bridge/bin/claude-bridge`).
+  The console part needs no npm packages on Linux.
+- The agent token, the ntfy topic, `~/.claude/settings.json` and `~/.claude/CLAUDE.md` are copied from Orion.
+- The home folder of Lyra is not a git repository, so the home guard leaves it alone.
+- Claude Code there must be logged in (`claude`, then `/login`) and must trust `~/jobs`, which needs Alex at
+  Lyra once.
+
 The tests run on Linux and Windows in GitHub Actions on every push (`.github/workflows/test.yml`).
 
 ## Speed
