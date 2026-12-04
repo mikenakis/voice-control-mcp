@@ -1,7 +1,7 @@
 // [Claude] Which machine a call of the hub goes to, and which machine a connecting daemon says it is. Pure, so that
 // [Claude] tests run in Node.
 
-import { DEFAULT_MACHINE, JOB_PREFIX_HEADER, MACHINE_HEADER, MACHINE_NAME_HEADER, type Machine, type MachineInfo, machineNamed, prefixOfJob, type ToolResult } from '../shared/protocol.ts';
+import { DEFAULT_MACHINE, JOB_PREFIX_HEADER, MACHINE_HEADER, MACHINE_NAME_HEADER, type Machine, type MachineInfo, machineNamed, machineOfRef, type ToolResult } from '../shared/protocol.ts';
 
 /** [Claude] Represents a machine as the hub knows it: what its daemon said in its headers when it connected. */
 export interface KnownMachine extends MachineInfo {
@@ -25,15 +25,14 @@ export function agentOf(header: (name: string) => string | null): KnownMachine |
 }
 
 /**
- * [Claude] Returns the machine a call goes to: the one whose letter starts the job or question it names, else the one
- * [Claude] a new job names, else the one that got the latest new job.
- * [Claude] `machineWithPrefix` returns the connected or last connected machine whose job names start with a letter.
+ * [Claude] Returns the machine a call goes to: the one that the reference of the question it answers names, else the
+ * [Claude] one it names, else Orion for new work (Alex's decision of 2026-11-26), else the one that got the latest
+ * [Claude] message.
  */
-export function routeOf(name: string, args: Record<string, unknown>, lastMachine: Machine | undefined, machineWithPrefix: (prefix: string) => Machine | undefined): Machine {
-  const prefix = prefixOfJob(name === 'answer' ? args.question : args.job);
-  const named = prefix ? machineWithPrefix(prefix) : undefined;
+export function routeOf(name: string, args: Record<string, unknown>, lastMachine: Machine | undefined): Machine {
+  const named = (name === 'answer' ? machineOfRef(args.ref) : undefined) ?? machineNamed(args.machine);
   if (named) return named;
-  if (name === 'send_to_claude_code' && !args.job) return String(args.machine ?? '').trim().toLowerCase() || DEFAULT_MACHINE;
+  if (name === 'send_to_claude_code' && args.new_work === true) return DEFAULT_MACHINE;
   return lastMachine ?? DEFAULT_MACHINE;
 }
 

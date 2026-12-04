@@ -6,7 +6,7 @@
 // [Claude]                    headers that describe the machine)
 // [Claude]   GET  /health     "ok", plus whether each machine is connected
 // [Claude] The hub holds one WebSocket per machine (Orion, Vega, any other) and forwards each tool call to the
-// [Claude] machine that has the job.
+// [Claude] machine it is for.
 // Hub and timeouts borrowed from GoldenGuts/voice-bridge-claude-code-oss (MIT), bridge/worker/index.ts.
 
 import { DurableObject } from 'cloudflare:workers';
@@ -45,9 +45,9 @@ const HARD_TIMEOUT_MS = MAX_WAIT_SECONDS * 1000 + 10_000;
 // [Claude] Cloudflare now and then resets the Durable Object Hub (j118 on 2026-11-25): the call in flight fails with
 // [Claude] "Network connection lost", and for about 15 s every new call fails with "internal error", until Orion
 // [Claude] reconnects.
-// [Claude] The job on Orion is not affected, so voice Claude only needs to ask again.
+// [Claude] The work on Orion is not affected, so voice Claude only needs to ask again.
 const HUB_RESTARTING: ToolResult = {
-  text: 'The Bridge is restarting. Try again in a few seconds; the job keeps running.',
+  text: 'The Bridge is restarting. Try again in a few seconds; the work on the machine keeps running.',
   isError: true,
 };
 
@@ -69,7 +69,7 @@ const mcpApi = {
     return handleMcpHttp(req, async (name, args) => {
       const t0 = Date.now();
       const late = new Promise<ToolResult>((resolve) =>
-        setTimeout(() => resolve({ text: "Claude Code didn't answer in time. Ask for the job's status before trying again.", isError: true }), HARD_TIMEOUT_MS),
+        setTimeout(() => resolve({ text: "Claude Code didn't answer in time. Ask for the status before trying again.", isError: true }), HARD_TIMEOUT_MS),
       );
       // [Claude] Answer every exception from the hub as a restart of the hub.
       // [Claude] callTool returns a timeout and an offline machine as results, so an exception comes only from the
@@ -281,14 +281,6 @@ export class Hub extends DurableObject<Env> {
     const agent = agentOf((h) => req.headers.get(h));
     if ('error' in agent) return new Response(agent.error, { status: 400 });
     const machines = await this.machines();
-    // [Claude] Refuse a daemon whose job letter is that of another connected machine, because the hub could not tell
-    // [Claude] their jobs apart.
-    // [Claude] A machine that is not connected gives its letter up, so that a letter can move to another machine.
-    const rival = Object.values(machines).find((m) => m.prefix === agent.prefix && m.machine !== agent.machine);
-    if (rival && this.agent(rival.machine)) {
-      return new Response(`The job letter "${agent.prefix}" is that of ${rival.name}, which is connected.`, { status: 409 });
-    }
-    if (rival) delete machines[rival.machine];
     // [Claude] Replace the old connection of the same machine with the new one, so that a restarted daemon is never
     // [Claude] locked out by its own stale connection; the other machines keep their own.
     for (const old of this.ctx.getWebSockets(agent.machine)) old.close(1012, 'replaced');
@@ -307,13 +299,11 @@ export class Hub extends DurableObject<Env> {
 
   async callTool(name: string, args: Record<string, unknown>): Promise<ToolResult> {
     if (name === 'anything_waiting') return this.anythingWaiting(args);
-    const machines = Object.values(await this.machines());
-    const withPrefix = (prefix: string) => machines.find((m) => m.prefix === prefix)?.machine;
-    const machine = routeOf(name, args, await this.ctx.storage.get<Machine>('lastMachine'), withPrefix);
+    const machine = routeOf(name, args, await this.ctx.storage.get<Machine>('lastMachine'));
     // [Claude] Leave out the machine, because the daemon has no use for it.
     const { machine: _, ...forwarded } = args;
     const result = await this.callOn(machine, name, forwarded);
-    if (name === 'send_to_claude_code' && !args.job && !result.isError) await this.ctx.storage.put('lastMachine', machine);
+    if (name === 'send_to_claude_code' && !result.isError) await this.ctx.storage.put('lastMachine', machine);
     return result;
   }
 
@@ -350,7 +340,7 @@ export class Hub extends DurableObject<Env> {
       this.pending.set(id, resolve);
       setTimeout(() => {
         if (this.pending.delete(id)) {
-          resolve({ text: `${spoken} didn't answer in time. The request may still have gone through: ask for the job's status before trying again.`, isError: true });
+          resolve({ text: `${spoken} didn't answer in time. The request may still have gone through: ask for the status before trying again.`, isError: true });
         }
       }, timeoutMs);
     });

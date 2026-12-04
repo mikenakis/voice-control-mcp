@@ -20,6 +20,9 @@ bin/claude-bridge status [job] [-w] | list | answer yes|no [job] | stop [job]
 
 - One job works at a time. Each job is an interactive `claude --remote-control` session, so it also
   shows in the Claude app, where it can be watched and answered too.
+- Only the latest job is kept (Alex's decision of 2026-12-04): starting a job deletes every other job, with its
+  events, settings and screen files, and the daemon keeps only the latest job when it starts. Job names stay
+  inside the bridge: voice Claude speaks only of the machine and its current work (see the cloud part).
 - No worktrees: a job works directly in the real folder, on the current branch, and git is the undo.
   A job records its repository, branch and starting commit, and is told not to rewrite history, switch
   branches, stash, or discard changes it didn't make. One job at a time, so jobs can't collide.
@@ -98,12 +101,20 @@ before claude.ai gives up on a tool call (about 270 s).
 
 The server offers two tools, `tool1` and `tool2` (since 2026-11-28; before that, one tool, `claude_code`),
 whose names, descriptions, parameters and server instructions never change, because the Claude app resets
-the "always allow" permission of a tool whenever its definition changes. Both definitions are the same
-except for the name. Each tool takes `action` and `parameters`. The actions of `tool1` are
-`send_to_claude_code`, `get_job_status`, `anything_waiting`, `answer` and `stop_job`; the only action of
-`tool2` is `wait_for_job`, the long wait (`ACTIONS` in `shared/protocol.ts`). The wait has a tool of its own
-because claude.ai runs one call of a tool at a time: while `wait_for_job` waits, voice Claude can still call
-`tool1`. Both tools also take `list_actions`, which returns the guidance for voice Claude
+the "always allow" permission of a tool whenever its definition changes. (They changed once, on 2026-12-04, to
+drop the word "jobs", in the wording of Alex.) Both definitions are the same except for the name. Each tool
+takes `action` and `parameters`. The actions of `tool1` are `send_to_claude_code`, `get_status`,
+`anything_waiting`, `answer` and `stop`; the only action of `tool2` is `wait_for_machine`, the long wait
+(`ACTIONS` in `shared/protocol.ts`). The wait has a tool of its own because claude.ai runs one call of a tool at
+a time: while `wait_for_machine` waits, voice Claude can still call `tool1`.
+
+Voice Claude never hears of jobs (Alex's decision of 2026-12-04): it sends things to a machine and hears back
+from it, and every reply speaks of the machine ("Orion finished. ..."). Each machine keeps only its current
+work, plus a warm session for a fast start. Voice Claude decides whether a message goes on with the current work
+or is new work (`new_work`), and asks Alex when unsure; new work replaces the current work, and a message for
+another folder than that of the current work is always new work.
+
+Both tools also take `list_actions`, which returns the guidance for voice Claude
 (`LISTING_PREAMBLE`) and every action with its tool and the JSON schema of its parameters. The Worker answers
 `list_actions` itself, and checks the parameters of every other call against the schema of its action
 (unknown ones are refused, and the error repeats the schema; an action called on the wrong tool is refused
@@ -113,8 +124,9 @@ between the tools freely; the tool definitions (`TOOLS`, `SERVER_INSTRUCTIONS`) 
 The tools are marked read-only (`readOnlyHint`), though three actions act,
 because the Claude app's voice mode asks for approval on every call to any other tool, despite
 "always allow"; the safeguards are the job permission rules and the yes or no questions on Orion.
-Since the app may retry a read-only call, `answer` is idempotent: every question a job asks gets a
-name like `j1.3`, an answer must name it, and one that doesn't match the current question is ignored.
+Since the app may retry a read-only call, `answer` is idempotent: every question gets a reference like
+`orion.kqfa` (the machine, then letters derived from the session and the count of questions; `questionRef` in
+`console/tools.ts`), an answer must name it, and one that doesn't match the current question is ignored.
 
 Sign-in (build step 4): `/mcp` takes OAuth 2.1 bearer tokens only (`@cloudflare/workers-oauth-provider`).
 The Worker is the authorization server for the Claude connector: a consent page, then GitHub sign-in,
@@ -203,16 +215,16 @@ keeps what it learns that way in its storage, and has no list of machines of its
 machine needs no change to the Worker: only a line in `MACHINES`, which only the daemons read.
 
 - A new connection of a machine replaces the old one, so that a restarted daemon is never locked out by its own
-  stale connection. A connection whose job letter is that of another connected machine is refused.
+  stale connection.
 - One shared token is a deliberate shortcut: a machine could claim the name of another. Separate tokens per machine
   were rejected because all the machines are Alex's, after a leak he would replace every token anyway, and a
   machine using the wrong name would be noticed quickly.
-- Jobs on Orion are named j1, j2, ...; on Vega m1, m2, ... (`JOB_PREFIX` in `console/machine.ts`), so a
-  job or question name tells the hub where to send a call (`routeOf` in `cloud/routing.ts`). A call without
-  one goes to the machine that got the latest new job.
-- `send_to_claude_code` goes to Orion unless `machine` names another machine (Alex's decision: another
-  machine only when he says so). `anything_waiting` asks every connected machine; with only Orion connected, its
-  answer is as before.
+- Jobs on Orion are named j1, j2, ...; on Vega m1, m2, ...; on Lyra p1, p2, ... (`JOB_PREFIX` in
+  `console/machine.ts`), but those names stay inside each machine.
+- The hub sends a call to the machine that the reference of the question names (for `answer`), else to the one
+  that `machine` names, else to Orion for new work (Alex's decision: another machine only when he says so),
+  else to the machine that got the latest message (`routeOf` in `cloud/routing.ts`). `anything_waiting` asks every
+  connected machine; with only Orion connected, its answer is as before.
 - Vega offline is normal: Alex starts the bridge there himself when he wants it.
 
 The token is made once, on Orion, with `bin/claude-bridge token`, and given to the Worker with
@@ -280,13 +292,13 @@ read-only job took 16 s, of which about 5 s was Claude Code starting, 2 s prepar
 8.5 s two model calls (Opus 5.5, medium effort). Voice Claude also heard late, up to 28 s after a job
 finished. Fixes:
 
-- `wait_for_job` waits up to 3.5 minutes (210 s) for the job to finish, fail, stop or need Alex
-  (`MAX_WAIT_SECONDS` in `shared/protocol.ts`), and voice Claude keeps one such wait going while a job works
-  (2026-11-25). It is the only action that waits: `get_job_status` answers at once (2026-11-28). A call that takes more than about 10 s goes on in the background while voice Claude talks.
+- `wait_for_machine` waits up to 3.5 minutes (210 s) for the machine to finish, fail, stop or need Alex
+  (`MAX_WAIT_SECONDS` in `shared/protocol.ts`), and voice Claude keeps one such wait going while a machine works
+  (2026-11-25). It is the only action that waits: `get_status` answers at once (2026-11-28). A call that takes more than about 10 s goes on in the background while voice Claude talks.
   claude.ai hangs up on a call of this connector after 240 s without a byte of the reply ("The connector's
   server isn't responding", job j118), so a 240 s wait always failed; 210 s leaves a margin. Progress steps don't end the wait, because a
   result arriving in the background can cut voice Claude off mid-sentence; voice Claude tells them when
-  Alex asks (`get_job_status`, with `after`). A wait that runs out answers "Nothing yet", without steps.
+  Alex asks (`get_status`, with `after`). A wait that runs out answers "Nothing yet", without steps.
   `send_to_claude_code` and `answer` answer at once.
 - A warm session: while nothing is busy (after 15 s of quiet), the daemon keeps one Claude Code
   session started in `~/jobs` for the next home-folder job, which types into it. `BRIDGE_WARM=0` turns

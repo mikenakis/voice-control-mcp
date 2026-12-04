@@ -14,5 +14,7 @@ function fromEnvironment(): Machine {
 export const MACHINE: Machine = fromEnvironment();
 /** [Claude] The name of this machine in a sentence: "Orion", "Vega". */
 export const MACHINE_NAME = MACHINES[MACHINE].name;
+/** [Claude] The name of this machine at the start of a sentence: "Orion", "Vega". */
+export const MACHINE_SUBJECT = MACHINE_NAME.charAt(0).toUpperCase() + MACHINE_NAME.slice(1);
 /** [Claude] The letter the names of the jobs of this machine start with. */
 export const JOB_PREFIX = MACHINES[MACHINE].prefix;

@@ -32,7 +32,7 @@ export interface ProgressStep {
 }
 
 export interface Job {
-  id: string; // "j1", "j2", ...: short enough to say
+  id: string; // [Claude] "j1", "j2", ...: only for the bridge itself, never told to voice Claude
   title: string; // first words of the first message
   folder: string; // the folder asked for
   cwd: string; // where Claude Code runs: the folder itself in a project repository, else ~/jobs
@@ -89,7 +89,8 @@ export class Store {
   }
 
   all(): Job[] {
-    return [...this.data.jobs].sort((a, b) => b.createdAt - a.createdAt);
+    // [Claude] Reverse before sorting, so that jobs created in the same millisecond come newest first.
+    return [...this.data.jobs].reverse().sort((a, b) => b.createdAt - a.createdAt);
   }
 
   get(id: string): Job | undefined {
@@ -101,6 +102,15 @@ export class Store {
     this.data.nextId++;
     this.data.jobs.push(job);
     this.save();
+  }
+
+  /** [Claude] Removes every job except the one with id `id`, and returns the removed jobs. */
+  keepOnly(id: string): Job[] {
+    const removed = this.data.jobs.filter((j) => j.id !== id);
+    if (!removed.length) return [];
+    this.data.jobs = this.data.jobs.filter((j) => j.id === id);
+    this.save();
+    return removed;
   }
 
   /** Apply a change to a job and save. */

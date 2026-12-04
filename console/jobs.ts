@@ -1,6 +1,8 @@
 // Jobs: one Claude Code session each, one working at a time. Starting a job closes the previous
 // job's live session; continuing a job types into its live session, or resumes it (--resume) when its
 // process is gone.
+// [Claude] Only the latest job is kept: starting a job deletes every other job (Alex's decision of 2026-12-04),
+// [Claude] because voice Claude speaks only of the current work of a machine, never of jobs.
 
 import fs from 'node:fs';
 import os from 'node:os';
@@ -9,7 +11,7 @@ import { randomUUID } from 'node:crypto';
 import { BridgeError } from './errors.ts';
 import { prepareWorkplace, realPath, resolveFolder } from './folders.ts';
 import { START_TIMEOUT_MS, type HookCommand, type HookEvent, type PermissionRules, type SessionFactory, type SessionHandle } from './session.ts';
-import { MACHINE_NAME } from './machine.ts';
+import { MACHINE_NAME, MACHINE_SUBJECT } from './machine.ts';
 import type { Notifier } from './notify.ts';
 import type { Job, ProgressStep, Store } from './store.ts';
 
@@ -214,7 +216,8 @@ export function systemPrompt(job: Job): string {
     ? `It is in the git repository ${job.repo}${job.branch ? `, on branch ${job.branch}` : ''}. You work directly there, on the current branch: git is how Alex undoes a job, so leave your changes visible to git. Don't rewrite history, switch branches, stash, or discard changes you didn't make.`
     : `It is not in a git repository, so your changes there can't be undone: be careful with deletes and overwrites.`;
   return [
-    `You are job ${job.id}, run by Claude Bridge for Alex, who talks to you by voice from his phone.`,
+    `You are run by Claude Bridge for Alex, who talks to you by voice from his phone.`,
+    `Alex hears your replies read aloud and doesn't want to hear about jobs: never mention jobs, job names or job numbers in your replies.`,
     `Your working folder is ${where}. Use absolute paths under it for every file you create or change; don't guess paths from session or folder names.`,
     git,
     `Change files in Alex's home folder only with the Write, Edit, MultiEdit or NotebookEdit tools, never with shell commands (sed -i, mv, cp, redirections): before such a tool changes a home file the home config repository doesn't track yet, the bridge commits that file so its original is saved, and it can't see shell commands.`,
@@ -243,9 +246,11 @@ export class JobRunner {
     // [Claude] Fail it through update, so that Alex is told, because every failed job must reach him.
     for (const j of o.store.all()) {
       if (BUSY.has(j.status)) {
-        this.update(j, { status: 'failed', permission: undefined, error: 'The bridge restarted during this turn. Send a message to continue the job.' });
+        this.update(j, { status: 'failed', permission: undefined, error: 'The bridge restarted during this turn. Send the message again to carry on.' });
       }
     }
+    const latest = o.store.all()[0];
+    if (latest) this.forgetAllBut(latest);
     for (const j of o.store.all()) {
       if (j.status === 'held') this.runHeld(j);
     }
@@ -268,13 +273,13 @@ export class JobRunner {
     const reply = (job.lastReply ?? '').trim();
     switch (job.status) {
       case 'done':
-        return this.o.notify({ title: `${job.id} finished`, message: reply || job.title, priority: 3 });
+        return this.o.notify({ title: `${MACHINE_SUBJECT} finished`, message: reply || job.title, priority: 3 });
       case 'question':
-        return this.o.notify({ title: `${job.id} asks you something`, message: questionIn(reply) ?? reply, priority: 4 });
+        return this.o.notify({ title: `${MACHINE_SUBJECT} asks you something`, message: questionIn(reply) ?? reply, priority: 4 });
       case 'permission':
-        return this.o.notify({ title: `${job.id} needs a yes or no`, message: `It wants to ${job.permission?.summary ?? 'do something'}.`, priority: 4 });
+        return this.o.notify({ title: `${MACHINE_SUBJECT} needs a yes or no`, message: `It wants to ${job.permission?.summary ?? 'do something'}.`, priority: 4 });
       case 'failed':
-        return this.o.notify({ title: `${job.id} failed`, message: job.error ?? job.title, priority: 4 });
+        return this.o.notify({ title: `${MACHINE_SUBJECT} failed`, message: job.error ?? job.title, priority: 4 });
     }
   }
 
@@ -292,7 +297,7 @@ export class JobRunner {
       this.stuckAlerted.set(job.id, since);
       const step = latestStep(job);
       const note = step ? ` Latest step: ${step.note}` : '';
-      this.o.notify?.({ title: `${job.id} looks stuck`, message: `No activity for ${Math.floor((now - since) / 60_000)} minutes on: ${job.title}.${note}`, priority: 4 });
+      this.o.notify?.({ title: `${MACHINE_SUBJECT} looks stuck`, message: `No activity for ${Math.floor((now - since) / 60_000)} minutes on: ${job.title}.${note}`, priority: 4 });
     }
   }
 
@@ -324,8 +329,13 @@ export class JobRunner {
   private refuseIfBusy() {
     const b = this.busy() ?? this.held();
     if (b) {
-      const what = b.status === 'permission' ? `waiting for a yes or no (${b.permission?.summary})` : b.status === 'held' ? 'held until the bridge has restarted' : 'still working';
-      throw new BridgeError(`Job ${b.id} is ${what}. One job at a time.`, 409);
+      const what =
+        b.status === 'permission'
+          ? `waiting for a yes or no (it wants to ${b.permission?.summary})`
+          : b.status === 'held'
+            ? `holding "${b.title}" until the bridge has restarted`
+            : `still busy with: ${b.title}`;
+      throw new BridgeError(`${MACHINE_SUBJECT} is ${what}. It does one thing at a time: wait for it, or stop it first.`, 409);
     }
   }
 
@@ -360,6 +370,7 @@ export class JobRunner {
       const now = Date.now();
       Object.assign(warm.job, place, { title, status: 'working', createdAt: now, updatedAt: now });
       this.o.store.add(warm.job);
+      this.forgetAllBut(warm.job);
       if (this.live?.handle.alive) this.live.handle.close();
       this.live = { jobId: id, handle: warm.handle };
       warm.handle.type(message);
@@ -380,8 +391,33 @@ export class JobRunner {
       updatedAt: now,
     };
     this.o.store.add(job);
+    this.forgetAllBut(job);
     if (!this.onIdle) this.spawn(job, message, false);
     return job;
+  }
+
+  /** [Claude] Returns the current job: the only one kept, unless no job has started yet. */
+  current(): Job | undefined {
+    return this.o.store.all()[0];
+  }
+
+  /**
+   * [Claude] Deletes every job except `keep`, with its events, settings and screen files.
+   * [Claude] A file still open in a session that is exiting may refuse deletion on Windows; it is left behind then.
+   */
+  private forgetAllBut(keep: Job) {
+    for (const old of this.o.store.keepOnly(keep.id)) {
+      this.stuckAlerted.delete(old.id);
+      this.submitted.delete(old.id);
+      const events = path.join(this.o.eventsDir, `${old.id}.jsonl`);
+      for (const file of [events, events.replace(/\.jsonl$/, '.settings.json'), path.join(this.o.screensDir, `${old.id}.log`)]) {
+        try {
+          fs.rmSync(file, { force: true });
+        } catch {
+          // [Claude] Leave the file, because a leftover file harms nothing.
+        }
+      }
+    }
   }
 
   send(id: string, message: string): Job {
@@ -736,7 +772,7 @@ export class JobRunner {
   private notUnderstood(job: Job, what: string, handle: SessionHandle) {
     const error = `Claude Code sent something the bridge doesn't understand: ${what}. A Claude Code update may have changed it. Send the message again.`;
     if (BUSY.has(job.status)) return this.fail(job, error, handle);
-    this.o.notify?.({ title: `${job.id}: Claude Code sent something unknown`, message: error, priority: 4 });
+    this.o.notify?.({ title: `${MACHINE_SUBJECT}: Claude Code sent something unknown`, message: error, priority: 4 });
   }
 
   /** [Claude] Called with a line of the events file of a job that isn't one JSON object. */

@@ -1,18 +1,16 @@
-// [Claude] The actions of the MCP tool (shared/protocol.ts), run on Orion against the job runner. Every reply is a few
-// short plain sentences, because voice Claude reads it aloud.
+// [Claude] The actions of the MCP tool (shared/protocol.ts), run on the machine against the job runner.
+// [Claude] Every reply is a few short plain sentences, because voice Claude reads it aloud.
+// [Claude] Replies speak only of the machine and its current work, never of jobs (Alex's decision of 2026-12-04):
+// [Claude] the runner keeps only the current job, so the machine alone says what is meant.
 
 import { type ToolResult, toolWaitSeconds, WAIT_ACTION } from '../shared/protocol.ts';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { BridgeError } from './errors.ts';
+import { resolveFolder } from './folders.ts';
 import { type JobRunner, latestStep, questionIn } from './jobs.ts';
-import { JOB_PREFIX } from './machine.ts';
+import { MACHINE, MACHINE_NAME, MACHINE_SUBJECT } from './machine.ts';
 import type { Job, ProgressStep } from './store.ts';
-
-/** [Claude] "3", "j3", "J3", "job 3" → "j3" ("m3" for `prefix` "m"); a letter given is kept ("m3" stays "m3"). */
-export function jobId(raw: unknown, prefix = JOB_PREFIX): string | undefined {
-  const m = String(raw ?? '').trim().match(/^(?:job\s*)?([a-z])?\s*(\d+)$/i);
-  return m ? `${m[1]?.toLowerCase() ?? prefix}${m[2]}` : raw ? String(raw).trim() : undefined;
-}
 
 /** [Claude] A folder as Alex hears it: "your home folder", a path under home starting with "~/", or the full path. */
 export function where(job: Job, home: string): string {
@@ -22,15 +20,18 @@ export function where(job: Job, home: string): string {
   return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? `~/${rel.split(path.sep).join('/')}` : folder;
 }
 
-/** The name of the question a job is waiting on, like "j1.3", which `answer` must quote; else undefined. */
-export function questionId(job: Job): string | undefined {
-  return job.status === 'permission' || job.status === 'question' ? `${job.id}.${job.asks ?? 0}` : undefined;
-}
-
-/** [Claude] "j1.3", "1.3", "J1 .3" → "j1.3" ("m1.3" for `prefix` "m"). */
-function normalQuestionId(raw: unknown, prefix = JOB_PREFIX): string | undefined {
-  const m = String(raw ?? '').trim().match(/^([a-z])?\s*(\d+)\s*\.\s*(\d+)$/i);
-  return m ? `${m[1]?.toLowerCase() ?? prefix}${m[2]}.${m[3]}` : undefined;
+/**
+ * [Claude] Returns the reference of the question the job is waiting on, like "orion.kqfa", which `answer` must quote, or
+ * [Claude] undefined when it waits on none.
+ * [Claude] The part before the dot names the machine, so that the hub routes the answer there.
+ * [Claude] The letters after it are derived from the session and the count of questions, so that each question gets
+ * [Claude] its own reference, and nothing in it sounds like the name or number of a job.
+ */
+export function questionRef(job: Job, machine = MACHINE): string | undefined {
+  if (job.status !== 'permission' && job.status !== 'question') return undefined;
+  const digest = createHash('sha256').update(`${job.sessionId}:${job.asks ?? 0}`).digest();
+  const letters = Array.from(digest.subarray(0, 4), (b) => String.fromCharCode(97 + (b % 26))).join('');
+  return `${machine}.${letters}`;
 }
 
 /** [Claude] A length of time as voice Claude says it: "less than a minute", "3 minutes", "1 hour and 5 minutes". */
@@ -97,31 +98,34 @@ export function activity(job: Job, now: number, after?: number): string {
   return `${spokenSteps(job, after)} Last activity ${spokenDuration(now - since)} ago.${heardMarker(job)}`;
 }
 
-/** One job, spoken; for a working job, only the steps after step `after` (default: only the latest step). */
+/**
+ * [Claude] The current work of the machine, spoken; when working, only the steps after step `after` (default: only the
+ * [Claude] latest step).
+ */
 export function describe(job: Job, now = Date.now(), after?: number): string {
   switch (job.status) {
     case 'working':
-      return `${job.id} is working on: ${job.title}.${activity(job, now, after)}`;
+      return `${MACHINE_SUBJECT} is working on: ${job.title}.${activity(job, now, after)}`;
     case 'permission':
-      return `${job.id} is waiting for a yes or no. It wants to ${job.permission?.summary ?? 'do something'}. (Question ${questionId(job)}.)`;
+      return `${MACHINE_SUBJECT} is waiting for a yes or no. It wants to ${job.permission?.summary ?? 'do something'}. (Ref ${questionRef(job)}.)`;
     case 'question': {
       // [Claude] Say the text above the question line too, because a job explains its question there (j89.3 and j89.4
       // [Claude] on 2026-11-23 reached Alex as the bare question).
       const reply = (job.lastReply ?? '').trim();
       const question = questionIn(reply);
-      if (question === undefined) return `${job.id} asked: ${reply} (Question ${questionId(job)}.)`;
+      if (question === undefined) return `${MACHINE_SUBJECT} asked: ${reply} (Ref ${questionRef(job)}.)`;
       const explanation = reply.slice(0, reply.lastIndexOf('\n') + 1).trim();
-      const asked = `asked: ${question} (Question ${questionId(job)}.)`;
-      return explanation ? `${job.id} wrote: ${explanation}\n\nThen it ${asked}` : `${job.id} ${asked}`;
+      const asked = `asked: ${question} (Ref ${questionRef(job)}.)`;
+      return explanation ? `${MACHINE_SUBJECT} wrote: ${explanation}\n\nThen it ${asked}` : `${MACHINE_SUBJECT} ${asked}`;
     }
     case 'done':
-      return `${job.id} finished. ${job.lastReply ?? ''}`.trim();
+      return `${MACHINE_SUBJECT} finished. ${job.lastReply ?? ''}`.trim();
     case 'failed':
-      return `${job.id} failed. ${job.error ?? ''}`.trim();
+      return `${MACHINE_SUBJECT} failed. ${job.error ?? ''}`.trim();
     case 'stopped':
-      return `${job.id} was stopped.`;
+      return `${MACHINE_SUBJECT} was stopped.`;
     case 'held':
-      return `${job.id} is held while the bridge restarts to apply an update. It starts by itself as soon as the bridge is back, in a few seconds.`;
+      return `${MACHINE_SUBJECT} holds this until the bridge has restarted to apply an update. It starts by itself as soon as the bridge is back, in a few seconds.`;
   }
 }
 
@@ -155,51 +159,53 @@ export async function runTool(runner: JobRunner, name: string, args: Record<stri
   }
 }
 
+const NOTHING_SENT = `Nothing has been sent to ${MACHINE_NAME} yet.`;
+
 async function run(runner: JobRunner, name: string, args: Record<string, unknown>, waits: typeof toolWaitSeconds): Promise<ToolResult> {
-  const latest = () => runner.list()[0];
-  const pick = (raw: unknown): Job => {
-    const id = jobId(raw);
-    if (id) return runner.get(id);
-    const j = latest();
-    if (!j) throw new BridgeError('There are no jobs yet.');
-    return j;
+  const current = (): Job => {
+    const job = runner.current();
+    if (!job) throw new BridgeError(NOTHING_SENT);
+    return job;
   };
 
   switch (name) {
     case 'send_to_claude_code': {
       const message = String(args.message ?? '');
       const wait = waits(name, args);
-      if (args.job) {
-        const id = jobId(args.job)!;
-        const before = runner.get(id).lastStep ?? 0;
-        const sent = runner.send(id, message);
+      const folder = args.folder ? String(args.folder) : undefined;
+      const latest = runner.current();
+      // [Claude] Start new work in another folder than that of the current work, because Claude Code fixes the folder
+      // [Claude] of a session when it starts.
+      const fresh = args.new_work === true || !latest || (folder !== undefined && resolveFolder(folder, runner.home) !== latest.folder);
+      if (!fresh) {
+        const before = latest.lastStep ?? 0;
+        const sent = runner.send(latest.id, message);
         const job = await settle(runner, sent.id, wait);
-        return { text: job.status === 'working' ? `Sent to ${job.id}. It's working on it.${spokenSteps(job, before)}${heardMarker(job)}` : describe(job) };
+        return { text: job.status === 'working' ? `Sent to ${MACHINE_NAME}. It's working on it.${spokenSteps(job, before)}${heardMarker(job)}` : describe(job) };
       }
-      const started = runner.start({ message, folder: args.folder ? String(args.folder) : undefined });
+      const started = runner.start({ message, folder });
       const job = await settle(runner, started.id, wait);
-      return { text: job.status === 'working' ? `Started ${job.id} in ${where(job, runner.home)}. It's still working.${spokenSteps(job, 0)}${heardMarker(job)}` : describe(job) };
+      return { text: job.status === 'working' ? `Sent to ${MACHINE_NAME} as new work, in ${where(job, runner.home)}. It's working on it.${spokenSteps(job, 0)}${heardMarker(job)}` : describe(job) };
     }
 
     case WAIT_ACTION: {
-      const job = await settle(runner, pick(args.job).id, waits(name, args));
+      const job = await settle(runner, current().id, waits(name, args));
       // [Claude] Leave the steps and the "(Heard up to step N.)" marker out of a wait that ran out, because voice
       // [Claude] Claude starts the next wait without a word to Alex, so the steps must still be new when he asks.
-      if (job.status === 'working') return { text: `Nothing yet: ${job.id} is still working. Call ${WAIT_ACTION} again to keep waiting.` };
+      if (job.status === 'working') return { text: `Nothing yet: ${MACHINE_NAME} is still working. Call ${WAIT_ACTION} again to keep waiting.` };
       return { text: describe(job) };
     }
 
-    case 'get_job_status':
-      return { text: describe(pick(args.job), Date.now(), stepNumber(args.after)) };
+    case 'get_status':
+      return { text: describe(current(), Date.now(), stepNumber(args.after)) };
 
     case 'anything_waiting': {
       const notices = runner.takeNotices().join(' ');
       const say = (text: string) => ({ text: notices ? `${notices} ${text}` : text });
-      const job = latest();
-      if (!job) return say('Nothing needs you. There are no jobs yet.');
+      const job = runner.current();
+      if (!job) return say(`Nothing needs you. ${NOTHING_SENT}`);
       if (job.status === 'permission' || job.status === 'question' || job.status === 'failed') return say(describe(job));
-      if (job.status === 'working') return say(`Nothing needs you right now. ${describe(job)}`);
-      return say(`Nothing needs you. The last job: ${describe(job)}`);
+      return say(`Nothing needs you right now. ${describe(job)}`);
     }
 
     case 'answer': {
@@ -207,41 +213,38 @@ async function run(runner: JobRunner, name: string, args: Record<string, unknown
       // answers, and one that doesn't match the job's current question is ignored.
       const answer = String(args.answer ?? '').trim();
       if (!answer) throw new BridgeError('The answer is empty.');
-      const asked = normalQuestionId(args.question);
-      if (!asked) throw new BridgeError(`Say which question this answers: its name, like ${JOB_PREFIX}1.3, as the job status gave it.`);
-      const job = runner.get(asked.slice(0, asked.indexOf('.')));
-      if (questionId(job) !== asked) return { text: `Ignored: question ${asked} is already answered or no longer asked. ${describe(job)}` };
+      const asked = String(args.ref ?? '').replace(/\s+/g, '').toLowerCase();
+      if (!asked) throw new BridgeError(`Say which question this answers: its reference, like ${MACHINE}.abcd, as the status gave it.`);
+      const job = current();
+      if (questionRef(job) !== asked) return { text: `Ignored: that question is already answered or no longer asked. ${describe(job)}` };
       if (job.status === 'permission') {
         const decision = YES.test(answer) ? 'yes' : NO.test(answer) ? 'no' : undefined;
-        if (!decision) return { text: `${job.id} needs a plain yes or no. It wants to ${job.permission?.summary}. (Question ${asked}.)`, isError: true };
+        if (!decision) return { text: `${MACHINE_SUBJECT} needs a plain yes or no. It wants to ${job.permission?.summary}. (Ref ${asked}.)`, isError: true };
         const before = job.lastStep ?? 0;
         runner.answer(decision, job.id);
         const after = await settle(runner, job.id, waits(name, args));
-        const told = decision === 'yes' ? `Told ${job.id} yes.` : `Told ${job.id} no.`;
+        const told = `Told ${MACHINE_NAME} ${decision}.`;
         const carrying = `${told} ${decision === 'yes' ? "It's carrying on." : "It won't do that."}${spokenSteps(after, before)}${heardMarker(after)}`;
         return { text: after.status === 'working' ? carrying : `${told} ${describe(after)}` };
       }
-      if (job.status === 'question') {
-        const before = job.lastStep ?? 0;
-        runner.send(job.id, answer);
-        const after = await settle(runner, job.id, waits(name, args));
-        return { text: after.status === 'working' ? `Sent your answer to ${job.id}. It's working on it.${spokenSteps(after, before)}${heardMarker(after)}` : describe(after) };
-      }
-      return { text: `Ignored: ${job.id} isn't waiting for an answer. ${describe(job)}` };
+      const before = job.lastStep ?? 0;
+      runner.send(job.id, answer);
+      const after = await settle(runner, job.id, waits(name, args));
+      return { text: after.status === 'working' ? `Sent your answer to ${MACHINE_NAME}. It's working on it.${spokenSteps(after, before)}${heardMarker(after)}` : describe(after) };
     }
 
-    case 'stop_job': {
+    case 'stop': {
       // Idempotent like answer, because the app may send the same call again.
-      const id = jobId(args.job);
-      const job = id ? runner.get(id) : (runner.busy() ?? runner.held());
-      if (!job) return { text: 'No job is running, so there is nothing to stop.' };
-      if (job.status === 'stopped') return { text: `${job.id} is already stopped.` };
-      if (job.status !== 'working' && job.status !== 'permission' && job.status !== 'held') return { text: `${job.id} isn't running, so there is nothing to stop. ${describe(job)}` };
+      const job = runner.current();
+      if (job?.status === 'stopped') return { text: `${MACHINE_SUBJECT} is already stopped.` };
+      if (!job || (job.status !== 'working' && job.status !== 'permission' && job.status !== 'held')) {
+        return { text: `${MACHINE_SUBJECT} isn't working on anything, so there is nothing to stop.` };
+      }
       runner.stop(job.id);
-      return { text: `Stopped ${job.id}. New jobs can start now, and ${job.id} can be continued with a new message.` };
+      return { text: `Stopped ${MACHINE_NAME}. It can take new work now, or carry on with this work when you send it more.` };
     }
 
     default:
-      return { text: `Unknown tool ${name}.`, isError: true };
+      return { text: `Unknown action ${name}.`, isError: true };
   }
 }
