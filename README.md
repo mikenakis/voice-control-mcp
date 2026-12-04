@@ -95,8 +95,8 @@ Jobs are still told to change home files with the edit tools.
 
 ## Cloud part (build steps 3 to 5)
 
-A Cloudflare Worker (`cloud/`) with one Durable Object, the hub. Voice Claude calls the MCP endpoint
-`/mcp`; the hub forwards each call over the daemon's outbound WebSocket (`/agent`) and answers well
+A Cloudflare Worker (`cloud/`) with one Durable Object, the relay. Voice Claude calls the MCP endpoint
+`/mcp`; the relay forwards each call over the daemon's outbound WebSocket (`/agent`) and answers well
 before claude.ai gives up on a tool call (about 270 s).
 
 The server offers two tools, `tool1` and `tool2` (since 2026-11-28; before that, one tool, `claude_code`),
@@ -177,7 +177,7 @@ Secrets on the Worker: `AGENT_TOKEN` (shared by all the machines, and kept in a 
 
 The daemon runs as a systemd user service, `deploy/claude-bridge.service` (linked from the repo, so it
 is versioned with the code), with lingering on, so it starts at boot without a login and restarts 5 s
-after a crash. It connects to the hub on its own (`BRIDGE_RELAY_URL` in the unit).
+after a crash. It connects to the relay on its own (`BRIDGE_RELAY_URL` in the unit).
 
 ```sh
 systemctl --user link ~/projects/claude-bridge/deploy/claude-bridge.service   # once
@@ -194,11 +194,11 @@ changes the bridge ends with `claude-bridge restart`, which waits for the turn o
 - The daemon exits only once no job is working or waiting for a yes or no.
 - Meanwhile it holds a new job or a message to a job instead of running it: the job gets the status `held`, is kept
   in `jobs.json`, and the next daemon runs it as it starts. A held job can be stopped.
-- The daemon closes its connection to the hub with the code `RESTART_CLOSE_CODE` (`shared/protocol.ts`), and the hub
+- The daemon closes its connection to the relay with the code `RESTART_CLOSE_CODE` (`shared/protocol.ts`), and the relay
   holds calls for that machine until its daemon connects again, up to `RESTART_HOLD_SECONDS`, instead of answering
   that the machine is not connected.
 - `systemctl --user restart claude-bridge` (or `systemctl --user stop`) stays the way to restart at once, for
-  example when a job hangs: it cuts off a running turn, and the hub answers calls at once that the machine is not
+  example when a job hangs: it cuts off a running turn, and the relay answers calls at once that the machine is not
   connected.
 
 When Claude Code's version changes (checked at start and hourly, kept in `~/.claude-bridge/claude-version`),
@@ -207,10 +207,10 @@ screen text, hooks and flags, so an update is the first suspect when jobs act od
 
 ## Several machines: Orion, Vega and others
 
-The hub holds one daemon connection per machine. All the daemons show the same agent token (`AGENT_TOKEN`), which
+The relay holds one daemon connection per machine. All the daemons show the same agent token (`AGENT_TOKEN`), which
 says only that its holder may talk to the Worker (Alex's decision of 2026-11-28). A daemon describes its machine
 in the headers it connects with, from `BRIDGE_MACHINE` (default `orion`) and `MACHINES` in `shared/protocol.ts`:
-`X-Bridge-Machine` (`vega`), `X-Bridge-Job-Prefix` (`m`) and `X-Bridge-Machine-Name` (`Vega`). The hub
+`X-Bridge-Machine` (`vega`), `X-Bridge-Job-Prefix` (`m`) and `X-Bridge-Machine-Name` (`Vega`). The relay
 keeps what it learns that way in its storage, and has no list of machines of its own, so adding or removing a
 machine needs no change to the Worker: only a line in `MACHINES`, which only the daemons read.
 
@@ -221,7 +221,7 @@ machine needs no change to the Worker: only a line in `MACHINES`, which only the
   machine using the wrong name would be noticed quickly.
 - Jobs on Orion are named j1, j2, ...; on Vega m1, m2, ...; on Lyra p1, p2, ... (`JOB_PREFIX` in
   `console/machine.ts`), but those names stay inside each machine.
-- The hub sends a call to the machine that the reference of the question names (for `answer`), else to the one
+- The relay sends a call to the machine that the reference of the question names (for `answer`), else to the one
   that `machine` names, else to Orion for new work (Alex's decision: another machine only when he says so),
   else to the machine that got the latest message (`routeOf` in `cloud/routing.ts`). `anything_waiting` asks every
   connected machine; with only Orion connected, its answer is as before.

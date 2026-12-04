@@ -1,25 +1,26 @@
 // [Claude] What both halves agree on: the MCP tools voice Claude sees and their actions, and the messages between the
-// cloud hub and the console part over one WebSocket. Pure TypeScript, no imports: the Worker and Node both load it.
+// cloud relay and the console part over one WebSocket. Pure TypeScript, no imports: the Worker and Node both load it.
 // Shape borrowed from GoldenGuts/voice-bridge-claude-code-oss (MIT), bridge/shared/tools.ts.
 
 /**
  * [Claude] Is the length of the wait of wait_for_machine.
  * [Claude] claude.ai hangs up on a call of this connector after 240 s while no byte of the response has arrived
- * [Claude] ("The connector's server isn't responding", j118 on 2026-11-25), and the hub sends its one JSON reply
+ * [Claude] ("The connector's server isn't responding", j118 on 2026-11-25), and the relay sends its one JSON reply
  * [Claude] only at the end.
  * [Claude] The wait therefore ends with a margin of 30 s before that.
  */
 export const MAX_WAIT_SECONDS = 210;
 
 /**
- * [Claude] Is the WebSocket close code with which a daemon ends its connection to the hub when it exits for a restart.
- * [Claude] The hub holds the calls for that machine until the daemon is back (up to RESTART_HOLD_SECONDS), instead of
+ * [Claude] Is the WebSocket close code with which a daemon ends its connection to the relay when it exits for a
+ * [Claude] restart.
+ * [Claude] The relay holds the calls for that machine until the daemon is back (up to RESTART_HOLD_SECONDS), instead of
  * [Claude] answering that the machine is not connected.
  */
 export const RESTART_CLOSE_CODE = 4012;
 
 /**
- * [Claude] Is how long after a restart of a daemon the hub holds the calls for its machine.
+ * [Claude] Is how long after a restart of a daemon the relay holds the calls for its machine.
  * [Claude] systemd starts the daemon on Orion again 5 s after it exits, and the daemon connects within a few seconds
  * [Claude] more.
  */
@@ -29,7 +30,8 @@ export const RESTART_HOLD_SECONDS = 60;
 export const WAIT_ACTION = 'wait_for_machine';
 
 /**
- * [Claude] How long a call of an action may wait on the machine before answering (the hub's timeout adds a margin).
+ * [Claude] How long a call of an action may wait on the machine before answering (the timeout of the relay adds a
+ * [Claude] margin).
  * [Claude] Only wait_for_machine waits, so that every action of `tool1`, get_status included, answers at once.
  */
 export function toolWaitSeconds(name: string, _args: Record<string, unknown>): number {
@@ -40,7 +42,7 @@ export const LISTING_ACTION = 'list_actions';
 
 /**
  * [Claude] Names a machine that runs a bridge daemon: a lowercase word, like "orion" or "vega".
- * [Claude] The hub has no list of machines: it learns each one from the headers its daemon connects with.
+ * [Claude] The relay has no list of machines: it learns each one from the headers its daemon connects with.
  */
 export type Machine = string;
 
@@ -54,7 +56,7 @@ export interface MachineInfo {
 }
 
 /**
- * [Claude] Describes each machine that runs a daemon, for the daemon to tell the hub when it connects.
+ * [Claude] Describes each machine that runs a daemon, for the daemon to tell the relay when it connects.
  * [Claude] Only the daemons read this table, so adding a machine to it needs no deploy of the Worker.
  */
 export const MACHINES: Record<Machine, MachineInfo> = {
@@ -126,7 +128,7 @@ machine works on one thing at a time, keeps only its current work, and takes min
 - At the start of a call, or when he asks whether anything needs him: anything_waiting.
 - A machine waiting for a yes or no on an action (a permission question): say what is about to happen in as
   few words as possible, at most eight, naming what it affects, then "please confirm". Examples: "Delete
-  the build folder, please confirm." "Push the commits to GitHub, please confirm."
+  the build folder, please confirm." "Push the commits to GitRelay, please confirm."
   Send yes only if his reply clearly names that action, in the same or similar words ("delete the build
   folder", "yes, delete it", "go ahead and delete the folder"). A bare "yes", "okay", "sure", "aha" or the
   like does not count: say the summary and "please confirm" again. If he declines, send no. If he asks
@@ -354,16 +356,16 @@ export interface ToolResult {
   isError?: boolean;
 }
 
-// Messages between the hub (Worker) and the console part (daemon) over one WebSocket.
-// The daemon sends "ping" as plain text every 30 s; the hub answers "pong" without waking up.
-export type HubToAgent = { type: 'call'; id: string; tool: string; args: Record<string, unknown> };
-export type AgentToHub = { type: 'hello'; version: string; host: string } | ({ type: 'result'; id: string } & ToolResult);
+// Messages between the relay (Worker) and the console part (daemon) over one WebSocket.
+// The daemon sends "ping" as plain text every 30 s; the relay answers "pong" without waking up.
+export type RelayToAgent = { type: 'call'; id: string; tool: string; args: Record<string, unknown> };
+export type AgentToRelay = { type: 'hello'; version: string; host: string } | ({ type: 'result'; id: string } & ToolResult);
 
 /**
- * [Claude] Are the request headers in which a daemon describes its machine when it connects to the hub: the machine
+ * [Claude] Are the request headers in which a daemon describes its machine when it connects to the relay: the machine
  * [Claude] ("orion"), the letter of its job names ("j"), and how voice Claude names it ("Orion", URI-encoded).
- * [Claude] All the daemons show the hub the same agent token, so these headers are all that tells the machines apart,
- * [Claude] and the hub routes calls by them.
+ * [Claude] All the daemons show the relay the same agent token, so these headers are all that tells the machines apart,
+ * [Claude] and the relay routes calls by them.
  */
 export const MACHINE_HEADER = 'X-Bridge-Machine';
 export const JOB_PREFIX_HEADER = 'X-Bridge-Job-Prefix';

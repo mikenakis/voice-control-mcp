@@ -48,7 +48,7 @@ export function socketPath(stateDir: string, platform = process.platform): strin
 }
 
 /**
- * [Claude] Returns the secret the daemon shows the cloud hub (AGENT_TOKEN there), which is the same on every machine.
+ * [Claude] Returns the secret the daemon shows the cloud relay (AGENT_TOKEN there), which is the same on every machine.
  * [Claude] With `create`, a missing one is made, owner-only; that is done on one machine, and the others get the token
  * [Claude] with `setAgentToken`.
  */
@@ -317,7 +317,7 @@ export async function startDaemon(
   const versionTimer = setInterval(checkClaude, 3600_000);
   versionTimer.unref();
 
-  // The link to the cloud hub (build step 3), when a relay URL is given.
+  // The link to the cloud relay (build step 3), when a relay URL is given.
   let relay: Relay | undefined;
   if (opts.relayUrl) {
     const token = agentToken(p);
@@ -329,7 +329,7 @@ export async function startDaemon(
   return {
     runner,
     relay,
-    /** [Claude] Ends the daemon; `restarting` tells the hub to hold the calls for this machine until it is back. */
+    /** [Claude] Ends the daemon; `restarting` tells the relay to hold the calls for this machine until it is back. */
     close: async (restarting = false) => {
       clearInterval(versionTimer);
       await (restarting ? relay?.stop(RESTART_CLOSE_CODE, 'restarting') : relay?.stop());

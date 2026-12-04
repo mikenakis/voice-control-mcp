@@ -1,23 +1,23 @@
-// The cloud part: a Cloudflare Worker with one Durable Object, the hub.
+// The cloud part: a Cloudflare Worker with one Durable Object, the relay.
 //   POST /mcp        MCP endpoint for voice Claude (the custom connector); OAuth 2.1 bearer tokens only
 //   GET  /authorize  consent page, then GitHub sign-in; /callback finishes it (only allowed GitHub ids)
 //   /token, /register, /.well-known/*   OAuth endpoints, served by @cloudflare/workers-oauth-provider
 // [Claude]   GET  /agent      WebSocket from the daemon of a machine (Authorization: Bearer <the agent token>, and the
 // [Claude]                    headers that describe the machine)
 // [Claude]   GET  /health     "ok", plus whether each machine is connected
-// [Claude] The hub holds one WebSocket per machine (Orion, Vega, any other) and forwards each tool call to the
+// [Claude] The relay holds one WebSocket per machine (Orion, Vega, any other) and forwards each tool call to the
 // [Claude] machine it is for.
-// Hub and timeouts borrowed from GoldenGuts/voice-bridge-claude-code-oss (MIT), bridge/worker/index.ts.
+// Relay and timeouts borrowed from GoldenGuts/voice-bridge-claude-code-oss (MIT), bridge/worker/index.ts.
 
 import { DurableObject } from 'cloudflare:workers';
 import { AuthorizationError, CimdFetchError, OAuthProvider, authorizationErrorRedirect, type OAuthHelpers } from '@cloudflare/workers-oauth-provider';
-import { type AgentToHub, DEFAULT_MACHINE, type HubToAgent, type Machine, MAX_WAIT_SECONDS, RESTART_CLOSE_CODE, RESTART_HOLD_SECONDS, type ToolResult, toolWaitSeconds } from '../shared/protocol.ts';
+import { type AgentToRelay, DEFAULT_MACHINE, type RelayToAgent, type Machine, MAX_WAIT_SECONDS, RESTART_CLOSE_CODE, RESTART_HOLD_SECONDS, type ToolResult, toolWaitSeconds } from '../shared/protocol.ts';
 import { agentOf, joinWaiting, type KnownMachine, routeOf } from './routing.ts';
 import { consentPage, isAllowed, messagePage, redirectHostAllowed, refusedPage } from './auth.ts';
 import { handleMcpHttp, json, sameSecret } from './mcp.ts';
 
 interface Env {
-  HUB: DurableObjectNamespace<Hub>;
+  RELAY: DurableObjectNamespace<Relay>;
   OAUTH_KV: KVNamespace;
   OAUTH_PROVIDER: OAuthHelpers; // set by OAuthProvider for the default handler
   AGENT_TOKEN: string; // [Claude] shared by the daemons of all the machines
@@ -42,16 +42,18 @@ const CALL_TIMEOUT_MS = 15_000;
 const WAIT_TOOL_EXTRA_MS = 5_000;
 const HARD_TIMEOUT_MS = MAX_WAIT_SECONDS * 1000 + 10_000;
 
-// [Claude] Cloudflare now and then resets the Durable Object Hub (j118 on 2026-11-25): the call in flight fails with
+// [Claude] Cloudflare now and then resets the Durable Object Relay (j118 on 2026-11-25): the call in flight fails with
 // [Claude] "Network connection lost", and for about 15 s every new call fails with "internal error", until Orion
 // [Claude] reconnects.
 // [Claude] The work on Orion is not affected, so voice Claude only needs to ask again.
-const HUB_RESTARTING: ToolResult = {
+const RELAY_RESTARTING: ToolResult = {
   text: 'The Bridge is restarting. Try again in a few seconds; the work on the machine keeps running.',
   isError: true,
 };
 
-const hubOf = (env: Env) => env.HUB.get(env.HUB.idFromName('hub'));
+// [Claude] The Durable Object keeps the name 'hub' that it had when the relay was called the hub, because a new name
+// [Claude] would get a new object, without the machines and the last machine kept in the storage of the old one.
+const relayOf = (env: Env) => env.RELAY.get(env.RELAY.idFromName('hub'));
 const html = (body: string, status = 200, headers = new Headers()) => {
   headers.set('Content-Type', 'text/html; charset=utf-8');
   return new Response(body, { status, headers });
@@ -65,18 +67,18 @@ const mcpApi = {
     if (!isAllowed(props?.githubId, env.ALLOWED_GITHUB_IDS)) {
       return json({ jsonrpc: '2.0', id: null, error: { code: -32001, message: 'This GitHub account is no longer allowed.' } }, 403);
     }
-    const hub = hubOf(env);
+    const relay = relayOf(env);
     return handleMcpHttp(req, async (name, args) => {
       const t0 = Date.now();
       const late = new Promise<ToolResult>((resolve) =>
         setTimeout(() => resolve({ text: "Claude Code didn't answer in time. Ask for the status before trying again.", isError: true }), HARD_TIMEOUT_MS),
       );
-      // [Claude] Answer every exception from the hub as a restart of the hub.
+      // [Claude] Answer every exception from the relay as a restart of the relay.
       // [Claude] callTool returns a timeout and an offline machine as results, so an exception comes only from the
       // [Claude] Durable Object itself.
-      const r = await Promise.race([hub.callTool(name, args), late]).catch((e: unknown) => {
-        console.log(JSON.stringify({ tool: name, hubError: (e as Error)?.message ?? String(e) }));
-        return HUB_RESTARTING;
+      const r = await Promise.race([relay.callTool(name, args), late]).catch((e: unknown) => {
+        console.log(JSON.stringify({ tool: name, relayError: (e as Error)?.message ?? String(e) }));
+        return RELAY_RESTARTING;
       });
       console.log(JSON.stringify({ tool: name, ms: Date.now() - t0, error: !!r.isError, github: props.login }));
       return r;
@@ -95,7 +97,7 @@ const site = {
     const url = new URL(req.url);
     try {
       if (url.pathname === '/health') {
-        const s = await hubOf(env).status();
+        const s = await relayOf(env).status();
         // [Claude] Keep the fields "orion" and "lastSeen" as they were before Vega, for whatever reads them.
         return json({ ok: true, orion: s.orion?.online ? 'online' : 'offline', lastSeen: s.orion?.lastSeen ?? null, machines: s });
       }
@@ -106,7 +108,7 @@ const site = {
         const agent = agentOf((h) => req.headers.get(h));
         if ('error' in agent) return new Response(agent.error, { status: 400 });
         if (req.headers.get('Upgrade')?.toLowerCase() !== 'websocket') return new Response('expected websocket', { status: 426 });
-        return hubOf(env).fetch(req);
+        return relayOf(env).fetch(req);
       }
 
       const oauth = env.OAUTH_PROVIDER;
@@ -229,11 +231,12 @@ type SeenMachine = KnownMachine & { lastSeen: number; restartingAt?: number };
 
 /**
  * [Claude] Is the storage key of the machines that have connected, by machine.
- * [Claude] The hub learns the machines from the connections of their daemons, so this record is its only list of them.
+ * [Claude] The relay learns the machines from the connections of their daemons, so this record is its only list of
+ * [Claude] them.
  */
 const MACHINES_KEY = 'machines';
 
-export class Hub extends DurableObject<Env> {
+export class Relay extends DurableObject<Env> {
   private pending = new Map<string, (r: ToolResult) => void>();
 
   constructor(ctx: DurableObjectState, env: Env) {
@@ -345,7 +348,7 @@ export class Hub extends DurableObject<Env> {
       }, timeoutMs);
     });
     try {
-      ws.send(JSON.stringify({ type: 'call', id, tool: name, args } satisfies HubToAgent));
+      ws.send(JSON.stringify({ type: 'call', id, tool: name, args } satisfies RelayToAgent));
     } catch {
       this.pending.delete(id);
       return this.offline(machine);
@@ -364,9 +367,9 @@ export class Hub extends DurableObject<Env> {
   }
 
   async webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer): Promise<void> {
-    let msg: AgentToHub;
+    let msg: AgentToRelay;
     try {
-      msg = JSON.parse(typeof raw === 'string' ? raw : new TextDecoder().decode(raw)) as AgentToHub;
+      msg = JSON.parse(typeof raw === 'string' ? raw : new TextDecoder().decode(raw)) as AgentToRelay;
     } catch {
       return;
     }
