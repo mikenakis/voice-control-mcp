@@ -46,8 +46,8 @@ test('start: a job runs in home by default, gets an id, and finishes on Stop', (
 test('one job at a time: a second start or continue is refused while one works', () => {
   const { runner, sessions } = setup();
   runner.start({ message: 'first' });
-  assert.throws(() => runner.start({ message: 'second' }), /Job j1 is still working/);
-  assert.throws(() => runner.send('j1', 'more'), /still working/);
+  assert.throws(() => runner.start({ message: 'second' }), /^BridgeError: Orion is still busy with: first\. It does one thing at a time/);
+  assert.throws(() => runner.send('j1', 'more'), /still busy/);
   sessions[0].stop('ok');
   assert.equal(runner.start({ message: 'second' }).id, 'j2');
 });
@@ -76,13 +76,33 @@ test('continue without a saved transcript starts the same session id fresh', () 
   assert.equal(sessions[1].opts.resume, false);
 });
 
-test('starting a new job closes the previous live session', () => {
-  const { runner, sessions } = setup();
+test('starting a new job closes the previous live session and deletes the previous job with its files', () => {
+  const { runner, sessions, state } = setup();
   runner.start({ message: 'first' });
   sessions[0].stop('ok');
+  // [Claude] Make the files of the job by hand, because a fake session makes none.
+  const files = [path.join(state, 'events', 'j1.jsonl'), path.join(state, 'events', 'j1.settings.json'), path.join(state, 'screens', 'j1.log')];
+  for (const file of files) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, '');
+  }
   runner.start({ message: 'second' });
   assert.equal(sessions[0].closed, true);
-  assert.equal(runner.get('j1').status, 'done'); // closing an idle session doesn't fail it
+  assert.deepEqual(runner.list().map((j) => j.id), ['j2']);
+  assert.equal(runner.current()?.id, 'j2');
+  for (const file of files) assert.ok(!fs.existsSync(file), file);
+});
+
+test('on startup only the latest job is kept', () => {
+  const state = tempDir();
+  const store = new Store(path.join(state, 'jobs.json'));
+  ['a', 'b', 'c'].forEach((message, i) => {
+    store.add({ id: store.nextId(), title: message, folder: '/', cwd: '/', sessionId: message, status: 'done', turns: 1, createdAt: 1000 + i, updatedAt: 1000 + i });
+  });
+  const { factory } = fakeFactory();
+  const runner = new JobRunner({ store, factory, home: tempDir(), eventsDir: state, screensDir: state, permissionHook: () => 'hook' });
+  assert.deepEqual(runner.list().map((j) => j.title), ['c']);
+  assert.deepEqual(new Store(path.join(state, 'jobs.json')).all().map((j) => j.title), ['c']);
 });
 
 test('a reply ending in QUESTION: marks the job as asking', () => {
@@ -101,7 +121,7 @@ test('permission: answered through the bridge', async () => {
   const job = runner.get('j1');
   assert.equal(job.status, 'permission');
   assert.equal(job.permission?.summary, 'create or overwrite /home/m/x.txt');
-  assert.throws(() => runner.start({ message: 'other' }), /waiting for a yes or no \(create or overwrite \/home\/m\/x.txt\)/);
+  assert.throws(() => runner.start({ message: 'other' }), /waiting for a yes or no \(it wants to create or overwrite \/home\/m\/x.txt\)/);
   runner.answer('no');
   assert.deepEqual(await wait.decision, { behavior: 'deny', message: 'Alex said no.' });
   assert.equal(runner.get('j1').status, 'working');
@@ -250,18 +270,18 @@ test('notifications: finished, a question, a yes or no, and a failure; a stop se
   runner.start({ message: 'tidy up' });
   assert.equal(sent.length, 0);
   sessions[0].stop('Tidied.');
-  assert.deepEqual(sent.pop(), { title: 'j1 finished', message: 'Tidied.', priority: 3 });
+  assert.deepEqual(sent.pop(), { title: 'Orion finished', message: 'Tidied.', priority: 3 });
   runner.send('j1', 'more');
   sessions[0].stop('Hmm.\nQUESTION: Which folder?');
-  assert.deepEqual(sent.pop(), { title: 'j1 asks you something', message: 'Which folder?', priority: 4 });
+  assert.deepEqual(sent.pop(), { title: 'Orion asks you something', message: 'Which folder?', priority: 4 });
   runner.send('j1', 'Downloads');
   runner.requestPermission('j1', { tool_name: 'Bash', tool_input: { command: 'rm x' } });
-  assert.deepEqual(sent.pop(), { title: 'j1 needs a yes or no', message: 'It wants to run the command: rm x.', priority: 4 });
+  assert.deepEqual(sent.pop(), { title: 'Orion needs a yes or no', message: 'It wants to run the command: rm x.', priority: 4 });
   runner.stop('j1');
   assert.equal(sent.length, 0);
   runner.send('j1', 'again');
   sessions[0].cb.onUndelivered('Lost.');
-  assert.equal(sent.pop()?.title, 'j1 failed');
+  assert.equal(sent.pop()?.title, 'Orion failed');
   runner.shutdown();
 });
 
@@ -276,7 +296,7 @@ test('stuck: a quiet working job is reported once per quiet spell, and never sto
   runner.checkStuck(at + STUCK_AFTER_MS - 1);
   assert.equal(sent.length, 0);
   runner.checkStuck(at + STUCK_AFTER_MS);
-  assert.deepEqual(sent.pop(), { title: 'j1 looks stuck', message: 'No activity for 10 minutes on: long build. Latest step: Started the build', priority: 4 });
+  assert.deepEqual(sent.pop(), { title: 'Orion looks stuck', message: 'No activity for 10 minutes on: long build. Latest step: Started the build', priority: 4 });
   runner.checkStuck(at + 2 * STUCK_AFTER_MS);
   assert.equal(sent.length, 0); // [Claude] once per quiet spell
   assert.equal(runner.get('j1').status, 'working');
@@ -284,7 +304,7 @@ test('stuck: a quiet working job is reported once per quiet spell, and never sto
   t.mock.timers.tick(1);
   runner.progress('j1', 'Linked');
   runner.checkStuck(runner.get('j1').activityAt! + STUCK_AFTER_MS);
-  assert.equal(sent.pop()?.title, 'j1 looks stuck');
+  assert.equal(sent.pop()?.title, 'Orion looks stuck');
   runner.shutdown();
 });
 
@@ -394,7 +414,8 @@ test('warm session: prepared when idle, adopted by the next home-folder job, the
   assert.equal(sessions[0].opts.prompt, ''); // started with no task
   assert.equal(sessions[0].opts.cwd, path.join(home, 'jobs'));
   assert.equal(sessions[0].opts.addDir, home);
-  assert.match(sessions[0].opts.appendSystemPrompt, /You are job j1/);
+  assert.match(sessions[0].opts.appendSystemPrompt, /never mention jobs, job names or job numbers/);
+  assert.doesNotMatch(sessions[0].opts.appendSystemPrompt, /\bj1\b/);
 
   const job = runner.start({ message: 'which folders are in my home folder?' });
   assert.equal(sessions.length, 1); // no new process
@@ -493,7 +514,7 @@ test('a turn that fails with an API error fails the job with the reason, tells A
   assert.equal(job.status, 'failed');
   assert.match(job.error!, /not logged in.*\/login.*Login expired/);
   assert.equal(sessions[0].closed, true);
-  assert.equal(sent.pop()?.title, 'j1 failed');
+  assert.equal(sent.pop()?.title, 'Orion failed');
   // [Claude] The next message starts a new process.
   runner.send('j1', 'again');
   assert.equal(sessions.length, 2);
@@ -551,7 +572,7 @@ test('a job with background tasks finishes once, after the last task ends, with 
   assert.equal(job.lastReply, 'the real report\n\nthe server stopped');
   assert.equal(job.turns, 1);
   assert.equal(job.background, undefined);
-  assert.deepEqual(sent.filter((n) => n.title.startsWith('j1 ')).map((n) => n.title), ['j1 finished']);
+  assert.deepEqual(sent.filter((n) => n.title.endsWith(' finished')).map((n) => n.title), ['Orion finished']);
   runner.shutdown();
 });
 
@@ -650,7 +671,7 @@ test('a turn cut off by a bridge restart fails the job and tells Alex', () => {
   // [Claude] Start a second runner on the same jobs file without closing the first, like a daemon that was killed.
   const again = make(new Store(file));
   assert.equal(again.get('j1').status, 'failed');
-  assert.deepEqual(sent.pop(), { title: 'j1 failed', message: 'The bridge restarted during this turn. Send a message to continue the job.', priority: 4 });
+  assert.deepEqual(sent.pop(), { title: 'Orion failed', message: 'The bridge restarted during this turn. Send the message again to carry on.', priority: 4 });
   again.shutdown();
   runner.shutdown();
 });
@@ -664,7 +685,7 @@ test('a signal the bridge does not understand fails a busy job with the reason, 
   sessions[0].cb.onEvent({ hook_event_name: 'Notification', notification_type: 'elicitation_dialog', message: 'Server wants input' });
   assert.equal(runner.get('j1').status, 'failed');
   assert.match(runner.get('j1').error!, /doesn't understand: a notification of type elicitation_dialog: Server wants input/);
-  assert.equal(sent.pop()?.title, 'j1 failed');
+  assert.equal(sent.pop()?.title, 'Orion failed');
   assert.equal(sessions[0].closed, true);
 
   runner.send('j1', 'again');
@@ -680,7 +701,7 @@ test('a signal the bridge does not understand fails a busy job with the reason, 
   sent.length = 0;
   sessions[3].cb.onEvent({ hook_event_name: 'BrandNewHook' });
   assert.equal(runner.get('j1').status, 'done');
-  assert.equal(sent.pop()?.title, 'j1: Claude Code sent something unknown');
+  assert.equal(sent.pop()?.title, 'Orion: Claude Code sent something unknown');
   runner.shutdown();
 });
 
@@ -690,7 +711,7 @@ test('a requested restart waits until no job is busy', () => {
   let restarts = 0;
   runner.restartWhenIdle(() => restarts++);
   assert.equal(restarts, 0);
-  assert.throws(() => runner.start({ message: 'y' }), /still working/);
+  assert.throws(() => runner.start({ message: 'y' }), /still busy/);
   sessions[0].stop('ok');
   assert.equal(restarts, 1);
   runner.shutdown();
@@ -702,7 +723,7 @@ test('a new job during a pending restart is held, and the next daemon runs it', 
   const job = runner.start({ message: 'held work' });
   assert.equal(job.status, 'held');
   assert.equal(sessions.length, 0);
-  assert.throws(() => runner.start({ message: 'another' }), /held until the bridge has restarted/);
+  assert.throws(() => runner.start({ message: 'another' }), /holding "held work" until the bridge has restarted/);
   runner.shutdown();
   const next = fakeFactory();
   const again = new JobRunner({ store: new Store(path.join(state, 'jobs.json')), factory: next.factory, home, eventsDir: state, screensDir: state, permissionHook: () => '', hasTranscript: () => false });

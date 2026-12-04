@@ -1,4 +1,4 @@
-// [Claude] Two machines (Orion and Vega): which machine a call goes to, the job names of each, and the
+// [Claude] Two machines (Orion and Vega): which machine a call goes to, the job names of each inside it, and the
 // [Claude] Windows forms of paths, pipes and executables that the daemon on Vega uses.
 
 import assert from 'node:assert/strict';
@@ -8,38 +8,34 @@ import { findClaude } from '../console/claude-path.ts';
 import { agentToken, setAgentToken, socketPath } from '../console/daemon.ts';
 import { homePathsIn, writes } from '../console/home-guard.ts';
 import { Store } from '../console/store.ts';
-import { jobId } from '../console/tools.ts';
-import { ACTIONS, checkParameters, JOB_PREFIX_HEADER, MACHINE_HEADER, MACHINE_NAME_HEADER, machineNamed, prefixOfJob } from '../shared/protocol.ts';
+import { ACTIONS, checkParameters, JOB_PREFIX_HEADER, MACHINE_HEADER, MACHINE_NAME_HEADER, machineNamed, machineOfRef } from '../shared/protocol.ts';
 import path from 'node:path';
 import { tempDir } from './helpers.ts';
 
-test('a job or question name tells its letter; a bare number does not', () => {
-  assert.equal(prefixOfJob('m3'), 'm');
-  assert.equal(prefixOfJob('M 3'), 'm');
-  assert.equal(prefixOfJob('m1.2'), 'm');
-  assert.equal(prefixOfJob('j3'), 'j');
-  assert.equal(prefixOfJob('job 3'), undefined);
-  assert.equal(prefixOfJob('3'), undefined);
-  assert.equal(prefixOfJob(undefined), undefined);
+test('a machine name and the machine in the reference of a question', () => {
   assert.equal(machineNamed(' Vega '), 'vega');
   assert.equal(machineNamed('lyra'), 'lyra');
   assert.equal(machineNamed('two words'), undefined);
   assert.equal(machineNamed(''), undefined);
+  assert.equal(machineOfRef('vega.kqfa'), 'vega');
+  assert.equal(machineOfRef(' Orion . kqfa '), 'orion');
+  assert.equal(machineOfRef('j1.3'), undefined);
+  assert.equal(machineOfRef('kqfa'), undefined);
+  assert.equal(machineOfRef(undefined), undefined);
 });
 
-test('routing: by the letter of the job or question named, else the machine of a new job, else the one that got the latest new job', () => {
-  const withPrefix = (p: string) => ({ j: 'orion', m: 'vega' })[p];
-  assert.equal(routeOf('send_to_claude_code', { message: 'x' }, 'vega', withPrefix), 'orion');
-  assert.equal(routeOf('send_to_claude_code', { message: 'x', machine: 'Vega' }, undefined, withPrefix), 'vega');
-  assert.equal(routeOf('send_to_claude_code', { message: 'x', machine: 'lyra' }, undefined, withPrefix), 'lyra');
-  assert.equal(routeOf('send_to_claude_code', { message: 'x', job: 'm2' }, 'orion', withPrefix), 'vega');
-  assert.equal(routeOf('send_to_claude_code', { message: 'x', job: '2' }, 'vega', withPrefix), 'vega');
-  assert.equal(routeOf('get_job_status', { job: 'j4' }, 'vega', withPrefix), 'orion');
-  assert.equal(routeOf('get_job_status', { job: 'x4' }, 'vega', withPrefix), 'vega');
-  assert.equal(routeOf('get_job_status', {}, 'vega', withPrefix), 'vega');
-  assert.equal(routeOf('get_job_status', {}, undefined, withPrefix), 'orion');
-  assert.equal(routeOf('answer', { question: 'm1.3', answer: 'yes' }, 'orion', withPrefix), 'vega');
-  assert.equal(routeOf('stop_job', {}, 'vega', withPrefix), 'vega');
+test('routing: by the reference of a question, else the machine named, else Orion for new work, else the machine of the latest message', () => {
+  assert.equal(routeOf('send_to_claude_code', { message: 'x', new_work: true }, 'vega'), 'orion');
+  assert.equal(routeOf('send_to_claude_code', { message: 'x' }, 'vega'), 'vega');
+  assert.equal(routeOf('send_to_claude_code', { message: 'x' }, undefined), 'orion');
+  assert.equal(routeOf('send_to_claude_code', { message: 'x', new_work: true, machine: 'Vega' }, undefined), 'vega');
+  assert.equal(routeOf('send_to_claude_code', { message: 'x', machine: 'lyra' }, 'orion'), 'lyra');
+  assert.equal(routeOf('get_status', { machine: 'orion' }, 'vega'), 'orion');
+  assert.equal(routeOf('get_status', {}, 'vega'), 'vega');
+  assert.equal(routeOf('get_status', {}, undefined), 'orion');
+  assert.equal(routeOf('answer', { ref: 'vega.kqfa', answer: 'yes' }, 'orion'), 'vega');
+  assert.equal(routeOf('answer', { ref: 'kqfa', answer: 'yes' }, 'lyra'), 'lyra');
+  assert.equal(routeOf('stop', {}, 'vega'), 'vega');
 });
 
 test('the machine parameter takes any machine name, which the hub routes', () => {
@@ -70,17 +66,13 @@ test('the agent token made on one machine is stored as it is on another', () => 
 
 test('anything_waiting: Orion alone as before; another machine named when connected', () => {
   const orion = { machine: 'orion', name: 'Orion', result: { text: 'Nothing needs you.' } };
-  const vega = { machine: 'vega', name: 'Vega', result: { text: 'm2 asked: which folder?' } };
+  const vega = { machine: 'vega', name: 'Vega', result: { text: 'Vega asked: which folder?' } };
   assert.deepEqual(joinWaiting([orion]), { text: 'Nothing needs you.' });
-  assert.deepEqual(joinWaiting([orion, vega]), { text: 'On Orion: Nothing needs you.\n\nOn Vega: m2 asked: which folder?', isError: undefined });
-  assert.equal(joinWaiting([vega], { text: "Orion isn't connected.", isError: true }).text, "Orion isn't connected.\n\nOn Vega: m2 asked: which folder?");
+  assert.deepEqual(joinWaiting([orion, vega]), { text: 'On Orion: Nothing needs you.\n\nOn Vega: Vega asked: which folder?', isError: undefined });
+  assert.equal(joinWaiting([vega], { text: "Orion isn't connected.", isError: true }).text, "Orion isn't connected.\n\nOn Vega: Vega asked: which folder?");
 });
 
-test('job names on Vega start with m', () => {
-  assert.equal(jobId('3', 'm'), 'm3');
-  assert.equal(jobId('job 3', 'm'), 'm3');
-  assert.equal(jobId('M3', 'm'), 'm3');
-  assert.equal(jobId('j3', 'm'), 'j3');
+test('job names on Vega, used only inside the machine, start with m', () => {
   const store = new Store(path.join(tempDir(), 'jobs.json'), 'm');
   assert.equal(store.nextId(), 'm1');
 });
