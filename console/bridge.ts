@@ -2,7 +2,7 @@
 // claude-bridge: the console part of Claude Bridge.
 //
 //   claude-bridge daemon [--relay ws://.../agent]          run the bridge (keeps jobs' sessions alive)
-//   claude-bridge token                                     print the agent token for the cloud hub
+//   claude-bridge token                                     print the agent token for the cloud relay
 //   claude-bridge token set                                 [Claude] store the agent token made on another machine
 //   claude-bridge send [-f folder] [--outside-home] [-w] message...   start a job
 //   claude-bridge send -j <job> [-w] message...             continue a job
@@ -35,7 +35,7 @@ Claude Code session of each job, follows it through hooks, and answers the other
 owner-only socket in the state folder. Normally systemd runs it (deploy/claude-bridge.service); on Windows
 a start script does.
 
-  --relay <URL>   The agent address of the cloud hub, like wss://claude-bridge.example.com/agent, so that
+  --relay <URL>   The agent address of the cloud relay, like wss://claude-bridge.example.com/agent, so that
                   voice Claude can reach this machine. Default: the environment variable BRIDGE_RELAY_URL.
                   Without either, the daemon serves only this terminal.
 
@@ -47,8 +47,8 @@ Environment:
   token: `claude-bridge token
 claude-bridge token set
 
-Without "set": prints the agent token, with which the daemon signs in to the cloud hub, making the token
-first if there is none. The cloud hub needs the same token as its secret AGENT_TOKEN.
+Without "set": prints the agent token, with which the daemon signs in to the cloud relay, making the token
+first if there is none. The cloud relay needs the same token as its secret AGENT_TOKEN.
 
 With "set": asks for a token made on another machine (all machines share one) and stores it in place of
 the old one. Restart the daemon afterwards (claude-bridge restart).`,

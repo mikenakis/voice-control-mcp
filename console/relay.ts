@@ -1,13 +1,13 @@
-// The console part's link to the cloud hub: one outbound WebSocket, kept open. It reconnects on its own
+// The console part's link to the cloud relay: one outbound WebSocket, kept open. It reconnects on its own
 // (1 s, doubling to 60 s) and pings every 30 s; no pong within 10 s means the link is dead.
-// The hub sends tool calls; each is run against the job runner and its result sent back.
+// The relay sends tool calls; each is run against the job runner and its result sent back.
 
 import os from 'node:os';
-import { type AgentToHub, type HubToAgent, JOB_PREFIX_HEADER, MACHINE_HEADER, MACHINE_NAME_HEADER, type ToolResult } from '../shared/protocol.ts';
+import { type AgentToRelay, type RelayToAgent, JOB_PREFIX_HEADER, MACHINE_HEADER, MACHINE_NAME_HEADER, type ToolResult } from '../shared/protocol.ts';
 import { JOB_PREFIX, MACHINE, MACHINE_NAME } from './machine.ts';
 
 export interface RelayOptions {
-  url: string; // the hub's agent endpoint, e.g. ws://127.0.0.1:8787/agent
+  url: string; // the agent endpoint of the relay, e.g. ws://127.0.0.1:8787/agent
   token: string;
   runTool(name: string, args: Record<string, unknown>): Promise<ToolResult>;
   log?(m: string): void;
@@ -41,8 +41,8 @@ export class Relay {
   }
 
   /**
-   * [Claude] Closes the connection to the hub with `code`, and resolves once the hub has acknowledged the close, or
-   * [Claude] after a second, so that the hub learns the code even when the process exits right after.
+   * [Claude] Closes the connection to the relay with `code`, and resolves once the relay has acknowledged the close, or
+   * [Claude] after a second, so that the relay learns the code even when the process exits right after.
    */
   stop(code = 1000, reason = 'stopping'): Promise<void> {
     this.stopped = true;
@@ -70,8 +70,8 @@ export class Relay {
 
   private connect() {
     if (this.stopped) return;
-    // Node's WebSocket (undici) takes request headers; the hub checks the token before upgrading.
-    // [Claude] Every machine shows the same token, so the headers after it tell the hub which machine this is.
+    // Node's WebSocket (undici) takes request headers; the relay checks the token before upgrading.
+    // [Claude] Every machine shows the same token, so the headers after it tell the relay which machine this is.
     const headers = {
       Authorization: `Bearer ${this.o.token}`,
       [MACHINE_HEADER]: MACHINE,
@@ -93,9 +93,9 @@ export class Relay {
         clearTimeout(this.pongTimer);
         return;
       }
-      let msg: HubToAgent;
+      let msg: RelayToAgent;
       try {
-        msg = JSON.parse(raw) as HubToAgent;
+        msg = JSON.parse(raw) as RelayToAgent;
       } catch {
         return;
       }
@@ -131,7 +131,7 @@ export class Relay {
     this.reconnectTimer = setTimeout(() => this.connect(), wait);
   }
 
-  private async call(msg: Extract<HubToAgent, { type: 'call' }>) {
+  private async call(msg: Extract<RelayToAgent, { type: 'call' }>) {
     // [Claude] Log the call in full, with its text JSON-encoded, so that each log entry stays on one line.
     const t0 = Date.now();
     this.log(`relay call ${msg.id} arrived: ${msg.tool} ${JSON.stringify(msg.args ?? {})}`);
@@ -145,7 +145,7 @@ export class Relay {
     this.send({ type: 'result', id: msg.id, ...result });
   }
 
-  private send(m: AgentToHub) {
+  private send(m: AgentToRelay) {
     try {
       this.ws?.send(JSON.stringify(m));
     } catch {

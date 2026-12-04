@@ -38,7 +38,7 @@ test('routing: by the reference of a question, else the machine named, else Orio
   assert.equal(routeOf('stop', {}, 'vega'), 'vega');
 });
 
-test('the machine parameter takes any machine name, which the hub routes', () => {
+test('the machine parameter takes any machine name, which the relay routes', () => {
   const send = ACTIONS.find((a) => a.name === 'send_to_claude_code')!;
   assert.deepEqual(checkParameters(send, { message: 'x', machine: 'Lyra' }), { parameters: { message: 'x', machine: 'Lyra' } });
 });

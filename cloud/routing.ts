@@ -1,14 +1,14 @@
-// [Claude] Which machine a call of the hub goes to, and which machine a connecting daemon says it is. Pure, so that
+// [Claude] Which machine a call of the relay goes to, and which machine a connecting daemon says it is. Pure, so that
 // [Claude] tests run in Node.
 
 import { DEFAULT_MACHINE, JOB_PREFIX_HEADER, MACHINE_HEADER, MACHINE_NAME_HEADER, type Machine, type MachineInfo, machineNamed, machineOfRef, type ToolResult } from '../shared/protocol.ts';
 
-/** [Claude] Represents a machine as the hub knows it: what its daemon said in its headers when it connected. */
+/** [Claude] Represents a machine as the relay knows it: what its daemon said in its headers when it connected. */
 export interface KnownMachine extends MachineInfo {
   machine: Machine;
 }
 
-/** [Claude] Returns the machine that a connecting daemon describes in its headers, or why the hub refuses it. */
+/** [Claude] Returns the machine that a connecting daemon describes in its headers, or why the relay refuses it. */
 export function agentOf(header: (name: string) => string | null): KnownMachine | { error: string } {
   const machine = machineNamed(header(MACHINE_HEADER));
   if (!machine) return { error: `${MACHINE_HEADER} must name the machine, like "orion".` };

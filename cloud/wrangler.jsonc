@@ -10,8 +10,13 @@
   "workers_dev": false,
   "routes": [{ "pattern": "claude-bridge.example.com", "custom_domain": true }],
   "vars": { "PUBLIC_URL": "https://claude-bridge.example.com" },
-  "durable_objects": { "bindings": [{ "name": "HUB", "class_name": "Hub" }] },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Hub"] }],
+  "durable_objects": { "bindings": [{ "name": "RELAY", "class_name": "Relay" }] },
+  // [Claude] The relay was called the hub when the class was first deployed, so migration v2 renames the class,
+  // [Claude] keeping its objects and their storage.
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["Hub"] },
+    { "tag": "v2", "renamed_classes": [{ "from": "Hub", "to": "Relay" }] }
+  ],
   // OAuth grants, tokens and clients (hashed / encrypted by workers-oauth-provider). Local in wrangler dev.
   "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "REDACTED" }],
   "observability": { "enabled": true },
