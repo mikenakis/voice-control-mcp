@@ -250,7 +250,8 @@ Same code, with these differences (`process.platform === 'win32'`):
 - `bin/bridge-progress` serves Git Bash; `bin/bridge-progress.cmd` serves PowerShell and cmd.
 - It is not a service: `deploy/claude-bridge-vega.cmd` runs it in a console window, sets `BRIDGE_MACHINE` and
   `BRIDGE_RELAY_URL`, and starts it again after a restart (`claude-bridge restart` exits with code 75) or a
-  crash; Ctrl+C ends it.
+  crash; Ctrl+C ends it. At start and at each restart it runs `git pull --ff-only`, and `npm ci` when the pull
+  changed `package-lock.json`; when the pull can't fast-forward, the daemon starts with the code as it is.
 
 Setting it up on Vega (Claude Code there does this):
 
