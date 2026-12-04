@@ -1,4 +1,4 @@
-// The console part's link to the cloud relay: one outbound WebSocket, kept open. It reconnects on its own
+// The link of the bridge daemon to the cloud relay: one outbound WebSocket, kept open. It reconnects on its own
 // (1 s, doubling to 60 s) and pings every 30 s; no pong within 10 s means the link is dead.
 // The relay sends tool calls; each is run against the job runner and its result sent back.
 

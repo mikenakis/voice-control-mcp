@@ -6,7 +6,7 @@ notes; `spike/FINDINGS.md` holds the build step 1 results.
 
 Designation: claude-first. Claude commits and pushes changes here without asking.
 
-## Console part (build step 2)
+## Bridge daemon (build step 2)
 
 Needs Node.js 26+ (it runs the TypeScript directly) and Claude Code logged in with a claude.ai account.
 
@@ -278,7 +278,7 @@ p2, ... Set up from Orion over `ssh alex@lyra` on 2026-12-03:
 - Lyra has no GitHub credentials, so the repository is copied from Orion rather than cloned:
   `rsync -a --exclude node_modules --exclude cloud/.dev.vars --exclude cloud/.wrangler ~/projects/claude-bridge/ alex@lyra:projects/claude-bridge/`,
   then `ssh alex@lyra claude-bridge restart` (with the full path `~/projects/claude-bridge/bin/claude-bridge`).
-  The console part needs no npm packages on Linux.
+  The bridge daemon needs no npm packages on Linux.
 - The agent token, the ntfy topic, `~/.claude/settings.json` and `~/.claude/CLAUDE.md` are copied from Orion.
 - The home folder of Lyra is not a git repository, so the home guard leaves it alone.
 - Claude Code there must be logged in (`claude`, then `/login`) and must trust `~/jobs`, which needs Alex at
