@@ -1,5 +1,5 @@
 // [Claude] What both halves agree on: the MCP tools voice Claude sees and their actions, and the messages between the
-// cloud relay and the console part over one WebSocket. Pure TypeScript, no imports: the Worker and Node both load it.
+// cloud relay and the bridge daemon over one WebSocket. Pure TypeScript, no imports: the Worker and Node both load it.
 // Shape borrowed from GoldenGuts/voice-bridge-claude-code-oss (MIT), bridge/shared/tools.ts.
 
 /**
@@ -356,7 +356,7 @@ export interface ToolResult {
   isError?: boolean;
 }
 
-// Messages between the relay (Worker) and the console part (daemon) over one WebSocket.
+// Messages between the relay (Worker) and the bridge daemon over one WebSocket.
 // The daemon sends "ping" as plain text every 30 s; the relay answers "pong" without waking up.
 export type RelayToAgent = { type: 'call'; id: string; tool: string; args: Record<string, unknown> };
 export type AgentToRelay = { type: 'hello'; version: string; host: string } | ({ type: 'result'; id: string } & ToolResult);

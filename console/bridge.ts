@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// claude-bridge: the console part of Claude Bridge.
+// claude-bridge: the bridge daemon of Claude Bridge.
 //
 //   claude-bridge daemon [--relay ws://.../agent]          run the bridge (keeps jobs' sessions alive)
 //   claude-bridge token                                     print the agent token for the cloud relay
