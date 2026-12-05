@@ -72,15 +72,34 @@ const NO = 'Alex said no.';
  */
 const KNOWN_NOTIFICATIONS = new Set(['permission_prompt', 'idle_prompt', 'auth_success', 'agent_completed', 'push_notification']);
 
+/** [Claude] The longest command passed to voice Claude in a step, so that a long script does not swamp the status. */
+export const COMMAND_STEP_MAX_LENGTH = 1000;
+
+const oneLine = (v: unknown) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '');
+
 /**
  * [Claude] A step for voice Claude derived from a tool call (a PreToolUse hook event), or undefined for a tool not worth
  * [Claude] mentioning.
- * [Claude] It names only a file name, never a path or a command, because it is read aloud, and the command line of
- * [Claude] Bash is replaced by the one-line description that Claude Code writes for every command.
+ * [Claude] The command line of Bash is replaced by the one-line description that Claude Code writes for a command.
+ * [Claude] When Claude Code writes no description, the command is passed with an instruction right next to it, because a
+ * [Claude] command read aloud is gibberish, while voice Claude can turn it into a short summary.
  */
 export function autoStepFrom(tool: string, input: unknown): string | undefined {
   const i = (input ?? {}) as Record<string, unknown>;
-  const text = (v: unknown) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '');
+  const command = oneLine(i.command);
+  if (tool === 'Bash' && !oneLine(i.description) && command) {
+    return (
+      'a command with no description (do not read the command aloud; say in a few plain words what it does, such as ' +
+      '"pushing the commits" or "committing the README", or if you cannot, say "running" and the name of its ' +
+      `program, such as "running git"): ${command.slice(0, COMMAND_STEP_MAX_LENGTH)}`
+    );
+  }
+  return plainStepFrom(tool, i)?.slice(0, PROGRESS_NOTE_MAX_LENGTH);
+}
+
+/** [Claude] A step that names only a file name, never a path, because it is read aloud. */
+function plainStepFrom(tool: string, i: Record<string, unknown>): string | undefined {
+  const text = oneLine;
   const file = (v: unknown) => path.basename(text(v));
   switch (tool) {
     case 'Bash':
@@ -603,7 +622,7 @@ export class JobRunner {
    */
   private autoProgress(job: Job, tool: string, input: unknown) {
     if (!BUSY.has(job.status)) return;
-    const note = autoStepFrom(tool, input)?.slice(0, PROGRESS_NOTE_MAX_LENGTH);
+    const note = autoStepFrom(tool, input);
     if (!note || note === job.autoStep?.note) return;
     const n = (job.lastStep ?? 0) + 1;
     this.update(job, { autoStep: { n, note, at: Date.now(), auto: true }, lastStep: n });
