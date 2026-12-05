@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { autoStepFrom, JobRunner, latestStep, NOTES_KEPT, questionIn, STUCK_AFTER_MS, summarize } from '../console/jobs.ts';
+import { autoStepFrom, COMMAND_STEP_MAX_LENGTH, JobRunner, PROGRESS_NOTE_MAX_LENGTH, latestStep, NOTES_KEPT, questionIn, STUCK_AFTER_MS, summarize } from '../console/jobs.ts';
 import type { Notice } from '../console/notify.ts';
 import { claudeArgs } from '../console/session.ts';
 import { Store } from '../console/store.ts';
@@ -244,7 +244,11 @@ test('automatic steps: tool calls of a running job become steps, repeats and unk
 
 test('autoStepFrom: what each tool call is called aloud', () => {
   assert.equal(autoStepFrom('Bash', { command: 'rm -rf x', description: 'Remove the build folder' }), 'Remove the build folder');
-  assert.equal(autoStepFrom('Bash', { command: 'ls' }), 'running a command');
+  const step = autoStepFrom('Bash', { command: 'git push\n  origin main' })!;
+  assert.match(step, /^a command with no description \(do not read the command aloud;.*"running git"\): git push origin main$/);
+  assert.ok(autoStepFrom('Bash', { command: 'x'.repeat(5000) })!.endsWith(`: ${'x'.repeat(COMMAND_STEP_MAX_LENGTH)}`));
+  assert.equal(autoStepFrom('Bash', {}), 'running a command');
+  assert.equal(autoStepFrom('Read', { file_path: `/a/${'y'.repeat(500)}` })!.length, PROGRESS_NOTE_MAX_LENGTH);
   assert.equal(autoStepFrom('Edit', { file_path: '/a/b/c.ts' }), 'editing c.ts');
   assert.equal(autoStepFrom('Write', { file_path: '/a/new.md' }), 'writing new.md');
   assert.equal(autoStepFrom('Grep', { pattern: 'x' }), 'searching the files');
