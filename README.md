@@ -57,19 +57,25 @@ another file); `test/bridge-config.json` is a sample:
 
 - `user` is how the texts of the bridge name you: the guidance for voice Claude, the instructions given to each
   job, and some messages. Default: "the user".
-- `machines` lists your machines. The key is the name that `BRIDGE_MACHINE` takes on that machine (a lowercase
-  word), `name` is how voice Claude names it in a sentence (`Vega`, or `the desktop`), `prefix` is a letter for the
-  internal job names, different on each machine, and `description` tells voice Claude what the machine is and when
-  it is connected. Default: one machine, `main`.
+- `machines` lists your machines, as an object with one entry per machine. Default: one machine, `main`, named
+  "the main machine", with the prefix `j`. The key of each entry is the name that `BRIDGE_MACHINE` takes on that
+  machine: a lowercase word (letters, digits and dashes, starting with a letter). Each entry has:
+  - `name` (required): how voice Claude names the machine in a sentence (`Vega`, or `the desktop`), at most 40
+    characters.
+  - `prefix` (required): one lowercase letter that the internal job names of the machine start with, different on
+    each machine.
+  - `description` (optional): what voice Claude is told about the machine, such as what it is and when it is
+    connected.
 - `defaultMachine` is the machine that gets new work when you don't name one. It is also the default of
-  `BRIDGE_MACHINE`. Default: the first machine.
+  `BRIDGE_MACHINE`. It must be one of the keys of `machines`. Default: the first machine.
 - `serverSubject` is what the instructions of the connector say that it gives access to. Default: "Claude Code on
   the machines of" followed by `user`.
 - `extraAllow` holds permission rules that every job gets, in addition to those of `deploy/job-permissions.json`,
-  such as the MCP servers of your own connectors.
-- `remoteControl` makes every job run with Remote Control (`claude --remote-control`), so that it shows in the
-  Claude app and on claude.ai/code, where it can be watched and answered too. The Claude app then notifies your
-  phone each time a job ends a turn. Default: false.
+  such as the MCP servers of your own connectors. Default: none.
+- `remoteControl` (true or false) makes every job run with Remote Control (`claude --remote-control`). Turning it
+  on lets you watch and drive each job from the Claude app and from claude.ai/code, for oversight: you can read
+  along, type messages and answer permission questions there. The cost is that the Claude app then sends your
+  phone a notification every time a job finishes a turn. Default: false.
 
 Copy the same file to every machine. The daemon reads it when it starts, and the Worker gets it when it is deployed
 (step 3). Settle `user` and `serverSubject` before you add the connector in claude.ai (step 5): they are part of the
