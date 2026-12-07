@@ -6,6 +6,158 @@ notes; `spike/FINDINGS.md` holds the build step 1 results.
 
 Designation: claude-first. Claude commits and pushes changes here without asking.
 
+The sections after "Setting up your own Claude Bridge" describe the bridge as Alex runs it: his machines (the
+Orion, Vega, Lyra), his domain and his decisions.
+
+## Setting up your own Claude Bridge
+
+This is for someone starting from scratch, with their own Cloudflare account and domain, their own GitHub sign-in
+app and their own machines. You need:
+
+- A Cloudflare account (the free plan is enough) with a domain whose DNS Cloudflare manages, because the Worker is
+  served on a subdomain of it, such as `claude-bridge.example.com`.
+- A GitHub account. Only the GitHub accounts that you list may sign in to the bridge.
+- A claude.ai account, for voice Claude and for Claude Code.
+- At least one machine to run Claude Code on: Linux (with systemd) or Windows. Each machine needs Node.js 26 or
+  later, git, and Claude Code from the native installer, logged in with the claude.ai account. On Windows it also
+  needs Git for Windows (Git Bash).
+
+In the steps below, replace `claude-bridge.example.com` with your subdomain.
+
+### 1. Clone the repository and name your machines
+
+On your main machine (the one that is always on, if you have one):
+
+```sh
+git clone https://github.com/mikenakis/claude-bridge.git ~/projects/claude-bridge
+cd ~/projects/claude-bridge
+npm ci
+npm test
+```
+
+The systemd unit expects the clone at `~/projects/claude-bridge`; if you put it elsewhere, change the paths in
+`deploy/claude-bridge.service`.
+
+Edit `shared/protocol.ts`:
+
+- `MACHINES` lists your machines. The key is the name that `BRIDGE_MACHINE` takes on that machine (lowercase,
+  like `desktop`), `name` is how voice Claude names it in a sentence (`the desktop`), and `prefix` is a letter for
+  the internal job names, different on each machine.
+- `DEFAULT_MACHINE` is the machine that gets new work when you don't name one. It is also the default of
+  `BRIDGE_MACHINE`.
+
+The texts of the bridge speak of "Alex" and "Orion" in several places: the guidance for voice Claude
+(`LISTING_PREAMBLE`, `TOOLS` and `SERVER_INSTRUCTIONS` in `shared/protocol.ts`), the instructions given to each job
+(`console/jobs.ts`), and some messages of the Worker (`cloud/auth.ts`, `cloud/mcp.ts`, `cloud/worker.ts`). Search
+the code for `Alex` and `Orion`, and change them to your name and your machines. Do this before you add the
+connector in claude.ai (step 5), because the Claude app forgets the "always allow" permission of a tool whenever the
+definition of the tool changes.
+
+### 2. Make the GitHub sign-in app
+
+In GitHub, open Settings → Developer settings → OAuth Apps → New OAuth App, and fill in:
+
+- Application name: anything, such as "Claude Bridge".
+- Homepage URL: `https://claude-bridge.example.com`
+- Authorization callback URL: `https://claude-bridge.example.com/callback`
+
+Keep its client ID, and generate a client secret and keep it too. Then find the numeric id of each GitHub account
+that may sign in, with `gh api users/<username> --jq .id` or at `https://api.github.com/users/<username>`. The
+bridge checks ids, not usernames, because a username can be renamed and then taken by someone else.
+
+### 3. Deploy the Worker to Cloudflare
+
+Sign in to Cloudflare with `npx wrangler login`, or set `CLOUDFLARE_API_TOKEN` to an API token that may edit
+Workers, Workers KV and the DNS of your domain. Then make the store that the Worker keeps sign-ins in:
+
+```sh
+npx wrangler kv namespace create OAUTH_KV --config cloud/wrangler.jsonc
+```
+
+Edit `cloud/wrangler.jsonc`:
+
+- `account_id`: the id of your Cloudflare account (`npx wrangler whoami` prints it).
+- `routes` → `pattern`: `claude-bridge.example.com`.
+- `vars` → `PUBLIC_URL`: `https://claude-bridge.example.com`.
+- `kv_namespaces` → `id`: the id that the command above printed.
+
+Make the agent token, with which the daemons of your machines sign in to the Worker, and deploy:
+
+```sh
+bin/claude-bridge token                    # prints the agent token, making it first; keep a copy in a password manager
+npx wrangler deploy --config cloud/wrangler.jsonc
+npx wrangler secret put AGENT_TOKEN --config cloud/wrangler.jsonc            # paste the agent token
+npx wrangler secret put GITHUB_CLIENT_ID --config cloud/wrangler.jsonc       # paste the client ID
+npx wrangler secret put GITHUB_CLIENT_SECRET --config cloud/wrangler.jsonc   # paste the client secret
+npx wrangler secret put ALLOWED_GITHUB_IDS --config cloud/wrangler.jsonc     # the numeric ids, comma-separated
+```
+
+`https://claude-bridge.example.com/health` now answers, and shows every machine as offline.
+
+### 4. Run the daemon on each machine
+
+On every machine, first prepare Claude Code:
+
+- Run `claude` once in `~/jobs` (make the folder if it is missing) and accept the question whether to trust it.
+  Jobs outside git repositories start there. Do the same in each git repository that jobs will work in.
+- Add this rule to `~/.claude/CLAUDE.md`, so that you hear what a job is doing while it works:
+
+  ```markdown
+  When you run as a Claude Bridge job (the environment variable `BRIDGE_JOB` is set), run
+  `bridge-progress "<short note>"` at the start of each step of the work, saying in a few plain words what you are
+  about to do, in the present tense.
+  ```
+
+- Read `deploy/job-permissions.json`, the permission rules that every job gets. As committed, they allow every tool
+  and ask about nothing, and git is the undo; narrow them if you want jobs to ask first.
+
+On a Linux machine, the daemon runs as a systemd user service. Tell it its machine name and your Worker with a
+drop-in, `~/.config/systemd/user/claude-bridge.service.d/local.conf`:
+
+```ini
+[Service]
+Environment=BRIDGE_MACHINE=desktop
+Environment=BRIDGE_RELAY_URL=wss://claude-bridge.example.com/agent
+```
+
+```sh
+systemctl --user link ~/projects/claude-bridge/deploy/claude-bridge.service
+systemctl --user enable --now claude-bridge
+loginctl enable-linger                     # so that it starts at boot, without a login
+journalctl --user -u claude-bridge -f      # its log
+```
+
+On a Windows machine, the daemon runs in a console window, started by `deploy/claude-bridge-vega.cmd`. Copy that
+script under a name of your own, and in the copy change `BRIDGE_MACHINE` to the name of the machine and
+`BRIDGE_RELAY_URL` to `wss://claude-bridge.example.com/agent`. Then run `npm ci`, and start the script whenever you
+want the bridge on that machine.
+
+On every machine other than the first, store the same agent token with `node console/bridge.ts token set`, which
+asks for it.
+
+`https://claude-bridge.example.com/health` now shows each machine whose daemon runs as online.
+
+### 5. Add the connector in claude.ai
+
+In claude.ai, open Settings → Connectors → Add custom connector, and give it the URL
+`https://claude-bridge.example.com/mcp`. Connecting it opens a consent page of the Worker, then the GitHub sign-in.
+In the settings of the connector, allow both tools always, so that voice mode doesn't ask before every call.
+
+Then, in a voice conversation with Claude, ask it to have Claude Code on one of your machines do something.
+
+### 6. Push notifications (optional)
+
+The daemon can tell your phone when a job fails or looks stuck, through [ntfy](https://ntfy.sh). Run
+`bin/claude-bridge ntfy` on your main machine: it makes a random topic, prints its address and sends a test
+notification. Subscribe to that address in the ntfy app, then restart the daemon with `bin/claude-bridge restart`.
+On your other machines, copy `~/.claude-bridge/ntfy-topic` from the main machine and restart their daemons.
+
+### Optional: the home config repository
+
+If your home folder is a git repository (see "Home config repository" below), the bridge commits each home file that
+the repository doesn't track yet, before a job changes the file, so that you can restore the original. If it is not
+a git repository, the bridge leaves it alone.
+
 ## Bridge daemon (build step 2)
 
 Needs Node.js 26+ (it runs the TypeScript directly) and Claude Code logged in with a claude.ai account.
