@@ -1,9 +1,9 @@
 {
   "//": [
     "Permission rules for every Claude Bridge job (build step 6), read at each job start: edit and the next job uses it.",
-    "Nothing is prohibited outright (Alex's decision, 2026-11-15): deny stays empty.",
-    "Nothing asks (Alex's decision, 2026-11-27): ask stays empty, and no hook asks, on Orion or over ssh on Lyra; force pushes, destructive sudo commands, ssh, scp, sftp, mail, Drive shares and edits to the permission settings all go through. Rules of conduct that are not permission rules still hold, such as asking Alex before a calendar change that would notify guests (~/.claude/CLAUDE.md).",
-    "allow: runs without asking. The same rules are in ~/.claude/settings.json, which jobs also load.",
+    "Nothing is prohibited outright: deny stays empty.",
+    "Nothing asks: ask stays empty, and no hook asks; force pushes, destructive sudo commands, ssh, scp, sftp, mail, Drive shares and edits to the permission settings all go through. Rules of conduct that are not permission rules still hold, such as those in ~/.claude/CLAUDE.md.",
+    "allow: runs without asking. The rules in extraAllow of the bridge configuration (~/.claude-bridge/config.json) are added to these, for the connectors of the owner.",
     "Jobs run in auto mode (console/session.ts), so the auto mode classifier can still block an action it judges dangerous; it blocks rather than asks.",
     "git is the undo."
   ],
@@ -27,9 +27,6 @@
     "mcp__claude_ai_Google_Docs",
     "mcp__claude_ai_Claude_Docs",
     "mcp__claude_ai_browser_mcp_cloudflare_com",
-    "mcp__claude_ai_Claude_Bridge",
-    "mcp__claude_ai_example_GitHub_MCP",
-    "mcp__example_a",
-    "mcp__example_b"
+    "mcp__claude_ai_Claude_Bridge"
   ]
 }

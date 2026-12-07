@@ -16,6 +16,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { BridgeError } from './errors.ts';
 import { createHash, randomBytes } from 'node:crypto';
+import { CONFIG, defaultStateDir } from './config.ts';
 import { JobRunner } from './jobs.ts';
 import { JOB_PREFIX } from './machine.ts';
 import { type Notifier, ntfyNotifier, readTopic } from './notify.ts';
@@ -31,7 +32,7 @@ export interface DaemonPaths {
   socket: string;
 }
 
-export function paths(stateDir = process.env.BRIDGE_STATE_DIR || path.join(os.homedir(), '.claude-bridge'), platform = process.platform): DaemonPaths {
+export function paths(stateDir = defaultStateDir(), platform = process.platform): DaemonPaths {
   return { stateDir, socket: socketPath(stateDir, platform) };
 }
 
@@ -85,7 +86,7 @@ export function relayDomain(p: DaemonPaths): string | undefined {
 export const RESTART_DELAY_MS = 3000;
 /**
  * [Claude] The exit code of the daemon when it ends for a restart.
- * [Claude] systemd starts the daemon again after any exit; the start script of Vega does so after any exit but 0,
+ * [Claude] systemd starts the daemon again after any exit; the Windows start script does so after any exit but 0,
  * [Claude] which Ctrl+C gives.
  */
 export const RESTART_EXIT_CODE = 75;
@@ -93,7 +94,7 @@ const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 const HOOK = path.join(import.meta.dirname, 'permission-hook.ts');
 const HOME_GUARD = path.join(import.meta.dirname, 'home-guard.ts');
 /**
- * The home guard's hook command. Starting Node costs about 0.45 s on Orion, so a shell check first lets
+ * The home guard's hook command. Starting Node costs about 0.45 s on a slow machine, so a shell check first lets
  * Bash commands through at once unless they both name a home path and look like they write.
  */
 export function homeGuardCommand(node: string, guard: string, home: string, jobId: string): string {
@@ -120,8 +121,11 @@ export function permissionHookCommand(node: string, hook: string, socket: string
 
 export const PERMISSIONS_FILE = path.join(import.meta.dirname, '..', 'deploy', 'job-permissions.json');
 
-/** The job permission rules (build step 6). A missing or broken file stops jobs from starting. */
-export function loadPermissions(file = PERMISSIONS_FILE): { allow: string[]; ask: string[]; deny: string[] } {
+/**
+ * The job permission rules (build step 6). A missing or broken file stops jobs from starting.
+ * [Claude] The allow rules of the file are followed by `extraAllow`, the allow rules of the configuration of the owner.
+ */
+export function loadPermissions(file = PERMISSIONS_FILE, extraAllow = CONFIG.extraAllow): { allow: string[]; ask: string[]; deny: string[] } {
   let raw: Record<string, unknown>;
   try {
     raw = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>;
@@ -135,7 +139,8 @@ export function loadPermissions(file = PERMISSIONS_FILE): { allow: string[]; ask
     }
     return v as string[];
   };
-  return { deny: list('deny'), ask: list('ask'), allow: list('allow') };
+  const allow = list('allow');
+  return { deny: list('deny'), ask: list('ask'), allow: [...allow, ...extraAllow.filter((rule) => !allow.includes(rule))] };
 }
 
 function readBody(req: http.IncomingMessage): Promise<Record<string, unknown>> {
@@ -220,7 +225,8 @@ export async function startDaemon(
     // A warm session for the next home-folder job (BRIDGE_WARM=0 turns it off).
     warm: opts.warm ?? process.env.BRIDGE_WARM !== '0',
     permissionHook: (jobId) => permissionHookCommand(process.execPath, HOOK, p.socket, jobId),
-    // Alex's rule: save an untracked home file in the home repository before a job changes it.
+    // [Claude] Save an untracked home file in the home repository before a job changes it, so that its original can be
+    // [Claude] restored.
     homeGuard: (jobId) =>
       process.platform === 'win32'
         ? { command: process.execPath, args: [HOME_GUARD, opts.home ?? os.homedir(), jobId] }
@@ -294,7 +300,7 @@ export async function startDaemon(
       return send(res, 500, { error: String((e as Error).message ?? e) });
     }
   });
-  // Permission requests wait for Alex: no request or idle timeouts.
+  // [Claude] Permission requests wait for the user: no request or idle timeouts.
   server.requestTimeout = 0;
   server.headersTimeout = 60_000;
   server.keepAliveTimeout = 5_000;
@@ -317,7 +323,7 @@ export async function startDaemon(
   }
   log(`bridge daemon listening on ${p.socket}`);
 
-  // Claude Code's version: a change is told to Alex once (build step 7). Checked now and hourly.
+  // [Claude] Claude Code's version: a change is told to the user once (build step 7). Checked now and hourly.
   const versionFile = path.join(p.stateDir, 'claude-version');
   const checkClaude = () => {
     const notice = checkVersion(versionFile, (opts.claudeVersion ?? claudeVersion)());
@@ -334,7 +340,7 @@ export async function startDaemon(
   let relay: Relay | undefined;
   if (opts.relayUrl) {
     const token = agentToken(p);
-    if (!token) throw new BridgeError('No agent token yet: run claude-bridge token set, and paste the agent token from a password manager.');
+    if (!token) throw new BridgeError('No agent token yet: run claude-bridge token set, and paste the agent token from where you keep it.');
     relay = new Relay({ url: opts.relayUrl, token, runTool: (name, args) => runTool(runner, name, args), log });
     relay.start();
   }

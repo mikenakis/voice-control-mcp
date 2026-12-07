@@ -1,12 +1,15 @@
 @echo off
-rem [Claude] Runs the Claude Bridge daemon on Vega in this console window, until Ctrl+C or closing the window.
-rem [Claude] Alex starts it himself when he wants the bridge there (his decision of 2026-11-26), so it is not a
-rem [Claude] service; it plays the part of systemd on Orion by starting the daemon again after it exits for a
-rem [Claude] restart (claude-bridge restart) or a crash.
+rem [Claude] Runs the Claude Bridge daemon on a Windows machine in this console window, until Ctrl+C or closing the
+rem [Claude] window.
+rem [Claude] Its owner starts it when they want the bridge there, so it is not a service; it plays the part of systemd
+rem [Claude] on Linux by starting the daemon again after it exits for a restart (claude-bridge restart) or a crash.
+rem [Claude] Usage: claude-bridge.cmd [<machine>]
+rem [Claude] The machine, one of the machines of the bridge configuration, defaults to the environment variable
+rem [Claude] BRIDGE_MACHINE, else to the default machine of the configuration.
 rem [Claude] Ctrl+C makes the daemon exit with code 0, which ends the loop.
 setlocal
-set BRIDGE_MACHINE=vega
-title Claude Bridge (Vega)
+if not "%~1"=="" set BRIDGE_MACHINE=%~1
+title Claude Bridge (%BRIDGE_MACHINE%)
 cd /d "%~dp0.."
 
 rem [Claude] Bring the code up to date at start and at each restart, so that the daemon runs what was last pushed.

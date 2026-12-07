@@ -1,5 +1,5 @@
-# [Claude] Runs the tests on Linux (Orion) and on Windows (Vega), because the daemon runs on both and the Windows
-# [Claude] parts (ConPTY through node-pty, named pipes, hooks in exec form) can't be tried on Orion.
+# [Claude] Runs the tests on Linux and on Windows, because the daemon runs on both and the Windows parts (ConPTY through
+# [Claude] node-pty, named pipes, hooks in exec form) can't be tried on Linux.
 name: test
 on:
   push:

@@ -5,7 +5,7 @@ import { dispatch, handleMcpHttp, handleRpc, sameSecret } from '../cloud/mcp.ts'
 import { JobRunner } from '../console/jobs.ts';
 import { Store } from '../console/store.ts';
 import { describe, newSteps, questionRef, runTool, spokenDuration, stepNumber } from '../console/tools.ts';
-import { ACTIONS, TOOLS } from '../shared/protocol.ts';
+import { actions, TOOLS } from '../shared/protocol.ts';
 import { fakeFactory, tempDir } from './helpers.ts';
 
 function setup(waits?: (name: string, args: Record<string, unknown>) => number) {
@@ -110,7 +110,7 @@ test('send_to_claude_code answers at once with the default waits, without waitin
 test('only wait_for_machine waits; get_status answers at once', async () => {
   const { toolWaitSeconds } = await import('../shared/protocol.ts');
   assert.equal(toolWaitSeconds('wait_for_machine', {}), 210);
-  for (const a of ACTIONS.filter((a) => a.name !== 'wait_for_machine')) assert.equal(toolWaitSeconds(a.name, {}), 0, a.name);
+  for (const a of actions().filter((a) => a.name !== 'wait_for_machine')) assert.equal(toolWaitSeconds(a.name, {}), 0, a.name);
   const { sessions, call } = setup((name) => (name === 'wait_for_machine' ? 5 : 0));
   await call('send_to_claude_code', { message: 'slow one' });
   assert.equal((await call('get_status')).text, 'Orion is working on: slow one. Last activity less than a minute ago.');
@@ -225,12 +225,12 @@ test('MCP: initialize, tools/list, tools/call, notifications, unknown tool', asy
 test('list_actions: the guidance, then every action with its parameters, without asking Orion', async () => {
   const run = async () => assert.fail('list_actions must not reach Orion');
   const listing = (await dispatch('tool1', { action: 'list_actions' }, run)).text;
-  assert.match(listing, /Only answer what Alex himself decided/);
+  assert.match(listing, /Only answer what Alex decided/);
   assert.match(listing, /as\s+few words as possible, at most eight, naming what it affects, then "please confirm"/);
   assert.match(listing, /A bare "yes", "okay", "sure", "aha"/);
   assert.match(listing, /Is this about the same thing, or\s+something new\?/);
-  for (const a of ACTIONS) assert.ok(listing.includes(`## ${a.name} (tool ${a.tool})\n\n${a.description}\n\nParameters: {`), a.name);
-  assert.deepEqual(ACTIONS.filter((a) => a.tool === 'tool2').map((a) => a.name), ['wait_for_machine']);
+  for (const a of actions()) assert.ok(listing.includes(`## ${a.name} (tool ${a.tool})\n\n${a.description}\n\nParameters: {`), a.name);
+  assert.deepEqual(actions().filter((a) => a.tool === 'tool2').map((a) => a.name), ['wait_for_machine']);
   // [Claude] Allow the word only where the guidance forbids speaking of jobs.
   assert.deepEqual(listing.match(/\bjobs?\b/gi), ['jobs']);
 });

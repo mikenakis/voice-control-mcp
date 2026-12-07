@@ -1,4 +1,4 @@
-// [Claude] Push notifications to the phone of Alex through ntfy (https://ntfy.sh), the public server.
+// [Claude] Push notifications to the phone of the user through ntfy (https://ntfy.sh), the public server.
 // [Claude] The topic name is the only secret: anyone who knows it can read and send notifications, so it is a long random
 // [Claude] name kept owner-only in the state folder of the bridge (`ntfy-topic`), created by `claude-bridge ntfy`.
 

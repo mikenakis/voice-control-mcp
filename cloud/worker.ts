@@ -5,13 +5,13 @@
 // [Claude]   GET  /agent      WebSocket from the daemon of a machine (Authorization: Bearer <the agent token>, and the
 // [Claude]                    headers that describe the machine)
 // [Claude]   GET  /health     "ok", plus whether each machine is connected
-// [Claude] The relay holds one WebSocket per machine (Orion, Vega, any other) and forwards each tool call to the
-// [Claude] machine it is for.
+// [Claude] The relay holds one WebSocket per machine and forwards each tool call to the machine it is for.
 // Relay and timeouts borrowed from GoldenGuts/voice-bridge-claude-code-oss (MIT), bridge/worker/index.ts.
 
 import { DurableObject } from 'cloudflare:workers';
 import { AuthorizationError, CimdFetchError, OAuthProvider, authorizationErrorRedirect, type OAuthHelpers } from '@cloudflare/workers-oauth-provider';
-import { type AgentToRelay, DEFAULT_MACHINE, type RelayToAgent, type Machine, MAX_WAIT_SECONDS, RESTART_CLOSE_CODE, RESTART_HOLD_SECONDS, type ToolResult, toolWaitSeconds } from '../shared/protocol.ts';
+import { capital, config, defaultMachineName, parseConfig, useConfig, user } from '../shared/config.ts';
+import { type AgentToRelay, type RelayToAgent, type Machine, MAX_WAIT_SECONDS, RESTART_CLOSE_CODE, RESTART_HOLD_SECONDS, type ToolResult, toolWaitSeconds } from '../shared/protocol.ts';
 import { agentOf, joinWaiting, type KnownMachine, routeOf } from './routing.ts';
 import { consentPage, isAllowed, messagePage, redirectHostAllowed, refusedPage } from './auth.ts';
 import { handleMcpHttp, json, sameSecret } from './mcp.ts';
@@ -26,6 +26,20 @@ interface Env {
   GITHUB_CLIENT_SECRET: string;
   ALLOWED_GITHUB_IDS: string; // "123,456": numeric GitHub user ids
   ALLOWED_REDIRECT_HOSTS?: string; // default claude.ai,claude.com
+  /** [Claude] The configuration of the owner (shared/config.ts) as JSON, set by `npm run deploy:cloud`. */
+  BRIDGE_CONFIG?: string;
+}
+
+let configText: string | undefined;
+
+/**
+ * [Claude] Puts in use the configuration that the Worker was deployed with.
+ * [Claude] It is parsed again only when the text differs from the one in use.
+ */
+function configure(env: Env): void {
+  if (env.BRIDGE_CONFIG === configText) return;
+  useConfig(parseConfig(env.BRIDGE_CONFIG, 'the variable BRIDGE_CONFIG of the Worker'));
+  configText = env.BRIDGE_CONFIG;
 }
 
 /** What a token carries (encrypted by the library); checked again on every MCP request. */
@@ -43,9 +57,9 @@ const WAIT_TOOL_EXTRA_MS = 5_000;
 const HARD_TIMEOUT_MS = MAX_WAIT_SECONDS * 1000 + 10_000;
 
 // [Claude] Cloudflare now and then resets the Durable Object Relay (j118 on 2026-11-25): the call in flight fails with
-// [Claude] "Network connection lost", and for about 15 s every new call fails with "internal error", until Orion
-// [Claude] reconnects.
-// [Claude] The work on Orion is not affected, so voice Claude only needs to ask again.
+// [Claude] "Network connection lost", and for about 15 s every new call fails with "internal error", until the machines
+// [Claude] reconnect.
+// [Claude] The work on the machines is not affected, so voice Claude only needs to ask again.
 const RELAY_RESTARTING: ToolResult = {
   text: 'The Bridge is restarting. Try again in a few seconds; the work on the machine keeps running.',
   isError: true,
@@ -98,8 +112,7 @@ const site = {
     try {
       if (url.pathname === '/health') {
         const s = await relayOf(env).status();
-        // [Claude] Keep the fields "orion" and "lastSeen" as they were before Vega, for whatever reads them.
-        return json({ ok: true, orion: s.orion?.online ? 'online' : 'offline', lastSeen: s.orion?.lastSeen ?? null, machines: s });
+        return json({ ok: true, machines: s });
       }
 
       if (url.pathname === '/agent') {
@@ -211,6 +224,7 @@ function oauthProvider(env: Env): OAuthProvider<Env> {
 
 export default {
   fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    configure(env);
     if (!env.PUBLIC_URL || !env.GITHUB_CLIENT_ID || !env.GITHUB_CLIENT_SECRET || !env.ALLOWED_GITHUB_IDS) {
       const url = new URL(req.url);
       // [Claude] The links of the machines and health keep working; sign-in and MCP are refused until configured.
@@ -220,8 +234,6 @@ export default {
     return oauthProvider(env).fetch(req, env, ctx);
   },
 };
-
-const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /**
  * [Claude] Represents a machine that has connected, with the time it was last seen connected, and the time its daemon
@@ -241,6 +253,7 @@ export class Relay extends DurableObject<Env> {
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    configure(env);
     // Answers the daemon's keep-alive without waking the object.
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
   }
@@ -312,9 +325,10 @@ export class Relay extends DurableObject<Env> {
 
   private async anythingWaiting(args: Record<string, unknown>): Promise<ToolResult> {
     const online = this.online();
-    if (!online.length) return this.offline(DEFAULT_MACHINE);
+    const main = config().defaultMachine;
+    if (!online.length) return this.offline(main);
     const replies = await Promise.all(online.map(async (machine) => ({ machine, name: await this.nameOf(machine), result: await this.callOn(machine, 'anything_waiting', args) })));
-    return joinWaiting(replies, online.includes(DEFAULT_MACHINE) ? undefined : await this.offline(DEFAULT_MACHINE));
+    return joinWaiting(replies, online.includes(main) ? undefined : await this.offline(main));
   }
 
   /**
@@ -361,9 +375,9 @@ export class Relay extends DurableObject<Env> {
     const last = known?.lastSeen;
     const mins = last ? Math.max(1, Math.round((Date.now() - last) / 60000)) : 0;
     const ago = last ? ` It was last connected ${mins} minute${mins === 1 ? '' : 's'} ago.` : '';
-    if (machine === DEFAULT_MACHINE) return { text: `Orion isn't connected right now, so I can't reach Claude Code.${ago}`, isError: true };
-    if (!known) return { text: `No machine called "${machine}" has connected to the Bridge, so I can't reach Claude Code there. Alex starts the bridge there himself.`, isError: true };
-    return { text: `${capital(known.name)} isn't connected right now, so I can't reach Claude Code there. Alex starts the bridge there himself.${ago}`, isError: true };
+    if (machine === config().defaultMachine) return { text: `${capital(defaultMachineName())} isn't connected right now, so I can't reach Claude Code.${ago}`, isError: true };
+    if (!known) return { text: `No machine called "${machine}" has connected to the Bridge, so I can't reach Claude Code there. ${capital(user())} starts the bridge there.`, isError: true };
+    return { text: `${capital(known.name)} isn't connected right now, so I can't reach Claude Code there. ${capital(user())} starts the bridge there.${ago}`, isError: true };
   }
 
   async webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer): Promise<void> {

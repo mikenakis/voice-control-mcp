@@ -1,17 +1,17 @@
 // A job's PreToolUse hook for file edits: before a job changes a file in the home folder that the home
 // config repository doesn't track yet, add that file and commit it, so its original version is saved
-// (Alex's rule, 2026-11-15). Runs before the permission check, so it covers allowed edits too.
+// [Claude] Runs before the permission check, so it covers allowed edits too.
 //
 // Usage (set up by the daemon): node home-guard.ts <home> <job id>, hook input on stdin.
 // Prints nothing when there is nothing to do or the original was saved; prints an "ask" decision when it
-// won't or can't save the file (secrets, big files, a failed commit), so Alex decides.
+// [Claude] won't or can't save the file (secrets, big files, a failed commit), so that the user decides.
 // For shell commands that write (sed -i, mv, cp, rm, tee, >, ...) it saves the untracked home files the
 // command names by absolute path (~/..., $HOME/..., /home/...); relative paths it can't see, and jobs are
 // told to use the file tools for home files.
 // [Claude] On Windows it also understands the PowerShell tool, its writing commands (Set-Content, Remove-Item, ...),
 // [Claude] and the forms in which a command can name the home folder there (C:\Users\m, C:/Users/m, /c/Users/m,
 // [Claude] $env:USERPROFILE, %USERPROFILE%).
-// [Claude] A home folder that is not a git repository (as on Vega, unless Alex makes it one) is left alone.
+// [Claude] A home folder that is not a git repository is left alone.
 
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';

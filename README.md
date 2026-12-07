@@ -1,13 +1,13 @@
 # Claude Bridge
 
-Voice Claude driving Claude Code on Orion, and on Vega (Windows) when Alex starts the bridge
-there, through a Cloudflare relay. The design lives in the item "Claude Bridge" of the design notes, in the
-notes; `spike/FINDINGS.md` holds the build step 1 results.
+Voice Claude (the Claude app, in voice mode) driving Claude Code on your own machines, Linux or Windows, through a
+Cloudflare relay. `spike/FINDINGS.md` holds the results of the first experiments.
 
 Designation: claude-first. Claude commits and pushes changes here without asking.
 
-The sections after "Setting up your own Claude Bridge" describe the bridge as Alex runs it: his machines (the
-Orion, Vega, Lyra), his domain and his decisions.
+Everything that is particular to one owner of the bridge (their name, their machines, their domain, their secrets)
+is kept out of this repository, in the state folder `~/.claude-bridge` of each machine; the configuration file
+`~/.claude-bridge/config.json` holds the names (see step 1 below).
 
 ## Setting up your own Claude Bridge
 
@@ -24,7 +24,7 @@ app and their own machines. You need:
 
 In the steps below, replace `claude-bridge.example.com` with your subdomain.
 
-### 1. Clone the repository and name your machines
+### 1. Clone the repository and write the configuration
 
 On your main machine (the one that is always on, if you have one):
 
@@ -38,20 +38,39 @@ npm test
 The systemd unit expects the clone at `~/projects/claude-bridge`; if you put it elsewhere, change the paths in
 `deploy/claude-bridge.service`.
 
-Edit `shared/protocol.ts`:
+Write the configuration, `~/.claude-bridge/config.json` (the environment variable `BRIDGE_CONFIG_FILE` names
+another file); `test/bridge-config.json` is a sample:
 
-- `MACHINES` lists your machines. The key is the name that `BRIDGE_MACHINE` takes on that machine (lowercase,
-  like `desktop`), `name` is how voice Claude names it in a sentence (`the desktop`), and `prefix` is a letter for
-  the internal job names, different on each machine.
-- `DEFAULT_MACHINE` is the machine that gets new work when you don't name one. It is also the default of
-  `BRIDGE_MACHINE`.
+```json
+{
+  "user": "Alex",
+  "serverSubject": "Alex's Claude Code on his always-on Linux machine (Orion)",
+  "defaultMachine": "orion",
+  "machines": {
+    "orion": { "name": "Orion", "prefix": "j", "description": "Alex's always-on Linux machine" },
+    "vega": { "name": "Vega", "prefix": "m", "description": "Alex's Windows machine, where Alex starts the bridge when he wants it" }
+  },
+  "extraAllow": ["mcp__github"]
+}
+```
 
-The texts of the bridge speak of "Alex" and "Orion" in several places: the guidance for voice Claude
-(`LISTING_PREAMBLE`, `TOOLS` and `SERVER_INSTRUCTIONS` in `shared/protocol.ts`), the instructions given to each job
-(`console/jobs.ts`), and some messages of the Worker (`cloud/auth.ts`, `cloud/mcp.ts`, `cloud/worker.ts`). Search
-the code for `Alex` and `Orion`, and change them to your name and your machines. Do this before you add the
-connector in claude.ai (step 5), because the Claude app forgets the "always allow" permission of a tool whenever the
-definition of the tool changes.
+- `user` is how the texts of the bridge name you: the guidance for voice Claude, the instructions given to each
+  job, and some messages. Default: "the user".
+- `machines` lists your machines. The key is the name that `BRIDGE_MACHINE` takes on that machine (a lowercase
+  word), `name` is how voice Claude names it in a sentence (`Vega`, or `the desktop`), `prefix` is a letter for the
+  internal job names, different on each machine, and `description` tells voice Claude what the machine is and when
+  it is connected. Default: one machine, `main`.
+- `defaultMachine` is the machine that gets new work when you don't name one. It is also the default of
+  `BRIDGE_MACHINE`. Default: the first machine.
+- `serverSubject` is what the instructions of the connector say that it gives access to. Default: "Claude Code on
+  the machines of" followed by `user`.
+- `extraAllow` holds permission rules that every job gets, in addition to those of `deploy/job-permissions.json`,
+  such as the MCP servers of your own connectors.
+
+Copy the same file to every machine. The daemon reads it when it starts, and the Worker gets it when it is deployed
+(step 3). Settle `user` and `serverSubject` before you add the connector in claude.ai (step 5): they are part of the
+instructions of the connector, and the Claude app forgets the "always allow" permission of its tools whenever their
+definition changes.
 
 ### 2. Make the GitHub sign-in app
 
@@ -88,6 +107,9 @@ npx wrangler secret put GITHUB_CLIENT_SECRET --config cloud/wrangler.jsonc   # p
 npx wrangler secret put ALLOWED_GITHUB_IDS --config cloud/wrangler.jsonc     # the numeric ids, comma-separated
 ```
 
+`npm run deploy:cloud` gives the Worker the configuration as the variable `BRIDGE_CONFIG`, so always deploy with it,
+not with `wrangler deploy`, and again after every change to `config.json`.
+
 `https://claude-bridge.example.com/health` now answers, and shows every machine as offline.
 
 ### 4. Run the daemon on each machine
@@ -107,15 +129,16 @@ On every machine, first prepare Claude Code:
 - Read `deploy/job-permissions.json`, the permission rules that every job gets. As committed, they allow every tool
   and ask about nothing, and git is the undo; narrow them if you want jobs to ask first.
 
-On every machine, put your subdomain in `~/.claude-bridge/domain`, as in step 3; the daemon connects to
-`wss://<that domain>/agent`. (`--relay` or the environment variable `BRIDGE_RELAY_URL` override it.)
+On every machine, put your subdomain in `~/.claude-bridge/domain` and your configuration in
+`~/.claude-bridge/config.json`, as in steps 1 and 3; the daemon connects to `wss://<that domain>/agent`. (`--relay`
+or the environment variable `BRIDGE_RELAY_URL` override it.)
 
 On a Linux machine, the daemon runs as a systemd user service. Tell it its machine name with a drop-in,
-`~/.config/systemd/user/claude-bridge.service.d/local.conf`:
+`~/.config/systemd/user/claude-bridge.service.d/local.conf` (not needed on the default machine):
 
 ```ini
 [Service]
-Environment=BRIDGE_MACHINE=desktop
+Environment=BRIDGE_MACHINE=orion
 ```
 
 ```sh
@@ -125,9 +148,8 @@ loginctl enable-linger                     # so that it starts at boot, without 
 journalctl --user -u claude-bridge -f      # its log
 ```
 
-On a Windows machine, the daemon runs in a console window, started by `deploy/claude-bridge-vega.cmd`. Copy that
-script under a name of your own, and in the copy change `BRIDGE_MACHINE` to the name of the machine. Then run
-`npm ci`, and start the script whenever you want the bridge on that machine.
+On a Windows machine, the daemon runs in a console window, started by `deploy/claude-bridge.cmd <machine>`, such as
+`deploy\claude-bridge.cmd vega`; a shortcut to it with that argument starts the bridge there. Run `npm ci` first.
 
 On every machine other than the first, store the same agent token with `node console/bridge.ts token set`, which
 asks for it.
@@ -155,7 +177,7 @@ If your home folder is a git repository (see "Home config repository" below), th
 the repository doesn't track yet, before a job changes the file, so that you can restore the original. If it is not
 a git repository, the bridge leaves it alone.
 
-## Bridge daemon (build step 2)
+## Bridge daemon
 
 Needs Node.js 26+ (it runs the TypeScript directly) and Claude Code logged in with a claude.ai account.
 
@@ -169,19 +191,19 @@ bin/claude-bridge status [job] [-w] | list | answer yes|no [job] | stop [job]
 
 - One job works at a time. Each job is an interactive `claude --remote-control` session, so it also
   shows in the Claude app, where it can be watched and answered too.
-- Only the latest job is kept (Alex's decision of 2026-12-04): starting a job deletes every other job, with its
-  events, settings and screen files, and the daemon keeps only the latest job when it starts. Job names stay
-  inside the bridge: voice Claude speaks only of the machine and its current work (see the cloud part).
+- Only the latest job is kept: starting a job deletes every other job, with its events, settings and screen files,
+  and the daemon keeps only the latest job when it starts. Job names stay inside the bridge: voice Claude speaks
+  only of the machine and its current work (see the cloud part).
 - No worktrees: a job works directly in the real folder, on the current branch, and git is the undo.
   A job records its repository, branch and starting commit, and is told not to rewrite history, switch
   branches, stash, or discard changes it didn't make. One job at a time, so jobs can't collide.
 - Permission questions wait for `answer yes|no`, or are asked in the terminal with `-w`. An answer
   given in the Claude app first wins, and the bridge drops the question.
 - A job's reply that ends with `QUESTION: ...` marks the job as asking. Jobs are told to ask that way for
-  anything they need from Alex (an action too, like unlocking something), because only events like a
+  anything they need from the user (an action too, like unlocking something), because only events like a
   question end the wait of voice Claude. `bridge-progress` refuses a note that looks like a request (it ends
-  with a question mark, says "please", or starts with "Alex,") and tells the job to end its turn with
-  `QUESTION:` instead.
+  with a question mark, says "please", or starts with the name of the user and a comma) and tells the job to end
+  its turn with `QUESTION:` instead.
 - A turn that Claude Code ends with an API error (logged out, usage limit, service error) fails the job
   with the reason, through the StopFailure hook, and closes its session, so the next message starts a new
   process that reads the login again. A turn that ends unreported fails the job too: Claude Code's
@@ -189,47 +211,44 @@ bin/claude-bridge status [job] [-w] | list | answer yes|no [job] | stop [job]
   (not during a long build or long thinking) and its prompt has waited a minute for input.
 - A signal from Claude Code that the bridge doesn't understand (an unknown hook event, an unknown
   notification type, an unreadable event line) fails the running job with the reason; for a job that
-  isn't running, Alex is told.
+  isn't running, the user is told.
 - Every failed job sends a push notification, including a turn cut off by a bridge restart (sent when
   the daemon starts again).
-- A job in a project repository (any git repository other than the home config repository) runs in that folder. A job anywhere else, home
-  included, starts in `~/jobs` with its folder added (`--add-dir`): Claude Code never saves trust for
-  the home folder itself.
+- A job in a project repository (any git repository other than the home config repository) runs in that folder. A
+  job anywhere else, home included, starts in `~/jobs` with its folder added (`--add-dir`): Claude Code never saves
+  trust for the home folder itself.
 - Folders outside home need `--outside-home`. Claude Code asks once per project repository, and once
   for `~/jobs`, whether to trust it. The bridge doesn't answer that: open `claude` there once in a terminal.
 
-## Safeguards (build step 6)
+## Safeguards
 
 Every job gets allow / ask / deny rules from `deploy/job-permissions.json`, read at each job start (edit
-it and the next job uses it; a missing or broken file stops jobs from starting). The same rules are in
-`~/.claude/settings.json`, which jobs load too.
+it and the next job uses it; a missing or broken file stops jobs from starting), plus the rules in `extraAllow` of
+the configuration.
 
-- **Nothing is prohibited** (2026-11-15): the deny list stays empty.
-- **Nothing asks** (2026-11-27): the ask list stays empty and no hook asks, on Orion or over `ssh` on
-  Lyra. Force pushes, destructive `sudo` commands, `ssh` / `scp` / `sftp` anywhere, mail, Drive shares
-  and edits to the permission settings all go through. Rules of conduct that are not permission rules still
-  hold, such as asking Alex before a calendar change that would notify guests (`~/.claude/CLAUDE.md`).
-- **Allow:** every tool and connector in use: reads, edits, any shell command, web fetches and searches,
-  Artifacts, and the Google, Claude Docs, Cloudflare browser, Claude Bridge, GitHub and other connectors.
+- **Nothing is prohibited:** the deny list is empty.
+- **Nothing asks:** the ask list is empty and no hook asks. Force pushes, destructive `sudo` commands, `ssh` / `scp`
+  / `sftp` anywhere, mail, Drive shares and edits to the permission settings all go through. Rules of conduct that
+  are not permission rules still hold, such as those in `~/.claude/CLAUDE.md`.
+- **Allow:** every tool and the common claude.ai connectors: reads, edits, any shell command, web fetches and
+  searches, Artifacts, and the Google, Claude Docs, Cloudflare browser and Claude Bridge connectors.
 - Jobs run in auto mode (`console/session.ts`), so the auto mode classifier can still block an action it
   judges dangerous; it blocks rather than asks. The PermissionRequest hook stays in place for any question
   Claude Code raises on its own. git is the undo.
 
 **Confirming by voice** (in voice Claude's instructions, `shared/protocol.ts`): for each permission
 question voice Claude says what is about to happen in as few words as possible, at most eight, naming
-what it affects, then "please confirm". It
-sends yes only if Alex's reply clearly names that action; a bare "yes", "okay" or "aha" doesn't
-count, and it asks again. The bridge doesn't check this; voice Claude judges it.
+what it affects, then "please confirm". It sends yes only if the reply of the user clearly names that action; a bare
+"yes", "okay" or "aha" doesn't count, and it asks again. The bridge doesn't check this; voice Claude judges it.
 
 Bash rules match command prefixes: a reworded command can slip past one, so the rules are a seatbelt
 and git is the undo.
 
 ## Home config repository
 
-`~` is a git repository for config files only. Its `.gitignore` ignores everything (`/*`); a config
-file is tracked only when listed there with `!`. Project repositories under `~/projects` stay separate
-(ignored by the home repository). Tracked now: `.bashrc`, `.profile`, `.gitconfig`,
-`.claude/settings.json`, and `.claude/CLAUDE.md` once it exists.
+If `~` is a git repository for config files only (its `.gitignore` ignores everything with `/*`, and a config
+file is tracked only when listed there with `!`), the bridge protects it. Project repositories under `~/projects`
+stay separate (ignored by the home repository).
 
 Before a job changes a home file the home repository doesn't track yet, the bridge commits that file
 first ("Save ~/<file> before job jN changes it"), so its original can be restored
@@ -237,47 +256,50 @@ first ("Save ~/<file> before job jN changes it"), so its original can be restore
 before the permission check, so allowed edits are covered too. It doesn't copy secrets (`~/.ssh`,
 `~/.gnupg`, the bridge's token and the like) or files over 1 MB into git: those edits are asked about
 instead. Claude Code's own state (`~/.claude/history.jsonl`, session transcripts, todos and the like) isn't
-config, so it is neither saved nor asked about; memory notes are saved. For shell commands that write (`sed -i`, `mv`, `cp`, `rm`, `tee`, `>`, ...) it saves the untracked home files
-the command names by absolute path; a quick shell check skips it for other commands (35 ms instead of 0.45 s).
-Jobs are still told to change home files with the edit tools.
-- State: `~/.claude-bridge/` (jobs.json, events, the owner-only socket); `BRIDGE_STATE_DIR` overrides it.
+config, so it is neither saved nor asked about; memory notes are saved. For shell commands that write (`sed -i`,
+`mv`, `cp`, `rm`, `tee`, `>`, ...) it saves the untracked home files the command names by absolute path; a quick
+shell check skips it for other commands (35 ms instead of 0.45 s). Jobs are still told to change home files with
+the edit tools.
 
-## Cloud part (build steps 3 to 5)
+- State: `~/.claude-bridge/` (config.json, domain, jobs.json, events, the owner-only socket); `BRIDGE_STATE_DIR`
+  overrides it.
+
+## Cloud part
 
 A Cloudflare Worker (`cloud/`) with one Durable Object, the relay. Voice Claude calls the MCP endpoint
 `/mcp`; the relay forwards each call over the daemon's outbound WebSocket (`/agent`) and answers well
 before claude.ai gives up on a tool call (about 270 s).
 
-The server offers two tools, `tool1` and `tool2` (since 2026-11-28; before that, one tool, `claude_code`),
-whose names, descriptions, parameters and server instructions never change, because the Claude app resets
-the "always allow" permission of a tool whenever its definition changes. (They changed once, on 2026-12-04, to
-drop the word "jobs", in the wording of Alex.) Both definitions are the same except for the name. Each tool
-takes `action` and `parameters`. The actions of `tool1` are `send_to_claude_code`, `get_status`,
-`anything_waiting`, `answer` and `stop`; the only action of `tool2` is `wait_for_machine`, the long wait
-(`ACTIONS` in `shared/protocol.ts`). The wait has a tool of its own because claude.ai runs one call of a tool at
-a time: while `wait_for_machine` waits, voice Claude can still call `tool1`.
+The server offers two tools, `tool1` and `tool2`, whose names, descriptions, parameters and server instructions
+never change, because the Claude app resets the "always allow" permission of a tool whenever its definition
+changes. The server instructions name the user and `serverSubject` of the configuration, so those must stay as they
+were when the connector was added. Both definitions are the same except for the name. Each tool takes `action` and
+`parameters`. The actions of `tool1` are `send_to_claude_code`, `get_status`, `anything_waiting`, `answer` and
+`stop`; the only action of `tool2` is `wait_for_machine`, the long wait (`actions` in `shared/protocol.ts`). The
+wait has a tool of its own because claude.ai runs one call of a tool at a time: while `wait_for_machine` waits,
+voice Claude can still call `tool1`.
 
-Voice Claude never hears of jobs (Alex's decision of 2026-12-04): it sends things to a machine and hears back
-from it, and every reply speaks of the machine ("Orion finished. ..."). Each machine keeps only its current
-work, plus a warm session for a fast start. Voice Claude decides whether a message goes on with the current work
-or is new work (`new_work`), and asks Alex when unsure; new work replaces the current work, and a message for
-another folder than that of the current work is always new work.
+Voice Claude never hears of jobs: it sends things to a machine and hears back from it, and every reply speaks of
+the machine ("Orion finished. ..."). Each machine keeps only its current work, plus a warm session for a fast
+start. Voice Claude decides whether a message goes on with the current work or is new work (`new_work`), and asks
+the user when unsure; new work replaces the current work, and a message for another folder than that of the
+current work is always new work.
 
 Both tools also take `list_actions`, which returns the guidance for voice Claude
-(`LISTING_PREAMBLE`) and every action with its tool and the JSON schema of its parameters. The Worker answers
+(`listingPreamble`) and every action with its tool and the JSON schema of its parameters. The Worker answers
 `list_actions` itself, and checks the parameters of every other call against the schema of its action
 (unknown ones are refused, and the error repeats the schema; an action called on the wrong tool is refused
-with the name of its tool) before forwarding the call to Orion. Actions can be added, changed or moved
-between the tools freely; the tool definitions (`TOOLS`, `SERVER_INSTRUCTIONS`) must stay as they are.
+with the name of its tool) before forwarding the call to a machine. Actions can be added, changed or moved
+between the tools freely; the tool definitions (`TOOLS`, `serverInstructions`) must stay as they are.
 
 The tools are marked read-only (`readOnlyHint`), though three actions act,
 because the Claude app's voice mode asks for approval on every call to any other tool, despite
-"always allow"; the safeguards are the job permission rules and the yes or no questions on Orion.
+"always allow"; the safeguards are the job permission rules and the yes or no questions on the machines.
 Since the app may retry a read-only call, `answer` is idempotent: every question gets a reference like
 `orion.kqfa` (the machine, then letters derived from the session and the count of questions; `questionRef` in
 `console/tools.ts`), an answer must name it, and one that doesn't match the current question is ignored.
 
-Sign-in (build step 4): `/mcp` takes OAuth 2.1 bearer tokens only (`@cloudflare/workers-oauth-provider`).
+Sign-in: `/mcp` takes OAuth 2.1 bearer tokens only (`@cloudflare/workers-oauth-provider`).
 The Worker is the authorization server for the Claude connector: a consent page, then GitHub sign-in,
 and only GitHub accounts whose numeric id is in `ALLOWED_GITHUB_IDS` get a token (ids, because a
 username can be renamed and taken by someone else). The id is checked again on every MCP request, so
@@ -295,6 +317,7 @@ GITHUB_CLIENT_ID=<the OAuth app's client id>
 GITHUB_CLIENT_SECRET=<its client secret>
 ALLOWED_GITHUB_IDS=<numeric GitHub user ids, comma-separated>
 ALLOWED_REDIRECT_HOSTS=claude.ai,claude.com,localhost,127.0.0.1   # localhost only for local tests
+BRIDGE_CONFIG=<the content of ~/.claude-bridge/config.json, on one line>
 ```
 
 ```sh
@@ -305,17 +328,16 @@ node spike/oauth-test-client.ts                        # plays the Claude connec
 
 Without the GitHub settings the Worker refuses sign-in and `/mcp` (503); `/agent` and `/health` still work.
 
-## Deployed (build step 5)
+## Deployed
 
-Live on a subdomain of Alex's domain (Cloudflare custom domain, no workers.dev address), connected in Claude as
-the custom connector `https://<the domain>/mcp`. Its own GitHub OAuth app ("Claude Bridge", callback
+The Worker runs on a subdomain of the owner's domain (Cloudflare custom domain, no workers.dev address), connected
+in Claude as the custom connector `https://<the domain>/mcp`, with its own GitHub OAuth app (callback
 `https://<the domain>/callback`). The repository names no domain: it is in `~/.claude-bridge/domain` on every
-machine, which the daemon and `npm run deploy:cloud` read. Settings and secrets live in `~/.claude-bridge/`
-(owner-only): `domain`, `agent-token`, `cloudflare-token` (deploy token), `cloudflare-account-id`,
-`github-client-secret`. The config file names neither the account nor the id of the sign-in store (`OAUTH_KV`):
-Wrangler takes the account from `CLOUDFLARE_ACCOUNT_ID`, and on each deploy binds the store that the deployed Worker
-already has. The first deploy since the ids left the config file has not been tried yet; it should keep the
-existing store, so that voice Claude stays signed in.
+machine, which the daemon and `npm run deploy:cloud` read. Settings and secrets can live in `~/.claude-bridge/`
+(owner-only): `config.json`, `domain`, `agent-token`, and, for deploying, `cloudflare-token` (deploy token),
+`cloudflare-account-id` and `github-client-secret`. The config file of Wrangler names neither the account nor the id
+of the sign-in store (`OAUTH_KV`): Wrangler takes the account from `CLOUDFLARE_ACCOUNT_ID`, and on each deploy binds
+the store that the deployed Worker already has.
 
 ```sh
 export CLOUDFLARE_API_TOKEN=$(cat ~/.claude-bridge/cloudflare-token)
@@ -325,12 +347,12 @@ printf '%s' "$(cat ~/.claude-bridge/github-client-secret)" | npx wrangler secret
 bin/claude-bridge daemon
 ```
 
-Secrets on the Worker: `AGENT_TOKEN` (shared by all the machines, and kept in a password manager), `GITHUB_CLIENT_ID`,
-`GITHUB_CLIENT_SECRET`, `ALLOWED_GITHUB_IDS`.
+Secrets on the Worker: `AGENT_TOKEN` (shared by all the machines; keep a copy in a password manager),
+`GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `ALLOWED_GITHUB_IDS`.
 
-## Running unattended (build step 7)
+## Running unattended
 
-The daemon runs as a systemd user service, `deploy/claude-bridge.service` (linked from the repo, so it
+On Linux the daemon runs as a systemd user service, `deploy/claude-bridge.service` (linked from the repo, so it
 is versioned with the code), with lingering on, so it starts at boot without a login and restarts 5 s
 after a crash. It connects to the relay on its own (the domain in `~/.claude-bridge/domain`).
 
@@ -360,32 +382,33 @@ When Claude Code's version changes (checked at start and hourly, kept in `~/.cla
 voice Claude hears it once, at the next `anything_waiting`: the bridge depends on Claude Code's
 screen text, hooks and flags, so an update is the first suspect when jobs act oddly.
 
-## Several machines: Orion, Vega and others
+## Several machines
 
 The relay holds one daemon connection per machine. All the daemons show the same agent token (`AGENT_TOKEN`), which
-says only that its holder may talk to the Worker (Alex's decision of 2026-11-28). A daemon describes its machine
-in the headers it connects with, from `BRIDGE_MACHINE` (default `orion`) and `MACHINES` in `shared/protocol.ts`:
-`X-Bridge-Machine` (`vega`), `X-Bridge-Job-Prefix` (`m`) and `X-Bridge-Machine-Name` (`Vega`). The relay
-keeps what it learns that way in its storage, and has no list of machines of its own, so adding or removing a
-machine needs no change to the Worker: only a line in `MACHINES`, which only the daemons read.
+says only that its holder may talk to the Worker. A daemon describes its machine in the headers it connects with,
+from `BRIDGE_MACHINE` and the machines of the configuration: `X-Bridge-Machine` (`vega`), `X-Bridge-Job-Prefix`
+(`m`) and `X-Bridge-Machine-Name` (`Vega`). The relay keeps what it learns that way in its storage, and has no list
+of machines of its own, so adding or removing a machine needs only a change to the configuration on the machines,
+and a deploy of the Worker only for the guidance of voice Claude, which describes the machines.
 
 - A new connection of a machine replaces the old one, so that a restarted daemon is never locked out by its own
   stale connection.
 - One shared token is a deliberate shortcut: a machine could claim the name of another. Separate tokens per machine
-  were rejected because all the machines are Alex's, after a leak he would replace every token anyway, and a
+  were rejected because all the machines have one owner, after a leak every token would be replaced anyway, and a
   machine using the wrong name would be noticed quickly.
-- Jobs on Orion are named j1, j2, ...; on Vega m1, m2, ...; on Lyra p1, p2, ... (`JOB_PREFIX` in
-  `console/machine.ts`), but those names stay inside each machine.
+- Each machine names its jobs with its own letter (`prefix` in the configuration): j1, j2, ... on one, m1, m2, ...
+  on another; those names stay inside each machine.
 - The relay sends a call to the machine that the reference of the question names (for `answer`), else to the one
-  that `machine` names, else to Orion for new work (Alex's decision: another machine only when he says so),
+  that `machine` names, else to the default machine for new work (another machine only when the user names it),
   else to the machine that got the latest message (`routeOf` in `cloud/routing.ts`). `anything_waiting` asks every
-  connected machine; with only Orion connected, its answer is as before.
-- Vega offline is normal: Alex starts the bridge there himself when he wants it.
+  connected machine; with only the default machine connected, its answer is passed on as it is.
+- A machine other than the default one may be offline most of the time, such as a Windows PC where the bridge runs
+  only when its owner starts it.
 
-The token is made once, on Orion, with `bin/claude-bridge token`, and given to the Worker with
+The token is made once, on the main machine, with `bin/claude-bridge token`, and given to the Worker with
 `npx wrangler secret put AGENT_TOKEN --config cloud/wrangler.jsonc`. Every other machine stores it with
-`claude-bridge token set`, which asks for it; Alex pastes it from a password manager. To replace the token, delete
-`~/.claude-bridge/agent-token` on Orion and do all of that again, then `token set` and restart on every machine.
+`claude-bridge token set`, which asks for it. To replace the token, delete `~/.claude-bridge/agent-token` on the
+main machine and do all of that again, then `token set` and restart on every machine.
 
 ### The daemon on Windows
 
@@ -403,59 +426,49 @@ Same code, with these differences (`process.platform === 'win32'`):
   32,767 characters.
 - `claude` is `claude.exe` from `~/.local/bin` (the native installer) or the PATH.
 - `bin/bridge-progress` serves Git Bash; `bin/bridge-progress.cmd` serves PowerShell and cmd.
-- It is not a service: `deploy/claude-bridge-vega.cmd` runs it in a console window, sets `BRIDGE_MACHINE`,
+- It is not a service: `deploy/claude-bridge.cmd <machine>` runs it in a console window, sets `BRIDGE_MACHINE`,
   and starts it again after a restart (`claude-bridge restart` exits with code 75) or a
   crash; Ctrl+C ends it. At start and at each restart it runs `git pull --ff-only`, and `npm ci` when the pull
   changed `package-lock.json`; when the pull can't fast-forward, the daemon starts with the code as it is.
 
-Setting it up on Vega (Claude Code there does this):
+Setting it up on a Windows machine (Claude Code there can do this):
 
 1. Needs Node.js 26+, Git for Windows (Git Bash), and Claude Code from the native installer, logged in.
-2. Use the existing clone of this repository (on Vega: `~/Documents/Dev/Claude1st/claude-bridge`), or clone it
-   where Alex keeps his Claude-first repositories; then `npm ci` and `npm test`.
-3. `node console/bridge.ts token set` asks for the shared agent token, which Alex pastes from a password manager, and
-   stores it in `~/.claude-bridge/agent-token`.
-4. Copy the ntfy topic of Orion (`ssh orion cat .claude-bridge/ntfy-topic`) to `~/.claude-bridge/ntfy-topic`, so
-   that Vega jobs notify the same phone app, and likewise the domain (`~/.claude-bridge/domain`).
+2. Clone this repository, then `npm ci` and `npm test`.
+3. `node console/bridge.ts token set` asks for the shared agent token and stores it in
+   `~/.claude-bridge/agent-token`.
+4. Copy the ntfy topic, the domain and the configuration of the main machine (`~/.claude-bridge/ntfy-topic`,
+   `~/.claude-bridge/domain` and `~/.claude-bridge/config.json`) to the same place, so that its jobs notify the
+   same phone app.
 5. Open `claude` once in `~/jobs` and accept the trust question (and once in each project repository a job will
    work in).
-6. Add the rule about `bridge-progress` to `~/.claude/CLAUDE.md` on Vega, as on Orion.
-7. Start `deploy/claude-bridge-vega.cmd`; `https://<the domain>/health` then shows Vega online.
+6. Add the rule about `bridge-progress` to `~/.claude/CLAUDE.md`, as on the other machines.
+7. Start `deploy/claude-bridge.cmd <machine>`; `https://<the domain>/health` then shows the machine online.
 
-### The daemon on Lyra
+### A machine without GitHub credentials
 
-Lyra (Ubuntu) runs the daemon like Orion, as the systemd user service `deploy/claude-bridge.service`, with
-lingering on, so it connects whenever Lyra is switched on. A drop-in,
-`~/.config/systemd/user/claude-bridge.service.d/machine.conf`, sets `BRIDGE_MACHINE=lyra`; its jobs are p1,
-p2, ... Set up from Orion over `ssh alex@lyra` on 2026-12-03:
-
-- Node.js 26 from NodeSource (the same apt source as on Orion) and Claude Code from the native installer.
-- Lyra has no GitHub credentials, so the repository is copied from Orion rather than cloned:
-  `rsync -a --exclude node_modules --exclude cloud/.dev.vars --exclude cloud/.wrangler ~/projects/claude-bridge/ alex@lyra:projects/claude-bridge/`,
-  then `ssh alex@lyra claude-bridge restart` (with the full path `~/projects/claude-bridge/bin/claude-bridge`).
-  The bridge daemon needs no npm packages on Linux.
-- The agent token, the ntfy topic, the domain (`~/.claude-bridge/domain`), `~/.claude/settings.json` and `~/.claude/CLAUDE.md` are copied from Orion.
-- The home folder of Lyra is not a git repository, so the home guard leaves it alone.
-- Claude Code there must be logged in (`claude`, then `/login`) and must trust `~/jobs`, which needs Alex at
-  Lyra once.
+A Linux machine that has no GitHub credentials can get the repository from another machine instead of cloning it:
+`rsync -a --delete --exclude node_modules --exclude cloud/.dev.vars --exclude cloud/.wrangler ~/projects/claude-bridge/ <host>:projects/claude-bridge/`,
+then `ssh <host> projects/claude-bridge/bin/claude-bridge restart`. The bridge daemon needs no npm packages on Linux.
+Copy the agent token, the ntfy topic, the domain and the configuration from `~/.claude-bridge/` too.
 
 The tests run on Linux and Windows in GitHub Actions on every push (`.github/workflows/test.yml`).
 
 ## Speed
 
-Measured 2026-11-15 on Orion (2-core 1.6 GHz Celeron, 5,400 rpm laptop hard drive): a trivial
+Measured 2026-11-15 on a slow Linux machine (2-core 1.6 GHz Celeron, 5,400 rpm laptop hard drive): a trivial
 read-only job took 16 s, of which about 5 s was Claude Code starting, 2 s preparing the first request,
 8.5 s two model calls (Opus 5.5, medium effort). Voice Claude also heard late, up to 28 s after a job
 finished. Fixes:
 
-- `wait_for_machine` waits up to 3.5 minutes (210 s) for the machine to finish, fail, stop or need Alex
-  (`MAX_WAIT_SECONDS` in `shared/protocol.ts`), and voice Claude keeps one such wait going while a machine works
-  (2026-11-25). It is the only action that waits: `get_status` answers at once (2026-11-28). A call that takes more than about 10 s goes on in the background while voice Claude talks.
-  claude.ai hangs up on a call of this connector after 240 s without a byte of the reply ("The connector's
-  server isn't responding", job j118), so a 240 s wait always failed; 210 s leaves a margin. Progress steps don't end the wait, because a
-  result arriving in the background can cut voice Claude off mid-sentence; voice Claude tells them when
-  Alex asks (`get_status`, with `after`). A wait that runs out answers "Nothing yet", without steps.
-  `send_to_claude_code` and `answer` answer at once.
+- `wait_for_machine` waits up to 3.5 minutes (210 s) for the machine to finish, fail, stop or need the user
+  (`MAX_WAIT_SECONDS` in `shared/protocol.ts`), and voice Claude keeps one such wait going while a machine works.
+  It is the only action that waits: `get_status` answers at once. A call that takes more than about 10 s goes on
+  in the background while voice Claude talks. claude.ai hangs up on a call of this connector after 240 s without a
+  byte of the reply ("The connector's server isn't responding"), so a 240 s wait always failed; 210 s leaves a
+  margin. Progress steps don't end the wait, because a result arriving in the background can cut voice Claude off
+  mid-sentence; voice Claude tells them when the user asks (`get_status`, with `after`). A wait that runs out
+  answers "Nothing yet", without steps. `send_to_claude_code` and `answer` answer at once.
 - A warm session: while nothing is busy (after 15 s of quiet), the daemon keeps one Claude Code
   session started in `~/jobs` for the next home-folder job, which types into it. `BRIDGE_WARM=0` turns
   it off. The same job now takes about 10 s.

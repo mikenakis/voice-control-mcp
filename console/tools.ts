@@ -1,7 +1,7 @@
 // [Claude] The actions of the MCP tool (shared/protocol.ts), run on the machine against the job runner.
 // [Claude] Every reply is a few short plain sentences, because voice Claude reads it aloud.
-// [Claude] Replies speak only of the machine and its current work, never of jobs (Alex's decision of 2026-12-04):
-// [Claude] the runner keeps only the current job, so the machine alone says what is meant.
+// [Claude] Replies speak only of the machine and its current work, never of jobs: the runner keeps only the current
+// [Claude] job, so the machine alone says what is meant.
 
 import { type ToolResult, toolWaitSeconds, WAIT_ACTION } from '../shared/protocol.ts';
 import { createHash } from 'node:crypto';
@@ -12,7 +12,10 @@ import { type JobRunner, latestStep, questionIn } from './jobs.ts';
 import { MACHINE, MACHINE_NAME, MACHINE_SUBJECT } from './machine.ts';
 import type { Job, ProgressStep } from './store.ts';
 
-/** [Claude] A folder as Alex hears it: "your home folder", a path under home starting with "~/", or the full path. */
+/**
+ * [Claude] Returns a folder as the user hears it: "your home folder", a path under home starting with "~/", or the full
+ * [Claude] path.
+ */
 export function where(job: Job, home: string): string {
   const folder = job.addDir ?? job.cwd;
   if (folder === home) return 'your home folder';
@@ -21,8 +24,8 @@ export function where(job: Job, home: string): string {
 }
 
 /**
- * [Claude] Returns the reference of the question the job is waiting on, like "orion.kqfa", which `answer` must quote, or
- * [Claude] undefined when it waits on none.
+ * [Claude] Returns the reference of the question the job is waiting on, like "orion.kqfa", which `answer` must quote,
+ * [Claude] or undefined when it waits on none.
  * [Claude] The part before the dot names the machine, so that the relay routes the answer there.
  * [Claude] The letters after it are derived from the session and the count of questions, so that each question gets
  * [Claude] its own reference, and nothing in it sounds like the name or number of a job.
@@ -110,7 +113,7 @@ export function describe(job: Job, now = Date.now(), after?: number): string {
       return `${MACHINE_SUBJECT} is waiting for a yes or no. It wants to ${job.permission?.summary ?? 'do something'}. (Ref ${questionRef(job)}.)`;
     case 'question': {
       // [Claude] Say the text above the question line too, because a job explains its question there (j89.3 and j89.4
-      // [Claude] on 2026-11-23 reached Alex as the bare question).
+      // [Claude] on 2026-11-23 reached the user as the bare question).
       const reply = (job.lastReply ?? '').trim();
       const question = questionIn(reply);
       if (question === undefined) return `${MACHINE_SUBJECT} asked: ${reply} (Ref ${questionRef(job)}.)`;
@@ -137,7 +140,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /**
  * Wait while the job works, up to `seconds`; then the job as it is.
  * [Claude] Progress steps do not end the wait, because a result that arrives in the background can cut voice Claude
- * [Claude] off mid-sentence, so voice Claude hears steps only when Alex asks for them.
+ * [Claude] off mid-sentence, so voice Claude hears steps only when the user asks for them.
  */
 async function settle(runner: JobRunner, id: string, seconds: number): Promise<Job> {
   const until = Date.now() + seconds * 1000;
@@ -191,7 +194,7 @@ async function run(runner: JobRunner, name: string, args: Record<string, unknown
     case WAIT_ACTION: {
       const job = await settle(runner, current().id, waits(name, args));
       // [Claude] Leave the steps and the "(Heard up to step N.)" marker out of a wait that ran out, because voice
-      // [Claude] Claude starts the next wait without a word to Alex, so the steps must still be new when he asks.
+      // [Claude] Claude starts the next wait without a word to the user, so the steps must still be new when asked for.
       if (job.status === 'working') return { text: `Nothing yet: ${MACHINE_NAME} is still working. Call ${WAIT_ACTION} again to keep waiting.` };
       return { text: describe(job) };
     }

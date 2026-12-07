@@ -9,11 +9,11 @@
 // [Claude] - Typed messages wait for the SessionStart hook and are confirmed by UserPromptSubmit (typist.ts).
 // [Claude] - A session whose SessionStart hook doesn't fire within START_TIMEOUT_MS is reported (onNoStart), because
 // [Claude]   it is waiting on a question in its terminal; the terminal output of each job goes to its screen file.
-// - --permission-mode is explicit, so jobs don't depend on the user's default. Jobs run in auto mode,
-//   as Alex does; ask rules still reach the PermissionRequest hook there (checked 2026-11-15).
-// [Claude]   deploy/job-permissions.json has no ask rules (Alex, 2026-11-27), so the hook sees only questions that
+// - --permission-mode is explicit, so jobs don't depend on the user's default.
+// [Claude]   Jobs run in auto mode; ask rules still reach the PermissionRequest hook there (checked 2026-11-15).
+// [Claude]   deploy/job-permissions.json has no ask rules, so the hook sees only questions that
 // [Claude]   Claude Code raises on its own.
-// [Claude] - On Windows (Vega), the pseudo-terminal is ConPTY through node-pty, because pty.py uses Python modules
+// [Claude] - On Windows, the pseudo-terminal is ConPTY through node-pty, because pty.py uses Python modules
 // [Claude]   that exist only on Unix; the hooks run as programs with arguments (exec form), without a shell.
 
 import { spawn } from 'node:child_process';
@@ -27,12 +27,13 @@ const PTY = path.join(import.meta.dirname, 'pty.py');
 const APPEND_EVENT = path.join(import.meta.dirname, 'append-event.ts');
 const BIN = path.join(import.meta.dirname, '..', 'bin');
 const CLAUDE = findClaude();
-/** A PermissionRequest hook waits for Alex; this is only an upper bound (24 h). */
+/** [Claude] A PermissionRequest hook waits for the user; this is only an upper bound (24 h). */
 export const PERMISSION_HOOK_TIMEOUT_S = 86400;
 /**
  * [Claude] How long Claude Code may take to reach the SessionStart hook.
- * [Claude] It takes about 5 s on Orion; a session that takes longer is almost always waiting on a question in its
- * [Claude] terminal, which nobody sees (j31 on 2026-11-17: the "Adding a new directory" question of Claude Code 2.1.326).
+ * [Claude] It takes about 5 s on a slow machine; a session that takes longer is almost always waiting on a question in
+ * [Claude] its terminal, which nobody sees (j31 on 2026-11-17: the "Adding a new directory" question of Claude Code
+ * [Claude] 2.1.326).
  */
 export const START_TIMEOUT_MS = 60_000;
 /**
@@ -150,7 +151,6 @@ export function claudeSettings(o: SessionOptions, platform = process.platform): 
     },
     // [Claude] Give the extra folder through the settings, because since Claude Code 2.1.326 --add-dir asks in the
     // [Claude] terminal whether to trust the folder, and for the home folder the answer holds for one session only.
-    // [Claude] Alex chose this on 2026-11-18.
     ...(o.permissions || o.addDir ? { permissions: { ...o.permissions, ...(o.addDir ? { additionalDirectories: [o.addDir] } : {}) } } : {}),
   };
 }

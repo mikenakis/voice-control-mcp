@@ -1,8 +1,8 @@
 // Jobs: one Claude Code session each, one working at a time. Starting a job closes the previous
 // job's live session; continuing a job types into its live session, or resumes it (--resume) when its
 // process is gone.
-// [Claude] Only the latest job is kept: starting a job deletes every other job (Alex's decision of 2026-12-04),
-// [Claude] because voice Claude speaks only of the current work of a machine, never of jobs.
+// [Claude] Only the latest job is kept: starting a job deletes every other job, because voice Claude speaks only of
+// [Claude] the current work of a machine, never of jobs.
 
 import fs from 'node:fs';
 import os from 'node:os';
@@ -12,6 +12,7 @@ import { BridgeError } from './errors.ts';
 import { prepareWorkplace, realPath, resolveFolder } from './folders.ts';
 import { START_TIMEOUT_MS, type HookCommand, type HookEvent, type PermissionRules, type SessionFactory, type SessionHandle } from './session.ts';
 import { MACHINE_NAME, MACHINE_SUBJECT } from './machine.ts';
+import { capital, user } from '../shared/config.ts';
 import type { Notifier } from './notify.ts';
 import type { Job, ProgressStep, Store } from './store.ts';
 
@@ -43,11 +44,11 @@ export interface RunnerOptions {
   /**
    * Keep a warm session: while no job is busy, one Claude Code session is started in advance for the
    * next home-folder job (the voice default), so that job skips Claude Code's start-up (about 5 s on
-   * Orion). Started only when idle, after warmDelayMs, so it never competes with a running job.
+   * a slow machine). Started only when idle, after warmDelayMs, so it never competes with a running job.
    */
   warm?: boolean;
   warmDelayMs?: number;
-  /** [Claude] Sends a push notification to Alex: a job finished, failed, needs him, or looks stuck. */
+  /** [Claude] Sends a push notification to the user: a job finished, failed, needs the user, or looks stuck. */
   notify?: Notifier;
   /** [Claude] How long a working job may go without activity before it looks stuck (default STUCK_AFTER_MS). */
   stuckAfterMs?: number;
@@ -55,7 +56,7 @@ export interface RunnerOptions {
   stuckCheckMs?: number;
 }
 
-/** [Claude] How long a working job may go without activity before Alex is told it looks stuck (his plan: about 10 minutes). */
+/** [Claude] How long a working job may go without activity before the user is told that it looks stuck. */
 export const STUCK_AFTER_MS = 10 * 60_000;
 export const STUCK_CHECK_MS = 60_000;
 
@@ -64,7 +65,8 @@ const BUSY = new Set(['working', 'permission']);
 export const PROGRESS_NOTE_MAX_LENGTH = 200;
 /** [Claude] How many bridge-progress notes of a turn are kept; older ones are dropped, so the job file stays small. */
 export const NOTES_KEPT = 20;
-const NO = 'Alex said no.';
+/** [Claude] Returns what Claude Code hears when the user answers no. */
+const no = () => `${capital(user())} said no.`;
 /**
  * [Claude] The types of Notification hook events that the bridge understands; any other type fails the turn.
  * [Claude] Prompts for permission reach the bridge through the PermissionRequest hook, and idle_prompt is handled in
@@ -150,7 +152,7 @@ export function hasTranscript(sessionId: string, projectsDir = path.join(os.home
   }
 }
 
-/** What Alex hears for a permission question: the action and its full target. */
+/** [Claude] What the user hears for a permission question: the action and its full target. */
 export function summarize(tool: string, input: unknown): string {
   const i = (input ?? {}) as Record<string, unknown>;
   const s = (v: unknown) => String(v).replace(/\s+/g, ' ').slice(0, 300);
@@ -171,11 +173,12 @@ export function questionIn(reply: string): string | undefined {
 }
 
 /**
- * [Claude] Tells whether a progress note seems to ask Alex for something: it ends with a question mark, says
- * [Claude] "please", or addresses him by name ("Alex, ...").
+ * [Claude] Tells whether a progress note seems to ask the user for something: it ends with a question mark, says
+ * [Claude] "please", or addresses the user by name ("Alex, ...").
  */
 export function looksLikeRequest(note: string): boolean {
-  return /\?\W*$/.test(note) || /\bplease\b/i.test(note) || /^\W*alex\s*[,:!]/i.test(note);
+  const name = user().replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+  return /\?\W*$/.test(note) || /\bplease\b/i.test(note) || new RegExp(`^\\W*${name}\\s*[,:!]`, 'i').test(note);
 }
 
 /**
@@ -210,7 +213,7 @@ export function backgroundTaskEnded(e: HookEvent): string | undefined {
   return typeof id === 'string' ? id : undefined;
 }
 
-/** [Claude] What Alex hears when Claude Code ends a turn with an API error (a StopFailure hook event). */
+/** [Claude] What the user hears when Claude Code ends a turn with an API error (a StopFailure hook event). */
 export function failureReason(e: HookEvent): string {
   const details = [e.error_details, e.last_assistant_message].map((s) => String(s ?? '').replace(/\s+/g, ' ').trim()).filter(Boolean).join(' ').slice(0, 300);
   const said = details ? ` It said: ${details}` : '';
@@ -232,17 +235,19 @@ export function systemPrompt(job: Job): string {
   const folder = job.addDir ?? job.cwd;
   const where = job.addDir ? `${folder} (you start in ${job.cwd}, a scratch folder for jobs; work in ${folder}, and cd there before running commands)` : folder;
   const git = job.repo
-    ? `It is in the git repository ${job.repo}${job.branch ? `, on branch ${job.branch}` : ''}. You work directly there, on the current branch: git is how Alex undoes a job, so leave your changes visible to git. Don't rewrite history, switch branches, stash, or discard changes you didn't make.`
+    ? `It is in the git repository ${job.repo}${job.branch ? `, on branch ${job.branch}` : ''}. You work directly there, on the current branch: git is how ${user()} undoes a job, so leave your changes visible to git. Don't rewrite history, switch branches, stash, or discard changes you didn't make.`
     : `It is not in a git repository, so your changes there can't be undone: be careful with deletes and overwrites.`;
+  const u = user();
+  const U = capital(u);
   return [
-    `You are run by Claude Bridge for Alex, who talks to you by voice from his phone.`,
-    `Alex hears your replies read aloud and doesn't want to hear about jobs: never mention jobs, job names or job numbers in your replies.`,
+    `You are run by Claude Bridge for ${u}, who talks to you by voice from a phone.`,
+    `${U} hears your replies read aloud and doesn't want to hear about jobs: never mention jobs, job names or job numbers in your replies.`,
     `Your working folder is ${where}. Use absolute paths under it for every file you create or change; don't guess paths from session or folder names.`,
     git,
-    `Change files in Alex's home folder only with the Write, Edit, MultiEdit or NotebookEdit tools, never with shell commands (sed -i, mv, cp, redirections): before such a tool changes a home file the home config repository doesn't track yet, the bridge commits that file so its original is saved, and it can't see shell commands.`,
+    `Change files in the home folder only with the Write, Edit, MultiEdit or NotebookEdit tools, never with shell commands (sed -i, mv, cp, redirections): before such a tool changes a home file the home config repository doesn't track yet, the bridge commits that file so its original is saved, and it can't see shell commands.`,
     `Keep your final reply short and plain: it is read aloud.`,
-    `If you need a decision or information from Alex before you can go on, end your reply with a last line that starts with "QUESTION:" followed by the question.`,
-    `The same goes for anything else you need from him, such as unlocking something or plugging something in: end your turn with a QUESTION: line saying what to do and to tell you when it is done. Never ask him for anything in a progress note (bridge-progress) or in the middle of a turn: nobody is told about those, so the job would wait unnoticed.`,
+    `If you need a decision or information from ${u} before you can go on, end your reply with a last line that starts with "QUESTION:" followed by the question.`,
+    `The same goes for anything else you need from ${u}, such as unlocking something or plugging something in: end your turn with a QUESTION: line saying what to do and to tell you when it is done. Never ask ${u} for anything in a progress note (bridge-progress) or in the middle of a turn: nobody is told about those, so the job would wait unnoticed.`,
   ].join(' ');
 }
 
@@ -262,7 +267,7 @@ export class JobRunner {
   constructor(o: RunnerOptions) {
     this.o = o;
     // A turn that was running when the bridge stopped can't be followed any more.
-    // [Claude] Fail it through update, so that Alex is told, because every failed job must reach him.
+    // [Claude] Fail it through update, so that the user is told, because every failed job must reach the user.
     for (const j of o.store.all()) {
       if (BUSY.has(j.status)) {
         this.update(j, { status: 'failed', permission: undefined, error: 'The bridge restarted during this turn. Send the message again to carry on.' });
@@ -281,8 +286,8 @@ export class JobRunner {
   }
 
   /**
-   * [Claude] Applies a change to a job and tells Alex about a change of status he cares about (Alex's plan of
-   * [Claude] 2026-11-17: a job finished, or waits for his answer).
+   * [Claude] Applies a change to a job and tells the user about a change of status that matters: a job finished, or
+   * [Claude] waits for an answer.
    */
   private update(job: Job, change: Partial<Job>) {
     const before = job.status;
@@ -303,8 +308,8 @@ export class JobRunner {
   }
 
   /**
-   * [Claude] Tells Alex once about a working job that has shown no activity for stuckAfterMs, and never stops it
-   * [Claude] (Alex's plan: alert only, he decides).
+   * [Claude] Tells the user once about a working job that has shown no activity for stuckAfterMs, and never stops it,
+   * [Claude] so that the user decides.
    * [Claude] A job that becomes active again and then goes quiet again is reported again.
    */
   checkStuck(now: number) {
@@ -461,7 +466,7 @@ export class JobRunner {
     if (!job || !waiting) throw new BridgeError(id ? `Job ${id} isn't waiting for a yes or no.` : 'No job is waiting for a yes or no.', 409);
     this.pending.delete(job.id);
     this.update(job, { status: 'working', permission: undefined });
-    waiting.resolve(decision === 'yes' ? { behavior: 'allow' } : { behavior: 'deny', message: NO });
+    waiting.resolve(decision === 'yes' ? { behavior: 'allow' } : { behavior: 'deny', message: no() });
     return job;
   }
 
@@ -478,12 +483,12 @@ export class JobRunner {
     // A permission question it was waiting on is answered no, so its hook doesn't hang on.
     const waiting = this.pending.get(job.id);
     this.pending.delete(job.id);
-    waiting?.resolve({ behavior: 'deny', message: 'Alex stopped this job.' });
+    waiting?.resolve({ behavior: 'deny', message: `${capital(user())} stopped this job.` });
     if (this.live?.jobId === job.id) this.live.handle.interrupt();
     return job;
   }
 
-  /** Called for a job's PermissionRequest hook; resolves when Alex answers through the bridge. */
+  /** [Claude] Called for a job's PermissionRequest hook; resolves when the user answers through the bridge. */
   requestPermission(jobId: string, hook: { tool_name?: string; tool_input?: unknown }): PermissionWait {
     const job = this.get(jobId);
     const tool = hook.tool_name ?? 'a tool';
@@ -528,7 +533,7 @@ export class JobRunner {
     restart();
   }
 
-  /** Something to tell Alex once, at the start of the next call (e.g. Claude Code was updated). */
+  /** [Claude] Something to tell the user once, at the start of the next call (e.g. Claude Code was updated). */
   addNotice(text: string) {
     if (!this.notices.includes(text)) this.notices.push(text);
   }
@@ -599,12 +604,13 @@ export class JobRunner {
     const job = this.get(id);
     const text = note.replace(/\s+/g, ' ').trim();
     if (!text) throw new BridgeError('The progress note is empty.');
-    // [Claude] Refuse a note that asks Alex for something, because the wait of voice Claude ends only on events such
-    // [Claude] as a question, never on a progress note, so a request made in a note leaves the job waiting unnoticed.
+    // [Claude] Refuse a note that asks the user for something, because the wait of voice Claude ends only on events
+    // [Claude] such as a question, never on a progress note, so a request made in a note leaves the job waiting
+    // [Claude] unnoticed.
     // [Claude] The error tells the job how to ask instead.
     if (looksLikeRequest(text)) {
       throw new BridgeError(
-        'This progress note seems to ask Alex for something, but progress notes are never answered and nobody is told about them. To ask Alex for a decision, information or an action, end your turn with a last line that starts with "QUESTION:". If the note asks nothing, reword it as a plain statement of what you are doing.',
+        `This progress note seems to ask ${user()} for something, but progress notes are never answered and nobody is told about them. To ask ${user()} for a decision, information or an action, end your turn with a last line that starts with "QUESTION:". If the note asks nothing, reword it as a plain statement of what you are doing.`,
       );
     }
     if (!BUSY.has(job.status)) throw new BridgeError(`Job ${id} isn't running, so it can't report progress.`, 409);
@@ -723,7 +729,7 @@ export class JobRunner {
       this.update(job, { background: left.length ? left : undefined });
     }
     switch (e.hook_event_name) {
-      case 'UserPromptSubmit': // also when Alex types on the phone or at claude.ai/code
+      case 'UserPromptSubmit': // [Claude] also when the user types on the phone or at claude.ai/code
         // [Claude] Ignore the report of a background task that ends while the job is not working (stopped or failed),
         // [Claude] because Claude Code submits that report as a prompt of its own and answers it in a turn that nobody
         // [Claude] asked for.
@@ -784,9 +790,8 @@ export class JobRunner {
   }
 
   /**
-   * [Claude] Fails the turn of a job when its session sends a signal the bridge doesn't understand (Alex's rule of
-   * [Claude] 2026-11-19), because the bridge can't tell whether the turn still runs; a job that isn't busy keeps its
-   * [Claude] status, but Alex is told.
+   * [Claude] Fails the turn of a job when its session sends a signal the bridge doesn't understand, because the bridge
+   * [Claude] can't tell whether the turn still runs; a job that isn't busy keeps its status, but the user is told.
    */
   private notUnderstood(job: Job, what: string, handle: SessionHandle) {
     const error = `Claude Code sent something the bridge doesn't understand: ${what}. A Claude Code update may have changed it. Send the message again.`;
@@ -802,7 +807,7 @@ export class JobRunner {
   /**
    * [Claude] Fails the turn of a job and closes its session.
    * [Claude] The session is closed because the next message for the job then starts a new Claude Code process, which
-   * [Claude] reads the login again (Alex may have signed in again meanwhile).
+   * [Claude] reads the login again (the user may have signed in again meanwhile).
    */
   private fail(job: Job, error: string, handle: SessionHandle) {
     this.submitted.delete(job.id);

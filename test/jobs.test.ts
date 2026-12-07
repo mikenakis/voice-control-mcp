@@ -502,6 +502,7 @@ test('the real rules file: valid, nothing prohibited, and nothing asks', async (
   assert.equal(r.deny.length, 0); // Alex: nothing outright prohibited
   assert.equal(r.ask.length, 0); // [Claude] Alex, 2026-11-27: nothing asks
   for (const rule of ['Read', 'Edit', 'Bash', 'mcp__claude_ai_Claude_Docs']) assert.ok(r.allow.includes(rule), rule); // Alex: fewer questions
+  assert.ok(r.allow.includes('mcp__github'), 'the extraAllow of the configuration');
   for (const rule of r.allow) assert.ok(!r.deny.includes(rule) && !r.ask.includes(rule), `${rule} is in two lists`);
 });
 

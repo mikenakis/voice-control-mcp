@@ -1,6 +1,6 @@
 // [Claude] A hook of a job on Windows: appends the hook input (one JSON object) as one line to the events file of the
 // [Claude] job, which the daemon tails.
-// [Claude] It does what the shell hook `cat >> file; echo >> file` does on Orion, without a shell, because Claude
+// [Claude] It does what the shell hook `cat >> file; echo >> file` does on Linux, without a shell, because Claude
 // [Claude] Code on Windows runs a hook without `args` through Git Bash or PowerShell, whichever it finds.
 //
 // [Claude] Usage (set up by the daemon): node append-event.ts <events file>, hook input on stdin.
