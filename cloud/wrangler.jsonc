@@ -2,7 +2,8 @@
   "$schema": "../node_modules/wrangler/config-schema.json",
   "name": "claude-bridge",
   "main": "worker.ts",
-  "account_id": "REDACTED",
+  // [Claude] The account is not named here, so that each deployer configures their own: Wrangler takes it from the
+  // [Claude] environment variable CLOUDFLARE_ACCOUNT_ID, else from the only account that its sign-in can see.
   "compatibility_date": "2026-10-01",
   // CIMD client lookups must not reach private addresses (SSRF protection, workers-oauth-provider).
   "compatibility_flags": ["global_fetch_strictly_public"],
@@ -18,7 +19,9 @@
     { "tag": "v2", "renamed_classes": [{ "from": "Hub", "to": "Relay" }] }
   ],
   // OAuth grants, tokens and clients (hashed / encrypted by workers-oauth-provider). Local in wrangler dev.
-  "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "REDACTED" }],
+  // [Claude] The namespace has no id here, so that no deployer has to configure one: on deploy, Wrangler binds the
+  // [Claude] namespace that the deployed Worker already has under OAUTH_KV, and creates one on the first deploy.
+  "kv_namespaces": [{ "binding": "OAUTH_KV" }],
   "observability": { "enabled": true },
   // Local only: `wrangler dev` listens on 127.0.0.1; cloud/.dev.vars overrides PUBLIC_URL there.
   "dev": { "ip": "127.0.0.1", "port": 8787 }

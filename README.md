@@ -68,18 +68,15 @@ bridge checks ids, not usernames, because a username can be renamed and then tak
 ### 3. Deploy the Worker to Cloudflare
 
 Sign in to Cloudflare with `npx wrangler login`, or set `CLOUDFLARE_API_TOKEN` to an API token that may edit
-Workers, Workers KV and the DNS of your domain. Then make the store that the Worker keeps sign-ins in:
-
-```sh
-npx wrangler kv namespace create OAUTH_KV --config cloud/wrangler.jsonc
-```
+Workers, Workers KV and the DNS of your domain. If that sign-in can see more than one Cloudflare account, set
+`CLOUDFLARE_ACCOUNT_ID` to the id of the account to use (`npx wrangler whoami` lists them). The config file names no
+account, and no id of the store that the Worker keeps sign-ins in: the first deploy creates that store, and later
+deploys keep it.
 
 Edit `cloud/wrangler.jsonc`:
 
-- `account_id`: the id of your Cloudflare account (`npx wrangler whoami` prints it).
 - `routes` → `pattern`: `claude-bridge.example.com`.
 - `vars` → `PUBLIC_URL`: `https://claude-bridge.example.com`.
-- `kv_namespaces` → `id`: the id that the command above printed.
 
 Make the agent token, with which the daemons of your machines sign in to the Worker, and deploy:
 
@@ -313,10 +310,15 @@ Without the GitHub settings the Worker refuses sign-in and `/mcp` (503); `/agent
 Live at `https://claude-bridge.example.com` (Cloudflare custom domain, no workers.dev address), connected
 in Claude as the custom connector `https://claude-bridge.example.com/mcp`. Its own GitHub OAuth app
 ("Claude Bridge", callback `https://claude-bridge.example.com/callback`). Settings and secrets live in
-`~/.claude-bridge/` (owner-only): `agent-token`, `cloudflare-token` (deploy token), `github-client-secret`.
+`~/.claude-bridge/` (owner-only): `agent-token`, `cloudflare-token` (deploy token), `cloudflare-account-id`,
+`github-client-secret`. The config file names neither the account nor the id of the sign-in store (`OAUTH_KV`):
+Wrangler takes the account from `CLOUDFLARE_ACCOUNT_ID`, and on each deploy binds the store that the deployed Worker
+already has. The first deploy since the ids left the config file has not been tried yet; it should keep the
+existing store, so that voice Claude stays signed in.
 
 ```sh
 export CLOUDFLARE_API_TOKEN=$(cat ~/.claude-bridge/cloudflare-token)
+export CLOUDFLARE_ACCOUNT_ID=$(cat ~/.claude-bridge/cloudflare-account-id)
 npx wrangler deploy --config cloud/wrangler.jsonc
 printf '%s' "$(cat ~/.claude-bridge/github-client-secret)" | npx wrangler secret put GITHUB_CLIENT_SECRET --config cloud/wrangler.jsonc
 bin/claude-bridge daemon --relay wss://claude-bridge.example.com/agent
