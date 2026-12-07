@@ -20,7 +20,7 @@ app and their own machines. You need:
 - A claude.ai account, for voice Claude and for Claude Code.
 - At least one machine to run Claude Code on: Linux (with systemd) or Windows. Each machine needs Node.js 26 or
   later, git, and Claude Code from the native installer, logged in with the claude.ai account. On Windows it also
-  needs Git for Windows (Git Bash).
+  needs Git for Windows (Git Bash) and the .NET 10 SDK, for the tray application.
 
 In the steps below, replace `claude-bridge.example.com` with your subdomain.
 
@@ -148,11 +148,16 @@ loginctl enable-linger                     # so that it starts at boot, without 
 journalctl --user -u claude-bridge -f      # its log
 ```
 
-On a Windows machine, the daemon runs in a console window, started by `deploy/claude-bridge.cmd <machine>`, such as
-`deploy\claude-bridge.cmd vega`; a shortcut to it with that argument starts the bridge there. Run `npm ci` first.
+On a Windows machine, the daemon runs under a tray application, which starts at logon; see "The daemon on Windows"
+below.
 
 On every machine other than the first, store the same agent token with `node console/bridge.ts token set`, which
-asks for it.
+asks for it. On Windows, paste the token with a right-click, or run the command in Windows Terminal: in a classic
+console window, Node puts the console in raw mode, so Ctrl+V arrives as a single control character, and the command
+refuses it as not an agent token.
+
+The daemon writes its log to `~/.claude-bridge/daemon.log` as well as to the console, and renames it to
+`daemon.log.1` when it grows over 10 MB.
 
 `https://claude-bridge.example.com/health` now shows each machine whose daemon runs as online.
 
@@ -402,8 +407,7 @@ and a deploy of the Worker only for the guidance of voice Claude, which describe
   that `machine` names, else to the default machine for new work (another machine only when the user names it),
   else to the machine that got the latest message (`routeOf` in `cloud/routing.ts`). `anything_waiting` asks every
   connected machine; with only the default machine connected, its answer is passed on as it is.
-- A machine other than the default one may be offline most of the time, such as a Windows PC where the bridge runs
-  only when its owner starts it.
+- A machine other than the default one may be offline most of the time, such as a Windows PC that is often off.
 
 The token is made once, on the main machine, with `bin/claude-bridge token`, and given to the Worker with
 `npx wrangler secret put AGENT_TOKEN --config cloud/wrangler.jsonc`. Every other machine stores it with
@@ -426,14 +430,28 @@ Same code, with these differences (`process.platform === 'win32'`):
   32,767 characters.
 - `claude` is `claude.exe` from `~/.local/bin` (the native installer) or the PATH.
 - `bin/bridge-progress` serves Git Bash; `bin/bridge-progress.cmd` serves PowerShell and cmd.
-- It is not a service: `deploy/claude-bridge.cmd <machine>` runs it in a console window, sets `BRIDGE_MACHINE`,
-  and starts it again after a restart (`claude-bridge restart` exits with code 75) or a
-  crash; Ctrl+C ends it. At start and at each restart it runs `git pull --ff-only`, and `npm ci` when the pull
-  changed `package-lock.json`; when the pull can't fast-forward, the daemon starts with the code as it is.
+- It is not a service, because a service runs in session 0, which has no desktop, so jobs that need the desktop
+  (computer use, starting a browser, the clipboard) would fail there. Instead, a tray application (`tray/`, .NET 10,
+  Windows Forms) starts at logon from the Run key of the user, and runs the daemon without a console window:
+  - It sets `BRIDGE_MACHINE` from its argument (`ClaudeBridgeTray.exe vega`).
+  - It starts the daemon again after a restart (`claude-bridge restart` exits with code 75) or a crash, waiting 5 s
+    after a crash, doubling to 60 s while the crashes go on.
+  - At start and at each restart it runs `git pull --ff-only`, and `npm ci` when the pull changed
+    `package-lock.json`; when the pull can't fast-forward, the daemon starts with the code as it is.
+  - Its icon in the notification area shows the state of the daemon: orange with a green dot while it is connected
+    to the relay, orange with an amber dot while it runs but is not connected, gray while it doesn't run. The
+    tooltip says the same in words.
+  - Its menu has "Open log" (also a double-click on the icon), "Restart" (`claude-bridge restart`) and "Quit", which
+    stops the daemon by closing its standard input (`claude-bridge daemon --stop-on-stdin-close`), as Ctrl+C would.
+    The daemon also stops when the tray application dies.
+  - It writes its own lines (`tray: ...`) and the error output of the daemon (`daemon: ...`) to `daemon.log` too, so
+    one file tells everything.
+  - It runs from its build folder in the repository, so a change to `tray/` needs a rebuild, after "Quit".
 
 Setting it up on a Windows machine (Claude Code there can do this):
 
-1. Needs Node.js 26+, Git for Windows (Git Bash), and Claude Code from the native installer, logged in.
+1. Needs Node.js 26+, Git for Windows (Git Bash), the .NET 10 SDK, and Claude Code from the native installer,
+   logged in.
 2. Clone this repository, then `npm ci` and `npm test`.
 3. `node console/bridge.ts token set` asks for the shared agent token and stores it in
    `~/.claude-bridge/agent-token`.
@@ -443,7 +461,18 @@ Setting it up on a Windows machine (Claude Code there can do this):
 5. Open `claude` once in `~/jobs` and accept the trust question (and once in each project repository a job will
    work in).
 6. Add the rule about `bridge-progress` to `~/.claude/CLAUDE.md`, as on the other machines.
-7. Start `deploy/claude-bridge.cmd <machine>`; `https://<the domain>/health` then shows the machine online.
+7. Build the tray application with `dotnet build -c Release tray` (needs the .NET 10 SDK).
+8. Make it start at logon, with the name of the machine as its argument, by adding a value to the Run key of the user
+   (in PowerShell, from the repository folder):
+
+   ```powershell
+   Set-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Run 'Claude Bridge' "`"$PWD\tray\bin\Release\net10.0-windows\ClaudeBridgeTray.exe`" vega"
+   ```
+
+   If Claude Code does this from the Claude desktop app, the write lands in the private registry of the app, so it
+   must run the command outside the app.
+9. Start `tray\bin\Release\net10.0-windows\ClaudeBridgeTray.exe vega` (or log on again);
+   `https://<the domain>/health` then shows the machine online.
 
 ### A machine without GitHub credentials
 

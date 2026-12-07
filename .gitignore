@@ -7,4 +7,6 @@ cloud/.dev.vars
 cloud/.wrangler/
 .wrangler/
 .vs/
+tray/bin/
+tray/obj/
 
