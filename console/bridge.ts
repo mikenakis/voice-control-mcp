@@ -97,8 +97,8 @@ Lists all jobs, newest first, one line each: name, status, title and folder.
 
   answer: `claude-bridge answer yes|no [<job>]
 
-Answers the permission question that a job waits on (default: the job that waits). An answer given in the
-Claude app first wins.`,
+Answers the permission question that a job waits on (default: the job that waits). When jobs run with
+Remote Control, an answer given in the Claude app first wins.`,
 
   stop: `claude-bridge stop [<job>]
 

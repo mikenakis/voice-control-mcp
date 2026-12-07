@@ -38,6 +38,11 @@ export interface BridgeConfig {
   serverSubject: string;
   /** [Claude] Permission rules that every job gets in addition to the allow rules of deploy/job-permissions.json. */
   extraAllow: string[];
+  /**
+   * [Claude] Whether jobs run with Remote Control, which shows them in the Claude app and on claude.ai/code.
+   * [Claude] The Claude app notifies the phone each time a job with Remote Control ends a turn, so it is off by default.
+   */
+  remoteControl: boolean;
 }
 
 /** [Claude] Is the configuration of an owner who has written no config.json: one machine, called "main". */
@@ -47,6 +52,7 @@ export const DEFAULT_CONFIG: BridgeConfig = {
   machines: { main: { name: 'the main machine', prefix: 'j' } },
   serverSubject: 'Claude Code on the machines of the user',
   extraAllow: [],
+  remoteControl: false,
 };
 
 /** [Claude] Returns the machine named by `raw` (" Vega " gives "vega"), or undefined if it is no machine name. */
@@ -99,7 +105,9 @@ export function parseConfig(text: string | undefined, source: string): BridgeCon
   if (!machines[defaultMachine]) fail(`names "${defaultMachine}" as "defaultMachine", which is not one of its machines.`);
   const extraAllow = raw.extraAllow ?? [];
   if (!Array.isArray(extraAllow) || !extraAllow.every((x) => typeof x === 'string' && x.trim())) fail('needs "extraAllow" as a list of permission rules.');
-  return { user, defaultMachine, machines, serverSubject: textOf('serverSubject', `Claude Code on the machines of ${user}`), extraAllow: extraAllow as string[] };
+  const remoteControl = raw.remoteControl ?? false;
+  if (typeof remoteControl !== 'boolean') fail('needs "remoteControl" as true or false.');
+  return { user, defaultMachine, machines, serverSubject: textOf('serverSubject', `Claude Code on the machines of ${user}`), extraAllow: extraAllow as string[], remoteControl: remoteControl as boolean };
 }
 
 let current: BridgeConfig = DEFAULT_CONFIG;
