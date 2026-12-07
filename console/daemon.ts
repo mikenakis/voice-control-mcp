@@ -87,8 +87,8 @@ export function relayDomain(p: DaemonPaths): string | undefined {
 export const RESTART_DELAY_MS = 3000;
 /**
  * [Claude] The exit code of the daemon when it ends for a restart.
- * [Claude] systemd starts the daemon again after any exit; the Windows start script does so after any exit but 0,
- * [Claude] which Ctrl+C gives.
+ * [Claude] systemd starts the daemon again after any exit; the tray application on Windows does so after any exit but
+ * [Claude] 0, which its menu item "Quit" gives, and after this code it first updates the code of the bridge.
  */
 export const RESTART_EXIT_CODE = 75;
 const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
