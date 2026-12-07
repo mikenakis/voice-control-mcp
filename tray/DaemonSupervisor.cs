@@ -31,8 +31,9 @@ sealed class DaemonSupervisor
 {
 	// [Claude] RESTART_EXIT_CODE in console/daemon.ts, with which the daemon exits for `claude-bridge restart`.
 	const int restartExitCode = 75;
-	static readonly TimeSpan minimumRetryDelay = TimeSpan.FromSeconds( 5 );
-	static readonly TimeSpan maximumRetryDelay = TimeSpan.FromSeconds( 60 );
+	// [Claude] An attempt to start the daemon costs about 0.15 s, so the attempts can be frequent.
+	static readonly TimeSpan minimumRetryDelay = TimeSpan.FromSeconds( 1 );
+	static readonly TimeSpan maximumRetryDelay = TimeSpan.FromSeconds( 10 );
 	// [Claude] A daemon that ran this long before it crashed was working, so the next crash starts the delays over.
 	static readonly TimeSpan stableRunDuration = TimeSpan.FromMinutes( 1 );
 	// [Claude] The daemon stops its jobs and closes its connection to the relay before it exits, which takes seconds.
@@ -46,6 +47,9 @@ sealed class DaemonSupervisor
 	readonly object @lock = new();
 	Process? daemon;
 	DateTime quitTime;
+	// [Claude] The number of failed starts in a row; only the first one of a row is logged, so that the log file does not
+	// [Claude] fill up while the daemon can't start, such as while another daemon runs.
+	int failureCount;
 
 	public DaemonSupervisor( string repositoryFolder, string? machine, LogFile logFile, Action<DaemonStatus> statusChanged )
 	{
@@ -116,12 +120,18 @@ sealed class DaemonSupervisor
 				logFile.Append( "tray: the daemon exited for a restart" );
 				updateNeeded = true;
 				retryDelay = minimumRetryDelay;
+				lock( @lock )
+					failureCount = 0;
 				continue;
 			}
 			if( DateTime.UtcNow - startTime > stableRunDuration )
 				retryDelay = minimumRetryDelay;
 			string seconds = $"{retryDelay.TotalSeconds:0} s";
-			logFile.Append( $"tray: the daemon exited with code {exitCode}; starting it again in {seconds}" );
+			int failuresInRow;
+			lock( @lock )
+				failuresInRow = ++failureCount;
+			if( failuresInRow == 1 )
+				logFile.Append( $"tray: the daemon exited with code {exitCode}; starting it again in {seconds}, then less and less often, up to every {maximumRetryDelay.TotalSeconds:0} s, without logging the failures that follow" );
 			statusChanged( new DaemonStatus( DaemonState.Waiting, $"exited with code {exitCode}; starting again in {seconds}" ) );
 			quitEvent.WaitOne( retryDelay );
 			retryDelay = retryDelay * 2 < maximumRetryDelay ? retryDelay * 2 : maximumRetryDelay;
@@ -184,17 +194,32 @@ sealed class DaemonSupervisor
 		{
 			if( e.Data == null )
 				return;
-			if( e.Data.Contains( " relay connected to ", StringComparison.Ordinal ) )
+			// [Claude] Take the last line of a successful start (startDaemon in console/daemon.ts) as the end of a row of
+			// [Claude] failed starts.
+			if( e.Data.Contains( " bridge daemon listening on ", StringComparison.Ordinal ) )
+			{
+				lock( @lock )
+				{
+					if( failureCount > 0 )
+						logFile.Append( $"tray: the daemon started after {failureCount} failed attempts" );
+					failureCount = 0;
+				}
+			}
+			else if( e.Data.Contains( " relay connected to ", StringComparison.Ordinal ) )
 				statusChanged( new DaemonStatus( DaemonState.Connected, "connected to the relay" ) );
 			else if( e.Data.Contains( " relay closed", StringComparison.Ordinal ) || e.Data.Contains( " relay connection error", StringComparison.Ordinal ) || e.Data.Contains( " relay can't connect", StringComparison.Ordinal ) || e.Data.Contains( " relay: no pong", StringComparison.Ordinal ) )
 				statusChanged( new DaemonStatus( DaemonState.Running, "running, not connected to the relay" ) );
 		};
 		// [Claude] Write what the daemon prints to its standard error to the log file, because that is where a crash, or
-		// [Claude] the reason why the daemon can't start, appears.
+		// [Claude] the reason why the daemon can't start, appears; but not for a start that follows a failed one, because it
+		// [Claude] most likely fails for the same reason.
 		process.ErrorDataReceived += ( _, e ) =>
 		{
-			if( e.Data != null )
-				logFile.Append( $"daemon: {e.Data}" );
+			if( e.Data == null )
+				return;
+			lock( @lock )
+				if( failureCount == 0 )
+					logFile.Append( $"daemon: {e.Data}" );
 		};
 		process.BeginOutputReadLine();
 		process.BeginErrorReadLine();

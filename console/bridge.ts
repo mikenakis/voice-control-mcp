@@ -265,13 +265,9 @@ async function main() {
         console.log(line);
         toFile(line);
       };
-      let d: Awaited<ReturnType<typeof startDaemon>>;
-      try {
-        d = await startDaemon({ relayUrl, log, exit: () => void stop(RESTART_EXIT_CODE) });
-      } catch (e) {
-        toFile(`${new Date().toISOString()} the daemon can't start: ${(e as Error).message}`);
-        throw e;
-      }
+      // [Claude] A failed start is reported on the standard error only, where systemd and the tray application on
+      // [Claude] Windows log it.
+      const d = await startDaemon({ relayUrl, log, exit: () => void stop(RESTART_EXIT_CODE) });
       const stop = async (code = 0) => {
         await d.close(code === RESTART_EXIT_CODE);
         process.exit(code);

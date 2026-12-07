@@ -434,8 +434,9 @@ Same code, with these differences (`process.platform === 'win32'`):
   (computer use, starting a browser, the clipboard) would fail there. Instead, a tray application (`tray/`, .NET 10,
   Windows Forms) starts at logon from the Run key of the user, and runs the daemon without a console window:
   - It sets `BRIDGE_MACHINE` from its argument (`ClaudeBridgeTray.exe vega`).
-  - It starts the daemon again after a restart (`claude-bridge restart` exits with code 75) or a crash, waiting 5 s
-    after a crash, doubling to 60 s while the crashes go on.
+  - It starts the daemon again after a restart (`claude-bridge restart` exits with code 75) or a crash, waiting 1 s
+    after a crash, doubling up to 10 s while the crashes go on; an attempt costs about 0.15 s. Of a row of failed
+    starts, only the first one is logged, and then the start that ends the row.
   - At start and at each restart it runs `git pull --ff-only`, and `npm ci` when the pull changed
     `package-lock.json`; when the pull can't fast-forward, the daemon starts with the code as it is.
   - Its icon in the notification area shows the state of the daemon: orange with a green dot while it is connected

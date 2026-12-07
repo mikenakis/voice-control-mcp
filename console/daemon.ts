@@ -203,11 +203,6 @@ export async function startDaemon(
 ) {
   const p = opts.paths ?? paths();
   const log = opts.log ?? ((m: string) => console.log(`${new Date().toISOString()} ${m}`));
-  const file = configFile();
-  log(`configuration: ${fs.existsSync(file) ? file : `none (no ${file}), so the defaults`}`);
-  log(`this machine: ${MACHINE} (${MACHINE_NAME})`);
-  log(`default machine: ${CONFIG.defaultMachine} (${defaultMachineName()})`);
-  log(`relay: ${opts.relayUrl ?? 'none, so the daemon serves only this terminal'}`);
   fs.mkdirSync(p.stateDir, { recursive: true, mode: 0o700 });
   if (await socketInUse(p.socket)) throw new BridgeError(`A bridge daemon is already running (${p.socket}).`);
   // [Claude] Remove a socket left behind by a crash; a named pipe goes away with the process that made it.
@@ -216,7 +211,6 @@ export async function startDaemon(
   // [Claude] Turn on push notifications when `claude-bridge ntfy` has created a topic.
   const topic = readTopic(path.join(p.stateDir, 'ntfy-topic'));
   const notify = opts.notify ?? (topic ? ntfyNotifier(topic, log) : undefined);
-  log(notify ? 'push notifications on (ntfy)' : 'push notifications off: no ntfy topic (claude-bridge ntfy creates one)');
 
   const runner = new JobRunner({
     notify,
@@ -327,7 +321,6 @@ export async function startDaemon(
   } finally {
     process.umask(oldMask);
   }
-  log(`bridge daemon listening on ${p.socket}`);
 
   // [Claude] Claude Code's version: a change is told to the user once (build step 7). Checked now and hourly.
   const versionFile = path.join(p.stateDir, 'claude-version');
@@ -350,6 +343,17 @@ export async function startDaemon(
     relay = new Relay({ url: opts.relayUrl, token, runTool: (name, args) => runTool(runner, name, args), log });
     relay.start();
   }
+
+  // [Claude] Log the configuration only once the start has succeeded, so that a daemon that the tray application on
+  // [Claude] Windows tries again and again to start, such as while another daemon runs, does not fill the log file.
+  // [Claude] The reason for a failed start is in the error that the daemon prints.
+  const file = configFile();
+  log(`configuration: ${fs.existsSync(file) ? file : `none (no ${file}), so the defaults`}`);
+  log(`this machine: ${MACHINE} (${MACHINE_NAME})`);
+  log(`default machine: ${CONFIG.defaultMachine} (${defaultMachineName()})`);
+  log(`relay: ${opts.relayUrl ?? 'none, so the daemon serves only this terminal'}`);
+  log(notify ? 'push notifications on (ntfy)' : 'push notifications off: no ntfy topic (claude-bridge ntfy creates one)');
+  log(`bridge daemon listening on ${p.socket}`);
 
   return {
     runner,
