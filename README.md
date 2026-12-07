@@ -73,16 +73,15 @@ Workers, Workers KV and the DNS of your domain. If that sign-in can see more tha
 account, and no id of the store that the Worker keeps sign-ins in: the first deploy creates that store, and later
 deploys keep it.
 
-Edit `cloud/wrangler.jsonc`:
-
-- `routes` → `pattern`: `claude-bridge.example.com`.
-- `vars` → `PUBLIC_URL`: `https://claude-bridge.example.com`.
+Put your subdomain in the file `~/.claude-bridge/domain`, which the deploy script and the daemon read; the repository
+names no domain.
 
 Make the agent token, with which the daemons of your machines sign in to the Worker, and deploy:
 
 ```sh
+mkdir -p ~/.claude-bridge && echo claude-bridge.example.com > ~/.claude-bridge/domain
 bin/claude-bridge token                    # prints the agent token, making it first; keep a copy in a password manager
-npx wrangler deploy --config cloud/wrangler.jsonc
+npm run deploy:cloud                       # wrangler deploy, on the domain in ~/.claude-bridge/domain
 npx wrangler secret put AGENT_TOKEN --config cloud/wrangler.jsonc            # paste the agent token
 npx wrangler secret put GITHUB_CLIENT_ID --config cloud/wrangler.jsonc       # paste the client ID
 npx wrangler secret put GITHUB_CLIENT_SECRET --config cloud/wrangler.jsonc   # paste the client secret
@@ -108,13 +107,15 @@ On every machine, first prepare Claude Code:
 - Read `deploy/job-permissions.json`, the permission rules that every job gets. As committed, they allow every tool
   and ask about nothing, and git is the undo; narrow them if you want jobs to ask first.
 
-On a Linux machine, the daemon runs as a systemd user service. Tell it its machine name and your Worker with a
-drop-in, `~/.config/systemd/user/claude-bridge.service.d/local.conf`:
+On every machine, put your subdomain in `~/.claude-bridge/domain`, as in step 3; the daemon connects to
+`wss://<that domain>/agent`. (`--relay` or the environment variable `BRIDGE_RELAY_URL` override it.)
+
+On a Linux machine, the daemon runs as a systemd user service. Tell it its machine name with a drop-in,
+`~/.config/systemd/user/claude-bridge.service.d/local.conf`:
 
 ```ini
 [Service]
 Environment=BRIDGE_MACHINE=desktop
-Environment=BRIDGE_RELAY_URL=wss://claude-bridge.example.com/agent
 ```
 
 ```sh
@@ -125,9 +126,8 @@ journalctl --user -u claude-bridge -f      # its log
 ```
 
 On a Windows machine, the daemon runs in a console window, started by `deploy/claude-bridge-vega.cmd`. Copy that
-script under a name of your own, and in the copy change `BRIDGE_MACHINE` to the name of the machine and
-`BRIDGE_RELAY_URL` to `wss://claude-bridge.example.com/agent`. Then run `npm ci`, and start the script whenever you
-want the bridge on that machine.
+script under a name of your own, and in the copy change `BRIDGE_MACHINE` to the name of the machine. Then run
+`npm ci`, and start the script whenever you want the bridge on that machine.
 
 On every machine other than the first, store the same agent token with `node console/bridge.ts token set`, which
 asks for it.
@@ -307,10 +307,11 @@ Without the GitHub settings the Worker refuses sign-in and `/mcp` (503); `/agent
 
 ## Deployed (build step 5)
 
-Live at `https://claude-bridge.example.com` (Cloudflare custom domain, no workers.dev address), connected
-in Claude as the custom connector `https://claude-bridge.example.com/mcp`. Its own GitHub OAuth app
-("Claude Bridge", callback `https://claude-bridge.example.com/callback`). Settings and secrets live in
-`~/.claude-bridge/` (owner-only): `agent-token`, `cloudflare-token` (deploy token), `cloudflare-account-id`,
+Live on a subdomain of Alex's domain (Cloudflare custom domain, no workers.dev address), connected in Claude as
+the custom connector `https://<the domain>/mcp`. Its own GitHub OAuth app ("Claude Bridge", callback
+`https://<the domain>/callback`). The repository names no domain: it is in `~/.claude-bridge/domain` on every
+machine, which the daemon and `npm run deploy:cloud` read. Settings and secrets live in `~/.claude-bridge/`
+(owner-only): `domain`, `agent-token`, `cloudflare-token` (deploy token), `cloudflare-account-id`,
 `github-client-secret`. The config file names neither the account nor the id of the sign-in store (`OAUTH_KV`):
 Wrangler takes the account from `CLOUDFLARE_ACCOUNT_ID`, and on each deploy binds the store that the deployed Worker
 already has. The first deploy since the ids left the config file has not been tried yet; it should keep the
@@ -319,9 +320,9 @@ existing store, so that voice Claude stays signed in.
 ```sh
 export CLOUDFLARE_API_TOKEN=$(cat ~/.claude-bridge/cloudflare-token)
 export CLOUDFLARE_ACCOUNT_ID=$(cat ~/.claude-bridge/cloudflare-account-id)
-npx wrangler deploy --config cloud/wrangler.jsonc
+npm run deploy:cloud
 printf '%s' "$(cat ~/.claude-bridge/github-client-secret)" | npx wrangler secret put GITHUB_CLIENT_SECRET --config cloud/wrangler.jsonc
-bin/claude-bridge daemon --relay wss://claude-bridge.example.com/agent
+bin/claude-bridge daemon
 ```
 
 Secrets on the Worker: `AGENT_TOKEN` (shared by all the machines, and kept in a password manager), `GITHUB_CLIENT_ID`,
@@ -331,7 +332,7 @@ Secrets on the Worker: `AGENT_TOKEN` (shared by all the machines, and kept in a 
 
 The daemon runs as a systemd user service, `deploy/claude-bridge.service` (linked from the repo, so it
 is versioned with the code), with lingering on, so it starts at boot without a login and restarts 5 s
-after a crash. It connects to the relay on its own (`BRIDGE_RELAY_URL` in the unit).
+after a crash. It connects to the relay on its own (the domain in `~/.claude-bridge/domain`).
 
 ```sh
 systemctl --user link ~/projects/claude-bridge/deploy/claude-bridge.service   # once
@@ -402,8 +403,8 @@ Same code, with these differences (`process.platform === 'win32'`):
   32,767 characters.
 - `claude` is `claude.exe` from `~/.local/bin` (the native installer) or the PATH.
 - `bin/bridge-progress` serves Git Bash; `bin/bridge-progress.cmd` serves PowerShell and cmd.
-- It is not a service: `deploy/claude-bridge-vega.cmd` runs it in a console window, sets `BRIDGE_MACHINE` and
-  `BRIDGE_RELAY_URL`, and starts it again after a restart (`claude-bridge restart` exits with code 75) or a
+- It is not a service: `deploy/claude-bridge-vega.cmd` runs it in a console window, sets `BRIDGE_MACHINE`,
+  and starts it again after a restart (`claude-bridge restart` exits with code 75) or a
   crash; Ctrl+C ends it. At start and at each restart it runs `git pull --ff-only`, and `npm ci` when the pull
   changed `package-lock.json`; when the pull can't fast-forward, the daemon starts with the code as it is.
 
@@ -415,11 +416,11 @@ Setting it up on Vega (Claude Code there does this):
 3. `node console/bridge.ts token set` asks for the shared agent token, which Alex pastes from a password manager, and
    stores it in `~/.claude-bridge/agent-token`.
 4. Copy the ntfy topic of Orion (`ssh orion cat .claude-bridge/ntfy-topic`) to `~/.claude-bridge/ntfy-topic`, so
-   that Vega jobs notify the same phone app.
+   that Vega jobs notify the same phone app, and likewise the domain (`~/.claude-bridge/domain`).
 5. Open `claude` once in `~/jobs` and accept the trust question (and once in each project repository a job will
    work in).
 6. Add the rule about `bridge-progress` to `~/.claude/CLAUDE.md` on Vega, as on Orion.
-7. Start `deploy/claude-bridge-vega.cmd`; `https://claude-bridge.example.com/health` then shows Vega online.
+7. Start `deploy/claude-bridge-vega.cmd`; `https://<the domain>/health` then shows Vega online.
 
 ### The daemon on Lyra
 
@@ -433,7 +434,7 @@ p2, ... Set up from Orion over `ssh alex@lyra` on 2026-12-03:
   `rsync -a --exclude node_modules --exclude cloud/.dev.vars --exclude cloud/.wrangler ~/projects/claude-bridge/ alex@lyra:projects/claude-bridge/`,
   then `ssh alex@lyra claude-bridge restart` (with the full path `~/projects/claude-bridge/bin/claude-bridge`).
   The bridge daemon needs no npm packages on Linux.
-- The agent token, the ntfy topic, `~/.claude/settings.json` and `~/.claude/CLAUDE.md` are copied from Orion.
+- The agent token, the ntfy topic, the domain (`~/.claude-bridge/domain`), `~/.claude/settings.json` and `~/.claude/CLAUDE.md` are copied from Orion.
 - The home folder of Lyra is not a git repository, so the home guard leaves it alone.
 - Claude Code there must be logged in (`claude`, then `/login`) and must trust `~/jobs`, which needs Alex at
   Lyra once.

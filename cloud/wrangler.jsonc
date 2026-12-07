@@ -8,9 +8,10 @@
   // CIMD client lookups must not reach private addresses (SSRF protection, workers-oauth-provider).
   "compatibility_flags": ["global_fetch_strictly_public"],
   // Served only on its own subdomain (build step 5); no workers.dev address.
+  // [Claude] The subdomain is not named here, so that each deployer configures their own: `npm run deploy:cloud`
+  // [Claude] (console/deploy-worker.ts) reads it from ~/.claude-bridge/domain and passes it to Wrangler as the custom
+  // [Claude] domain and as the variable PUBLIC_URL.
   "workers_dev": false,
-  "routes": [{ "pattern": "claude-bridge.example.com", "custom_domain": true }],
-  "vars": { "PUBLIC_URL": "https://claude-bridge.example.com" },
   "durable_objects": { "bindings": [{ "name": "RELAY", "class_name": "Relay" }] },
   // [Claude] The relay was called the hub when the class was first deployed, so migration v2 renames the class,
   // [Claude] keeping its objects and their storage.

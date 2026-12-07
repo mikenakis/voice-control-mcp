@@ -6,7 +6,6 @@ rem [Claude] restart (claude-bridge restart) or a crash.
 rem [Claude] Ctrl+C makes the daemon exit with code 0, which ends the loop.
 setlocal
 set BRIDGE_MACHINE=vega
-if not defined BRIDGE_RELAY_URL set BRIDGE_RELAY_URL=wss://claude-bridge.example.com/agent
 title Claude Bridge (Vega)
 cd /d "%~dp0.."
 

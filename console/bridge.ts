@@ -20,7 +20,7 @@ import http from 'node:http';
 import os from 'node:os';
 import readline from 'node:readline/promises';
 import { parseArgs } from 'node:util';
-import { agentToken, paths, RESTART_EXIT_CODE, setAgentToken, startDaemon } from './daemon.ts';
+import { agentToken, paths, relayDomain, RESTART_EXIT_CODE, setAgentToken, startDaemon } from './daemon.ts';
 import path from 'node:path';
 import { NTFY_SERVER, ensureTopic, ntfyNotifier } from './notify.ts';
 import type { Job } from './store.ts';
@@ -36,8 +36,9 @@ owner-only socket in the state folder. Normally systemd runs it (deploy/claude-b
 a start script does.
 
   --relay <URL>   The agent address of the cloud relay, like wss://claude-bridge.example.com/agent, so that
-                  voice Claude can reach this machine. Default: the environment variable BRIDGE_RELAY_URL.
-                  Without either, the daemon serves only this terminal.
+                  voice Claude can reach this machine. Default: the environment variable BRIDGE_RELAY_URL, else
+                  wss://<domain>/agent, where <domain> is the content of the file "domain" in the state folder.
+                  Without any of these, the daemon serves only this terminal.
 
 Environment:
   BRIDGE_MACHINE    The name of this machine (default: orion). It decides the letter of the job names.
@@ -247,7 +248,9 @@ async function main() {
   }
   switch (command) {
     case 'daemon': {
-      const d = await startDaemon({ relayUrl: opt.relay ?? process.env.BRIDGE_RELAY_URL, exit: () => void stop(RESTART_EXIT_CODE) });
+      const domain = relayDomain(paths());
+      const relayUrl = opt.relay ?? process.env.BRIDGE_RELAY_URL ?? (domain && `wss://${domain}/agent`);
+      const d = await startDaemon({ relayUrl, exit: () => void stop(RESTART_EXIT_CODE) });
       const stop = async (code = 0) => {
         await d.close(code === RESTART_EXIT_CODE);
         process.exit(code);
