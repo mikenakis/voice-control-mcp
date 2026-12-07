@@ -25,6 +25,9 @@ export class Relay {
   private pingTimer?: NodeJS.Timeout;
   private pongTimer?: NodeJS.Timeout;
   private reconnectTimer?: NodeJS.Timeout;
+  // [Claude] Whether the current streak of failed attempts to connect has been logged; a streak is logged only once,
+  // [Claude] because the attempts go on every minute.
+  private failureLogged = false;
   connected = false;
 
   constructor(o: RelayOptions) {
@@ -68,20 +71,24 @@ export class Relay {
     clearTimeout(this.pongTimer);
   }
 
-  private connect() {
-    if (this.stopped) return;
-    // Node's WebSocket (undici) takes request headers; the relay checks the token before upgrading.
-    // [Claude] Every machine shows the same token, so the headers after it tell the relay which machine this is.
-    const headers = {
+  // [Claude] Every machine shows the same token, so the headers after it tell the relay which machine this is.
+  private headers(): Record<string, string> {
+    return {
       Authorization: `Bearer ${this.o.token}`,
       [MACHINE_HEADER]: MACHINE,
       [JOB_PREFIX_HEADER]: JOB_PREFIX,
       [MACHINE_NAME_HEADER]: encodeURIComponent(MACHINE_NAME),
     };
-    const ws = new WebSocket(this.o.url, { headers } as unknown as string[]);
+  }
+
+  private connect() {
+    if (this.stopped) return;
+    // Node's WebSocket (undici) takes request headers; the relay checks the token before upgrading.
+    const ws = new WebSocket(this.o.url, { headers: this.headers() } as unknown as string[]);
     this.ws = ws;
     ws.addEventListener('open', () => {
       this.connected = true;
+      this.failureLogged = false;
       this.retryMs = 1000;
       this.log(`relay connected to ${this.o.url}`);
       this.send({ type: 'hello', version: VERSION, host: os.hostname() });
@@ -124,11 +131,34 @@ export class Relay {
     this.ws = undefined;
     this.clearTimers();
     if (this.connected) this.log(`relay ${why}`);
+    else if (!this.failureLogged && !this.stopped) {
+      this.failureLogged = true;
+      void this.logFailure(why);
+    }
     this.connected = false;
     if (this.stopped) return;
     const wait = this.retryMs;
     this.retryMs = Math.min(this.retryMs * 2, 60_000);
     this.reconnectTimer = setTimeout(() => this.connect(), wait);
+  }
+
+  /**
+   * [Claude] Logs a failed attempt to connect, with the HTTP status that the relay answers.
+   * PEARL: [Claude] The WebSocket of Node reports a refused upgrade only as an error event, without the HTTP status, so a
+   * [Claude] refused agent token (401) looks the same as an unreachable relay.
+   * [Claude] The status is learned from a plain HTTP request to the same address with the same headers, which the relay
+   * [Claude] answers with 426 when the token and the headers are good.
+   */
+  private async logFailure(why: string) {
+    let answer: string;
+    try {
+      const r = await fetch(this.o.url.replace(/^ws/, 'http'), { headers: this.headers(), signal: AbortSignal.timeout(10_000) });
+      const body = (await r.text()).trim().slice(0, 200);
+      answer = `the relay answers ${r.status}${body ? ` ${JSON.stringify(body)}` : ''}${r.status === 401 ? ', so it refuses the agent token' : ''}`;
+    } catch (e) {
+      answer = `the relay can't be reached (${(e as Error).cause ?? (e as Error).message})`;
+    }
+    this.log(`relay can't connect to ${this.o.url} (${why}): ${answer}; trying again until it connects`);
   }
 
   private async call(msg: Extract<RelayToAgent, { type: 'call' }>) {

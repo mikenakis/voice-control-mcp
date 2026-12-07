@@ -16,29 +16,33 @@
 // -w / --wait follows the job until its turn ends, asking permission questions here in the terminal.
 // --json prints raw JSON instead.
 
+import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import readline from 'node:readline/promises';
 import { parseArgs } from 'node:util';
 import { agentToken, paths, relayDomain, RESTART_EXIT_CODE, setAgentToken, startDaemon } from './daemon.ts';
 import path from 'node:path';
+import { logFile } from './log-file.ts';
 import { NTFY_SERVER, ensureTopic, ntfyNotifier } from './notify.ts';
 import type { Job } from './store.ts';
 import { activity } from './tools.ts';
 
 /** [Claude] The help of each command, shown by `claude-bridge help <command>` and `claude-bridge <command> --help`. */
 const HELP: Record<string, string> = {
-  daemon: `claude-bridge daemon [--relay <URL>]
+  daemon: `claude-bridge daemon [--relay <URL>] [--stop-on-stdin-close]
 
 Runs the bridge on this machine and keeps running until stopped. The daemon owns the jobs: it starts the
 Claude Code session of each job, follows it through hooks, and answers the other commands through an
 owner-only socket in the state folder. Normally systemd runs it (deploy/claude-bridge.service); on Windows
-a start script does.
+the tray application does (tray/). It writes its log to the console and to daemon.log in the state folder.
 
   --relay <URL>   The agent address of the cloud relay, like wss://claude-bridge.example.com/agent, so that
                   voice Claude can reach this machine. Default: the environment variable BRIDGE_RELAY_URL, else
                   wss://<domain>/agent, where <domain> is the content of the file "domain" in the state folder.
                   Without any of these, the daemon serves only this terminal.
+  --stop-on-stdin-close
+                  Stops the daemon when its standard input closes, as Ctrl+C does.
 
 Environment:
   BRIDGE_MACHINE    The name of this machine, one of the machines of the configuration (default: its default
@@ -116,7 +120,7 @@ starts with "QUESTION:".
   restart: `claude-bridge restart
 
 Restarts the daemon as soon as no job is busy, including the turn of the job that runs the command, and
-holds new jobs until the restart is done. systemd (or the start script on Windows) starts the daemon again.
+holds new jobs until the restart is done. systemd (or the tray application on Windows) starts the daemon again.
 Use this rather than systemctl, which cuts off the running job.`,
 };
 
@@ -145,6 +149,7 @@ const { values: opt, positionals } = parseArgs({
     wait: { type: 'boolean', short: 'w' },
     'outside-home': { type: 'boolean' },
     relay: { type: 'string' },
+    'stop-on-stdin-close': { type: 'boolean' },
     json: { type: 'boolean' },
     help: { type: 'boolean', short: 'h' },
   },
@@ -252,13 +257,37 @@ async function main() {
     case 'daemon': {
       const domain = relayDomain(paths());
       const relayUrl = opt.relay ?? process.env.BRIDGE_RELAY_URL ?? (domain && `wss://${domain}/agent`);
-      const d = await startDaemon({ relayUrl, exit: () => void stop(RESTART_EXIT_CODE) });
+      const { stateDir } = paths();
+      fs.mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+      const toFile = logFile(path.join(stateDir, 'daemon.log'));
+      const log = (m: string) => {
+        const line = `${new Date().toISOString()} ${m}`;
+        console.log(line);
+        toFile(line);
+      };
+      let d: Awaited<ReturnType<typeof startDaemon>>;
+      try {
+        d = await startDaemon({ relayUrl, log, exit: () => void stop(RESTART_EXIT_CODE) });
+      } catch (e) {
+        toFile(`${new Date().toISOString()} the daemon can't start: ${(e as Error).message}`);
+        throw e;
+      }
       const stop = async (code = 0) => {
         await d.close(code === RESTART_EXIT_CODE);
         process.exit(code);
       };
       process.on('SIGINT', () => void stop());
       process.on('SIGTERM', () => void stop());
+      // [Claude] Stop when the standard input closes, because the tray application on Windows runs the daemon without a
+      // [Claude] console, to which it could send Ctrl+C, and closes the standard input of the daemon instead.
+      // [Claude] This also stops the daemon when the tray application dies.
+      if (opt['stop-on-stdin-close']) {
+        process.stdin.on('end', () => {
+          log('the standard input closed: stopping');
+          void stop();
+        });
+        process.stdin.resume();
+      }
       return;
     }
     case 'token': {
