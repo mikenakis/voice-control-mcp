@@ -21,7 +21,7 @@ interface Env {
   OAUTH_KV: KVNamespace;
   OAUTH_PROVIDER: OAuthHelpers; // set by OAuthProvider for the default handler
   AGENT_TOKEN: string; // [Claude] shared by the daemons of all the machines
-  PUBLIC_URL: string; // e.g. http://localhost:8787 locally; the example.com subdomain when deployed
+  PUBLIC_URL: string; // e.g. http://localhost:8787 locally; [Claude] https://<the domain of the Worker> when deployed
   GITHUB_CLIENT_ID: string;
   GITHUB_CLIENT_SECRET: string;
   ALLOWED_GITHUB_IDS: string; // "123,456": numeric GitHub user ids

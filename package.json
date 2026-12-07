@@ -10,7 +10,8 @@
   "scripts": {
     "test": "node --import ./test/setup.ts --test \"test/*.test.ts\"",
     "typecheck": "tsc --noEmit && tsc --noEmit -p cloud",
-    "dev:cloud": "wrangler dev --config cloud/wrangler.jsonc"
+    "dev:cloud": "wrangler dev --config cloud/wrangler.jsonc",
+    "deploy:cloud": "node console/deploy-worker.ts"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261115.1",
