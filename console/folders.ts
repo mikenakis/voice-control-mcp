@@ -1,4 +1,4 @@
-// Where a job runs: the folder Alex named (default: home), directly, on its current branch.
+// [Claude] Where a job runs: the folder that the user named (default: home), directly, on its current branch.
 // Git is the undo: a job records its repository's branch and starting commit.
 
 import { execFileSync } from 'node:child_process';
@@ -26,7 +26,7 @@ export function resolveFolder(input: string | undefined, home: string, outsideHo
   }
   if (!fs.statSync(real).isDirectory()) throw new BridgeError(`${abs} is not a folder.`);
   if (!outsideHome && !isInside(real, realPath(home))) {
-    throw new BridgeError(`${real} is outside the home folder, which needs Alex's approval (--outside-home).`);
+    throw new BridgeError(`${real} is outside the home folder, which needs the approval of the user (--outside-home).`);
   }
   return real;
 }

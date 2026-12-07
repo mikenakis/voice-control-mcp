@@ -9,11 +9,11 @@
 // [Claude] - Typed messages wait for the SessionStart hook and are confirmed by UserPromptSubmit (typist.ts).
 // [Claude] - A session whose SessionStart hook doesn't fire within START_TIMEOUT_MS is reported (onNoStart), because
 // [Claude]   it is waiting on a question in its terminal; the terminal output of each job goes to its screen file.
-// - --permission-mode is explicit, so jobs don't depend on the user's default. Jobs run in auto mode,
-//   as Alex does; ask rules still reach the PermissionRequest hook there.
+// - --permission-mode is explicit, so jobs don't depend on the user's default.
+// [Claude]   Jobs run in auto mode; ask rules still reach the PermissionRequest hook there.
 // [Claude]   deploy/job-permissions.json has no ask rules, so the hook sees only questions that
 // [Claude]   Claude Code raises on its own.
-// [Claude] - On Windows (Vega), the pseudo-terminal is ConPTY through node-pty, because pty.py uses Python modules
+// [Claude] - On Windows, the pseudo-terminal is ConPTY through node-pty, because pty.py uses Python modules
 // [Claude]   that exist only on Unix; the hooks run as programs with arguments (exec form), without a shell.
 
 import { spawn } from 'node:child_process';
@@ -27,12 +27,13 @@ const PTY = path.join(import.meta.dirname, 'pty.py');
 const APPEND_EVENT = path.join(import.meta.dirname, 'append-event.ts');
 const BIN = path.join(import.meta.dirname, '..', 'bin');
 const CLAUDE = findClaude();
-/** A PermissionRequest hook waits for Alex; this is only an upper bound (24 h). */
+/** [Claude] A PermissionRequest hook waits for the user; this is only an upper bound (24 h). */
 export const PERMISSION_HOOK_TIMEOUT_S = 86400;
 /**
  * [Claude] How long Claude Code may take to reach the SessionStart hook.
- * [Claude] It takes about 5 s on Orion; a session that takes longer is almost always waiting on a question in its
- * [Claude] terminal, which nobody sees (the "Adding a new directory" question of Claude Code 2.1.326).
+ * [Claude] It takes about 5 s on a slow machine; a session that takes longer is almost always waiting on a question in
+ * [Claude] its terminal, which nobody sees (the "Adding a new directory" question of Claude Code
+ * [Claude] 2.1.326).
  */
 export const START_TIMEOUT_MS = 60_000;
 /**

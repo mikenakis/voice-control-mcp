@@ -2,7 +2,7 @@
   "name": "claude-bridge",
   "version": "0.1.0",
   "private": true,
-  "description": "Voice Claude driving Claude Code on Orion through a Cloudflare relay",
+  "description": "Voice Claude driving Claude Code on your machines through a Cloudflare relay",
   "type": "module",
   "engines": {
     "node": ">=26"

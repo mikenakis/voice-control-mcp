@@ -8,7 +8,7 @@ import { findClaude } from '../console/claude-path.ts';
 import { agentToken, relayDomain, setAgentToken, socketPath } from '../console/daemon.ts';
 import { homePathsIn, writes } from '../console/home-guard.ts';
 import { Store } from '../console/store.ts';
-import { ACTIONS, checkParameters, JOB_PREFIX_HEADER, MACHINE_HEADER, MACHINE_NAME_HEADER, machineNamed, machineOfRef } from '../shared/protocol.ts';
+import { actions, checkParameters, JOB_PREFIX_HEADER, MACHINE_HEADER, MACHINE_NAME_HEADER, machineNamed, machineOfRef } from '../shared/protocol.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { tempDir } from './helpers.ts';
@@ -40,7 +40,7 @@ test('routing: by the reference of a question, else the machine named, else Orio
 });
 
 test('the machine parameter takes any machine name, which the relay routes', () => {
-  const send = ACTIONS.find((a) => a.name === 'send_to_claude_code')!;
+  const send = actions().find((a) => a.name === 'send_to_claude_code')!;
   assert.deepEqual(checkParameters(send, { message: 'x', machine: 'Lyra' }), { parameters: { message: 'x', machine: 'Lyra' } });
 });
 
@@ -48,7 +48,7 @@ test('a connecting daemon names its machine, its job letter and its spoken name 
   const headers = (h: Record<string, string>) => (name: string) => h[name] ?? null;
   const good = { [MACHINE_HEADER]: 'Vega', [JOB_PREFIX_HEADER]: 'm', [MACHINE_NAME_HEADER]: encodeURIComponent('Vega') };
   assert.deepEqual(agentOf(headers(good)), { machine: 'vega', prefix: 'm', name: 'Vega' });
-  assert.deepEqual(agentOf(headers({ ...good, [MACHINE_NAME_HEADER]: 'the%20Orion' })), { machine: 'vega', prefix: 'm', name: 'Orion' });
+  assert.deepEqual(agentOf(headers({ ...good, [MACHINE_NAME_HEADER]: 'Orion' })), { machine: 'vega', prefix: 'm', name: 'Orion' });
   assert.ok('error' in agentOf(headers({ ...good, [MACHINE_HEADER]: '' })));
   assert.ok('error' in agentOf(headers({ ...good, [JOB_PREFIX_HEADER]: 'mm' })));
   assert.ok('error' in agentOf(headers({ ...good, [JOB_PREFIX_HEADER]: '1' })));

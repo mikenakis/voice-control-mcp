@@ -2,7 +2,7 @@
 // Android. Pure: the tool runner is passed in, so tests run in Node.
 // From GoldenGuts/voice-bridge-claude-code-oss (MIT), bridge/worker/mcp.ts, adapted.
 
-import { ACTIONS, actionListing, checkParameters, LISTING_ACTION, SERVER_INSTRUCTIONS, TOOL_NAMES, TOOLS, type ToolName, type ToolResult } from '../shared/protocol.ts';
+import { actionListing, actions, checkParameters, LISTING_ACTION, serverInstructions, serverTitle, TOOL_NAMES, TOOLS, type ToolName, type ToolResult } from '../shared/protocol.ts';
 
 export const PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 
@@ -13,20 +13,22 @@ export interface RpcMessage {
   params?: Record<string, unknown>;
 }
 
-/** [Claude] Runs one action on Orion, with parameters already checked. */
+/** [Claude] Runs one action on a machine, with parameters already checked. */
 export type ToolRunner = (name: string, args: Record<string, unknown>) => Promise<ToolResult>;
 
 /**
  * [Claude] Runs the action that a call of the tool `tool` names, after checking its parameters.
- * [Claude] `list_actions` and every refusal are answered here in the Worker, so they work even while Orion is offline.
+ * [Claude] `list_actions` and every refusal are answered here in the Worker, so they work even while every machine is
+ * [Claude] offline.
  * [Claude] `list_actions` is answered on both tools, because voice Claude may look for it on either.
  */
 export async function dispatch(tool: ToolName, args: Record<string, unknown>, runTool: ToolRunner): Promise<ToolResult> {
   const name = String(args.action ?? '').trim();
   if (name === LISTING_ACTION) return { text: actionListing() };
-  const action = ACTIONS.find((a) => a.name === name);
+  const all = actions();
+  const action = all.find((a) => a.name === name);
   if (!action) {
-    const names = [LISTING_ACTION, ...ACTIONS.filter((a) => a.tool === tool).map((a) => a.name)].join(', ');
+    const names = [LISTING_ACTION, ...all.filter((a) => a.tool === tool).map((a) => a.name)].join(', ');
     return { text: `There is no action "${name}". The actions of ${tool} are: ${names}. Call "${LISTING_ACTION}" to see the actions of both tools and their parameters.`, isError: true };
   }
   if (action.tool !== tool) return { text: `"${name}" is an action of ${action.tool}, not of ${tool}: call ${action.tool}.`, isError: true };
@@ -47,8 +49,8 @@ export async function handleRpc(m: RpcMessage, runTool: ToolRunner): Promise<unk
       return ok({
         protocolVersion: PROTOCOL_VERSIONS.includes(asked) ? asked : PROTOCOL_VERSIONS[0],
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: 'claude-bridge', title: 'Claude Code on Orion', version: '0.1.0' },
-        instructions: SERVER_INSTRUCTIONS,
+        serverInfo: { name: 'claude-bridge', title: serverTitle(), version: '0.1.0' },
+        instructions: serverInstructions(),
       });
     }
     case 'ping':

@@ -41,7 +41,9 @@ a start script does.
                   Without any of these, the daemon serves only this terminal.
 
 Environment:
-  BRIDGE_MACHINE    The name of this machine (default: orion). It decides the letter of the job names.
+  BRIDGE_MACHINE    The name of this machine, one of the machines of the configuration (default: its default
+                    machine). It decides the letter of the job names.
+  BRIDGE_CONFIG_FILE  The configuration file (default: config.json in the state folder).
   BRIDGE_STATE_DIR  The state folder (default: ~/.claude-bridge).
   BRIDGE_WARM=0     Turns off the warm session kept ready for the next job in the home folder.`,
 
@@ -102,10 +104,10 @@ continues it.`,
   progress: `claude-bridge progress [-j <job>] <note>
 bridge-progress <note>
 
-Records a short progress note of a running job, which voice Claude reads out to Alex. Jobs run it at
-the start of each step of their work. A note says what the job is doing; it must not ask Alex for
+Records a short progress note of a running job, which voice Claude reads out to the user. Jobs run it at
+the start of each step of their work. A note says what the job is doing; it must not ask the user for
 anything, because nobody is told about notes: one that looks like a request (it ends with a question mark,
-says "please", or starts with "Alex,") is refused. To ask, a job ends its turn with a last line that
+says "please", or starts with the name of the user and a comma) is refused. To ask, a job ends its turn with a last line that
 starts with "QUESTION:".
 
   -j, --job <job>   The job (default: the environment variable BRIDGE_JOB, which the daemon gives every
@@ -263,7 +265,7 @@ async function main() {
       if (rest[0] !== 'set') return console.log(agentToken(paths(), true));
       // [Claude] Read the token from the terminal rather than from the command line, which shells keep in their history.
       const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-      const token = (await rl.question('Paste the agent token from a password manager: ')).trim();
+      const token = (await rl.question('Paste the agent token: ')).trim();
       rl.close();
       setAgentToken(paths(), token);
       return console.log('Saved. Restart the daemon (claude-bridge restart) to connect with it.');

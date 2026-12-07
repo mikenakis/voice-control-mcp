@@ -6,7 +6,7 @@ import path from 'node:path';
 export type Status =
   | 'working' // Claude Code is on a turn
   | 'permission' // waiting for a yes or no on an action
-  | 'question' // the turn ended with a question for Alex
+  | 'question' // [Claude] the turn ended with a question for the user
   | 'done' // the turn ended
   | 'failed'
   | 'stopped'
@@ -14,7 +14,7 @@ export type Status =
 
 export interface PermissionAsk {
   tool: string;
-  summary: string; // what Alex hears: the tool and its target, with the full path or command
+  summary: string; // [Claude] what the user hears: the tool and its target, with the full path or command
   input: unknown;
   askedAt: number;
 }
@@ -46,7 +46,7 @@ export interface Job {
   lastReply?: string;
   error?: string;
   permission?: PermissionAsk;
-  asks?: number; // how many times it has asked Alex (a yes or no, or a question): numbers each question
+  asks?: number; // [Claude] how many times it has asked the user (a yes or no, or a question): numbers each question
   notes?: ProgressStep[]; // [Claude] the bridge-progress notes of the current turn, oldest first (the last NOTES_KEPT)
   autoStep?: ProgressStep; // [Claude] the latest step derived from a tool call in the current turn
   lastStep?: number; // [Claude] the number of the latest step of any kind, counting on across turns
