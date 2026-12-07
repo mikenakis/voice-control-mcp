@@ -16,9 +16,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { BridgeError } from './errors.ts';
 import { createHash, randomBytes } from 'node:crypto';
-import { CONFIG, defaultStateDir } from './config.ts';
+import { CONFIG, configFile, defaultStateDir } from './config.ts';
 import { JobRunner } from './jobs.ts';
-import { JOB_PREFIX } from './machine.ts';
+import { JOB_PREFIX, MACHINE, MACHINE_NAME } from './machine.ts';
+import { defaultMachineName } from '../shared/config.ts';
 import { type Notifier, ntfyNotifier, readTopic } from './notify.ts';
 import { Relay } from './relay.ts';
 import { RESTART_CLOSE_CODE } from '../shared/protocol.ts';
@@ -202,6 +203,11 @@ export async function startDaemon(
 ) {
   const p = opts.paths ?? paths();
   const log = opts.log ?? ((m: string) => console.log(`${new Date().toISOString()} ${m}`));
+  const file = configFile();
+  log(`configuration: ${fs.existsSync(file) ? file : `none (no ${file}), so the defaults`}`);
+  log(`this machine: ${MACHINE} (${MACHINE_NAME})`);
+  log(`default machine: ${CONFIG.defaultMachine} (${defaultMachineName()})`);
+  log(`relay: ${opts.relayUrl ?? 'none, so the daemon serves only this terminal'}`);
   fs.mkdirSync(p.stateDir, { recursive: true, mode: 0o700 });
   if (await socketInUse(p.socket)) throw new BridgeError(`A bridge daemon is already running (${p.socket}).`);
   // [Claude] Remove a socket left behind by a crash; a named pipe goes away with the process that made it.
