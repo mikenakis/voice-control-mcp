@@ -1,5 +1,6 @@
-// One interactive `claude --remote-control` process per live job, in a pseudo-terminal (pty.py), so the
-// job also shows in the Claude app and on claude.ai/code. Spike findings this relies on (2026-11-15):
+// [Claude] One interactive `claude` process per live job, in a pseudo-terminal (pty.py).
+// [Claude] With `remoteControl` in the configuration, it runs with --remote-control, so the job also shows in the
+// [Claude] Claude app and on claude.ai/code. Spike findings this relies on (2026-11-15):
 // - Remote Control needs an interactive session; messages are typed in as keystrokes.
 // - Hooks report progress: UserPromptSubmit (a turn starts, also when typed on the phone) and Stop
 //   (a turn ends; carries last_assistant_message). They append JSON lines to an events file we tail.
@@ -67,7 +68,8 @@ export type HookCommand = string | { command: string; args: string[] };
 
 export interface SessionOptions {
   jobId: string;
-  name: string; // Remote Control name, e.g. "j3: fix the login bug"
+  name: string; // [Claude] the name of the session (and its Remote Control name), e.g. "j3: fix the login bug"
+  remoteControl?: boolean; // [Claude] run with --remote-control, so that the job shows in the Claude app
   cwd: string;
   addDir?: string; // [Claude] passed as permissions.additionalDirectories in --settings (see claudeArgs)
   sessionId: string;
@@ -161,7 +163,7 @@ export function claudeSettings(o: SessionOptions, platform = process.platform): 
  */
 export function claudeArgs(o: SessionOptions, platform = process.platform, settingsFile?: string): string[] {
   const args = [
-    '--remote-control', o.name,
+    o.remoteControl ? '--remote-control' : '--name', o.name,
     '--permission-mode', o.permissionMode ?? 'auto',
     '--settings', settingsFile ?? JSON.stringify(claudeSettings(o, platform)),
     '--append-system-prompt', o.appendSystemPrompt,

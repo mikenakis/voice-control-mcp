@@ -12,6 +12,8 @@ test('no configuration gives one machine and names nobody', () => {
   assert.equal(c.defaultMachine, 'box');
   assert.equal(c.serverSubject, 'Claude Code on the machines of Sam');
   assert.deepEqual(c.extraAllow, []);
+  assert.equal(c.remoteControl, false);
+  assert.equal(parseConfig('{"remoteControl": true}', 'x').remoteControl, true);
 });
 
 test('a wrong configuration is refused, naming its file and what is wrong', () => {
@@ -24,6 +26,7 @@ test('a wrong configuration is refused, naming its file and what is wrong', () =
   refused('{"machines": {"a": {"name": "a", "prefix": "ab"}}}', /"prefix"/);
   refused('{"defaultMachine": "b", "machines": {"a": {"name": "a", "prefix": "a"}}}', /"defaultMachine"/);
   refused('{"extraAllow": [1]}', /"extraAllow"/);
+  refused('{"remoteControl": "yes"}', /"remoteControl"/);
 });
 
 test('the instructions and the title of the server come from the configuration', () => {

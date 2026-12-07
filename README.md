@@ -50,7 +50,8 @@ another file); `test/bridge-config.json` is a sample:
     "orion": { "name": "Orion", "prefix": "j", "description": "Alex's always-on Linux machine" },
     "vega": { "name": "Vega", "prefix": "m", "description": "Alex's Windows machine, where Alex starts the bridge when he wants it" }
   },
-  "extraAllow": ["mcp__github"]
+  "extraAllow": ["mcp__github"],
+  "remoteControl": false
 }
 ```
 
@@ -66,6 +67,9 @@ another file); `test/bridge-config.json` is a sample:
   the machines of" followed by `user`.
 - `extraAllow` holds permission rules that every job gets, in addition to those of `deploy/job-permissions.json`,
   such as the MCP servers of your own connectors.
+- `remoteControl` makes every job run with Remote Control (`claude --remote-control`), so that it shows in the
+  Claude app and on claude.ai/code, where it can be watched and answered too. The Claude app then notifies your
+  phone each time a job ends a turn. Default: false.
 
 Copy the same file to every machine. The daemon reads it when it starts, and the Worker gets it when it is deployed
 (step 3). Settle `user` and `serverSubject` before you add the connector in claude.ai (step 5): they are part of the
@@ -194,16 +198,16 @@ bin/claude-bridge send -j j3 -w "now add a test"       # continue job j3
 bin/claude-bridge status [job] [-w] | list | answer yes|no [job] | stop [job]
 ```
 
-- One job works at a time. Each job is an interactive `claude --remote-control` session, so it also
-  shows in the Claude app, where it can be watched and answered too.
+- One job works at a time. Each job is an interactive `claude` session in a pseudo-terminal. With
+  `remoteControl` in the configuration, it runs with `--remote-control`, so it also shows in the Claude app.
 - Only the latest job is kept: starting a job deletes every other job, with its events, settings and screen files,
   and the daemon keeps only the latest job when it starts. Job names stay inside the bridge: voice Claude speaks
   only of the machine and its current work (see the cloud part).
 - No worktrees: a job works directly in the real folder, on the current branch, and git is the undo.
   A job records its repository, branch and starting commit, and is told not to rewrite history, switch
   branches, stash, or discard changes it didn't make. One job at a time, so jobs can't collide.
-- Permission questions wait for `answer yes|no`, or are asked in the terminal with `-w`. An answer
-  given in the Claude app first wins, and the bridge drops the question.
+- Permission questions wait for `answer yes|no`, or are asked in the terminal with `-w`. With Remote
+  Control, an answer given in the Claude app first wins, and the bridge drops the question.
 - A job's reply that ends with `QUESTION: ...` marks the job as asking. Jobs are told to ask that way for
   anything they need from the user (an action too, like unlocking something), because only events like a
   question end the wait of voice Claude. `bridge-progress` refuses a note that looks like a request (it ends

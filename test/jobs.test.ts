@@ -382,7 +382,8 @@ test('a restart fails turns that were running', () => {
 test('claudeArgs: explicit permission mode, remote control, hooks, new vs resume', () => {
   const base = { jobId: 'j1', name: 'j1: x', cwd: '/', sessionId: 'abc', prompt: 'do\nit', eventsFile: "/s/it's.jsonl", screenFile: '/s/j1.log', permissionHook: 'hook', appendSystemPrompt: 'sys' };
   const a = claudeArgs({ ...base, resume: false }, 'linux');
-  assert.deepEqual(a.slice(0, 4), ['--remote-control', 'j1: x', '--permission-mode', 'auto']);
+  assert.deepEqual(a.slice(0, 4), ['--name', 'j1: x', '--permission-mode', 'auto']);
+  assert.deepEqual(claudeArgs({ ...base, resume: false, remoteControl: true }, 'linux').slice(0, 2), ['--remote-control', 'j1: x']);
   assert.deepEqual(a.slice(-4), ['--session-id', 'abc', '--', 'do it']);
   const settings = JSON.parse(a[a.indexOf('--settings') + 1]);
   assert.equal(settings.hooks.PermissionRequest[0].hooks[0].command, 'hook');
