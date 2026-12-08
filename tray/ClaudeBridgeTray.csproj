@@ -8,5 +8,6 @@
 		<TreatWarningsAsErrors>true</TreatWarningsAsErrors>
 		<AssemblyName>ClaudeBridgeTray</AssemblyName>
 		<RootNamespace>ClaudeBridgeTray</RootNamespace>
+		<ApplicationIcon>VoiceMcp.ico</ApplicationIcon>
 	</PropertyGroup>
 </Project>
