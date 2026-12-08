@@ -309,8 +309,9 @@ async function main() {
       const message = rest.join(' ').trim();
       if (!message) throw new Error('What should the job do? claude-bridge send <message>');
       const job = opt.job
-        ? await call<Job>('POST', `/jobs/${encodeURIComponent(opt.job)}/messages`, { message })
+        ? await call<Job & { queued?: boolean }>('POST', `/jobs/${encodeURIComponent(opt.job)}/messages`, { message })
         : await call<Job>('POST', '/jobs', { message, folder: opt.folder, outsideHome: opt['outside-home'] === true });
+      if ('queued' in job && job.queued && !opt.json) console.log(`${job.id} is busy: the message is queued in its session.`);
       if (opt.wait) return follow(job.id);
       return show(job, false);
     }

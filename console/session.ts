@@ -22,7 +22,7 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { findClaude } from './claude-path.ts';
-import { ENTER_INTERVAL_MS, Typist } from './typist.ts';
+import { CLEAR_INPUT, ENTER_INTERVAL_MS, Typist } from './typist.ts';
 
 const PTY = path.join(import.meta.dirname, 'pty.py');
 const APPEND_EVENT = path.join(import.meta.dirname, 'append-event.ts');
@@ -45,6 +45,8 @@ export const SCREEN_FILE_MAX_BYTES = 20_000_000;
 /** [Claude] The size of the terminal: roomy, so that the TUI does not wrap everything. */
 const COLUMNS = 160;
 const ROWS = 50;
+/** [Claude] The Up arrow key, which moves the queued messages of Claude Code into its input box. */
+const UP = '\x1b[A';
 
 export interface HookEvent {
   hook_event_name: string;
@@ -58,6 +60,7 @@ export interface HookEvent {
   tool_response?: unknown; // [Claude] PostToolUse
   error?: string; // [Claude] StopFailure: authentication_failed, rate_limit, server_error and the like
   error_details?: string; // [Claude] StopFailure
+  transcript_path?: string; // [Claude] every hook event: the transcript of the session (a JSON Lines file)
 }
 
 /**
@@ -100,7 +103,8 @@ export interface SessionHandle {
   /** [Claude] The end of the text in the terminal, for error messages. */
   screenTail?(): string;
   type(text: string): void;
-  interrupt(): void;
+  /** [Claude] Interrupts the turn; with `dropQueued`, the messages queued in Claude Code are dropped instead of run. */
+  interrupt(dropQueued?: boolean): void;
   close(): void;
 }
 
@@ -422,10 +426,20 @@ export class PtySession implements SessionHandle {
     this.typist.cancel();
   }
 
-  /** Esc, like in the terminal: interrupts the turn; the session stays open. */
-  interrupt() {
+  /**
+   * Esc, like in the terminal: interrupts the turn; the session stays open.
+   * [Claude] With `dropQueued`, Up and then Ctrl+C instead, because Esc makes Claude Code run its queued messages as the
+   * [Claude] next turn right away, while Up moves them into the input box and Ctrl+C then interrupts the turn and leaves
+   * [Claude] them there (Claude Code 2.1.339 on 2026-12-08).
+   * [Claude] The typist empties the input box before the next message.
+   */
+  interrupt(dropQueued = false) {
     this.stopTyping();
-    this.key('\x1b');
+    if (dropQueued) {
+      this.key(UP);
+      // [Claude] Press Ctrl+C separately, because the TUI takes keys that arrive together as part of a paste.
+      setTimeout(() => this.key(CLEAR_INPUT), ENTER_INTERVAL_MS);
+    } else this.key('\x1b');
     this.typist.interrupted();
   }
 

@@ -212,6 +212,14 @@ bin/claude-bridge status [job] [-w] | list | answer yes|no [job] | stop [job]
 - No worktrees: a job works directly in the real folder, on the current branch, and git is the undo.
   A job records its repository, branch and starting commit, and is told not to rewrite history, switch
   branches, stash, or discard changes it didn't make. One job at a time, so jobs can't collide.
+- A message sent to a job while its turn runs is typed into its session, where Claude Code queues it, as when
+  someone types into a working Claude Code. The bridge reports it as queued (`queued: true` from the daemon,
+  "Queued" to voice Claude). Claude Code hands it to the running turn after its next tool call, or runs it as a
+  turn of its own once the running turn ends. No hook event tells which, so at the end of each turn the bridge
+  reads the transcript of the session to see whether the turn took in every queued message. If it didn't, the
+  job keeps working and the reply is held back until the next turn ends. Stopping a job with queued messages
+  drops them (Up, then Ctrl+C), because Esc would make Claude Code run them at once. New work, and anything
+  for a job that waits for a yes or no, is still refused while a job is busy.
 - Permission questions wait for `answer yes|no`, or are asked in the terminal with `-w`. With Remote
   Control, an answer given in the Claude app first wins, and the bridge drops the question.
 - A job's reply that ends with `QUESTION: ...` marks the job as asking. Jobs are told to ask that way for

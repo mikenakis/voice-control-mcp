@@ -213,6 +213,40 @@ export function backgroundTaskEnded(e: HookEvent): string | undefined {
   return typeof id === 'string' ? id : undefined;
 }
 
+/**
+ * [Claude] Returns the messages of `queued` that the turn ending with `lastAssistantMessage` has not answered, judging
+ * [Claude] by `transcript`, the transcript of the session (JSON Lines).
+ * [Claude] Claude Code hands a queued message to the running turn after a tool call, which writes a queued_command
+ * [Claude] attachment into the transcript, or runs it as a turn of its own after the running turn ends, which writes a
+ * [Claude] user entry after the last reply of that turn; no hook event tells the two apart (Claude Code 2.1.339 on
+ * [Claude] 2026-12-08).
+ * [Claude] So a message counts as answered when the transcript takes it in before the last reply of the turn, after the
+ * [Claude] enqueue entry of the message, which keeps an earlier prompt with the same words from counting.
+ */
+export function unansweredQueued(transcript: string, lastAssistantMessage: string, queued: string[]): string[] {
+  type Entry = { type?: string; operation?: string; content?: unknown; message?: { content?: unknown }; attachment?: { type?: string; prompt?: unknown } };
+  const entries: Entry[] = [];
+  for (const line of transcript.split('\n')) {
+    try {
+      if (line.trim()) entries.push(JSON.parse(line) as Entry);
+    } catch {
+      // [Claude] Skip a line that is cut off, because Claude Code may be writing it right now.
+    }
+  }
+  const textOf = (c: unknown): string =>
+    typeof c === 'string' ? c : Array.isArray(c) ? c.map((b: { type?: string; text?: unknown }) => (b?.type === 'text' ? String(b.text ?? '') : '')).join('') : '';
+  const replies = entries.map((e, i) => (e.type === 'assistant' ? i : -1)).filter((i) => i >= 0);
+  const last = lastAssistantMessage.trim();
+  const end = replies.findLast((i) => textOf(entries[i].message?.content).trim() === last) ?? replies.at(-1) ?? entries.length;
+  return queued.filter((text) => {
+    const enqueued = entries.findLastIndex((e, i) => i < end && e.type === 'queue-operation' && e.operation === 'enqueue' && e.content === text);
+    return !entries.slice(enqueued + 1, end).some((e) =>
+      e.type === 'attachment' && e.attachment?.type === 'queued_command'
+        ? String(e.attachment.prompt ?? '').includes(text)
+        : e.type === 'user' && textOf(e.message?.content).includes(text));
+  });
+}
+
 /** [Claude] What the user hears when Claude Code ends a turn with an API error (a StopFailure hook event). */
 export function failureReason(e: HookEvent): string {
   const details = [e.error_details, e.last_assistant_message].map((s) => String(s ?? '').replace(/\s+/g, ' ').trim()).filter(Boolean).join(' ').slice(0, 300);
@@ -444,9 +478,20 @@ export class JobRunner {
     }
   }
 
-  send(id: string, message: string): Job {
+  /**
+   * [Claude] Sends a message to a job: queued in its live session while a turn runs (`queued` true), like a message
+   * [Claude] typed into a working Claude Code, or else run as a new turn.
+   * [Claude] A job that waits for a yes or no refuses it, because the typed text would land in the permission dialog.
+   */
+  send(id: string, message: string): { job: Job; queued: boolean } {
     const job = this.get(id);
     if (!message?.trim()) throw new BridgeError('The message is empty.');
+    if (job.status === 'working' && !this.onIdle && this.live?.jobId === id && this.live.handle.alive) {
+      const text = message.trim().replace(/\r?\n/g, ' ');
+      this.live.handle.type(text);
+      this.update(job, { queued: [...(job.queued ?? []), text], activityAt: Date.now() });
+      return { job, queued: true };
+    }
     this.refuseIfBusy();
     if (this.onIdle) {
       this.update(job, { status: 'held', heldMessage: message.trim() });
@@ -457,7 +502,7 @@ export class JobRunner {
       const saved = (this.o.hasTranscript ?? hasTranscript)(job.sessionId);
       this.spawn(job, message.trim(), saved);
     }
-    return job;
+    return { job, queued: false };
   }
 
   answer(decision: 'yes' | 'no', id?: string): Job {
@@ -479,12 +524,14 @@ export class JobRunner {
     if (!job || !BUSY.has(job.status)) throw new BridgeError(id ? `Job ${id} isn't running.` : 'No job is running.', 409);
     // [Claude] Forget the background tasks of the job, because a message that continues the job resumes the same
     // [Claude] session, and its turn would otherwise wait again for a task whose end the bridge missed (j128).
-    this.update(job, { status: 'stopped', permission: undefined, background: undefined, lastReply: 'Stopped on request.' });
+    // [Claude] Drop the queued messages too, because the user stopped the work they belong to.
+    const dropQueued = !!job.queued?.length;
+    this.update(job, { status: 'stopped', permission: undefined, background: undefined, queued: undefined, lastReply: 'Stopped on request.' });
     // A permission question it was waiting on is answered no, so its hook doesn't hang on.
     const waiting = this.pending.get(job.id);
     this.pending.delete(job.id);
     waiting?.resolve({ behavior: 'deny', message: `${capital(user())} stopped this job.` });
-    if (this.live?.jobId === job.id) this.live.handle.interrupt();
+    if (this.live?.jobId === job.id) this.live.handle.interrupt(dropQueued);
     return job;
   }
 
@@ -596,7 +643,7 @@ export class JobRunner {
 
   private markWorking(job: Job) {
     this.submitted.delete(job.id);
-    this.update(job, { status: 'working', turns: job.turns + 1, error: undefined, permission: undefined, notes: undefined, autoStep: undefined, replies: undefined, activityAt: Date.now() });
+    this.update(job, { status: 'working', turns: job.turns + 1, error: undefined, permission: undefined, notes: undefined, autoStep: undefined, replies: undefined, queued: undefined, activityAt: Date.now() });
   }
 
   /** [Claude] Records a progress note from a running job (the bridge-progress command). */
@@ -706,8 +753,8 @@ export class JobRunner {
             this.warm = undefined;
             this.warmPausedUntil = Math.max(this.warmPausedUntil, Date.now() + 60_000); // exited unused: back off
           }
-          // [Claude] Forget the background tasks of the session, because they end with it.
-          if (this.adopted(job) && job.background) this.update(job, { background: undefined });
+          // [Claude] Forget the background tasks and the queued messages of the session, because they end with it.
+          if (this.adopted(job) && (job.background || job.queued)) this.update(job, { background: undefined, queued: undefined });
           // [Claude] Fail the turn only when the live session exits, because the turn of a job that was continued in a
           // [Claude] new session runs there, while its old session may still be exiting.
           if (wasLive && this.adopted(job) && BUSY.has(job.status)) {
@@ -775,11 +822,19 @@ export class JobRunner {
           this.update(job, { replies, autoStep: { n, note: 'waiting for its background tasks to end', at: Date.now(), auto: true }, lastStep: n });
           return;
         }
+        // [Claude] Hold the reply back while queued messages wait for a turn of their own, because Claude Code runs that
+        // [Claude] turn right after this one, and no UserPromptSubmit announces it.
+        const unanswered = this.unanswered(job, e);
+        if (unanswered.length) {
+          const n = (job.lastStep ?? 0) + 1;
+          this.update(job, { replies, queued: unanswered, autoStep: { n, note: 'going on with the message sent while it worked', at: Date.now(), auto: true }, lastStep: n });
+          return;
+        }
         // [Claude] Put the reply that asks a question last, because the question is read from the last line.
         const asking = replies.findLast((r) => questionIn(r) !== undefined);
         const reply = [...replies.filter((r) => r !== asking), ...(asking ? [asking] : [])].join('\n\n');
         const asked = asking !== undefined;
-        this.update(job, { status: asked ? 'question' : 'done', lastReply: reply, replies: undefined, permission: undefined, ...(asked ? { asks: (job.asks ?? 0) + 1 } : {}) });
+        this.update(job, { status: asked ? 'question' : 'done', lastReply: reply, replies: undefined, queued: undefined, permission: undefined, ...(asked ? { asks: (job.asks ?? 0) + 1 } : {}) });
         this.scheduleWarm();
         return;
       }
@@ -815,7 +870,21 @@ export class JobRunner {
     const waiting = this.pending.get(job.id);
     this.pending.delete(job.id);
     waiting?.resolve({ behavior: 'deny', message: 'The turn failed.' });
-    this.update(job, { status: 'failed', permission: undefined, error });
+    this.update(job, { status: 'failed', permission: undefined, queued: undefined, error });
     handle.close();
+  }
+
+  /**
+   * [Claude] Returns the queued messages of a job that the turn ending with `e` (a Stop hook event) has not answered.
+   * [Claude] A transcript that can't be read counts them all as answered, so that the job never waits for a turn that
+   * [Claude] may not come.
+   */
+  private unanswered(job: Job, e: HookEvent): string[] {
+    if (!job.queued?.length) return [];
+    try {
+      return unansweredQueued(fs.readFileSync(String(e.transcript_path), 'utf8'), String(e.last_assistant_message ?? ''), job.queued);
+    } catch {
+      return [];
+    }
   }
 }

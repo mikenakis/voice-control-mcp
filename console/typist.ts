@@ -14,6 +14,11 @@
 // [Claude]   Ctrl+C on an empty input box only shows "Press Ctrl-C again to exit", which the text typed next dismisses.
 // [Claude] - Ctrl+C right after SessionStart ends Claude Code (exit code 130), so Ctrl+C is pressed only after an
 // [Claude]   interrupt, when the TUI is surely up.
+// [Claude] Findings of 2026-12-08 (Claude Code 2.1.339 on Windows):
+// [Claude] - A message typed while a turn runs is queued ("Queued · ctrl+x ctrl+s to send now"), and UserPromptSubmit
+// [Claude]   fires for it at once, so the typist confirms it like any other message.
+// [Claude]   Claude Code then hands it to the running turn after its next tool call, or runs it as a turn of its own
+// [Claude]   after the running turn ends; for that turn, no UserPromptSubmit fires (see unansweredQueued in jobs.ts).
 
 /** [Claude] How long a message may take from type() until Claude Code takes it. */
 export const DELIVERY_TIMEOUT_MS = 30_000;

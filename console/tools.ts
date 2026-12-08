@@ -182,9 +182,14 @@ async function run(runner: JobRunner, name: string, args: Record<string, unknown
       const fresh = args.new_work === true || !latest || (folder !== undefined && resolveFolder(folder, runner.home) !== latest.folder);
       if (!fresh) {
         const before = latest.lastStep ?? 0;
-        const sent = runner.send(latest.id, message);
+        const { job: sent, queued } = runner.send(latest.id, message);
         const job = await settle(runner, sent.id, wait);
-        return { text: job.status === 'working' ? `Sent to ${MACHINE_NAME}. It's working on it.${spokenSteps(job, before)}${heardMarker(job)}` : describe(job) };
+        // [Claude] Say whether the message was queued, because a queued message is taken in only after the next step of
+        // [Claude] the current work, or after that work.
+        const how = queued
+          ? `Queued for ${MACHINE_NAME}, which was busy: it takes the message in after its current step, or once its current work is done.`
+          : `Sent to ${MACHINE_NAME}.`;
+        return { text: job.status === 'working' ? `${how} It's working on it.${spokenSteps(job, before)}${heardMarker(job)}` : queued ? `${how} ${describe(job)}` : describe(job) };
       }
       const started = runner.start({ message, folder });
       const job = await settle(runner, started.id, wait);
