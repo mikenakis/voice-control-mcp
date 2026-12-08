@@ -179,13 +179,6 @@ In the settings of the connector, allow both tools always, so that voice mode do
 
 Then, in a voice conversation with Claude, ask it to have Claude Code on one of your machines do something.
 
-### 6. Push notifications (optional)
-
-The daemon can tell your phone when a job fails or looks stuck, through [ntfy](https://ntfy.sh). Run
-`bin/claude-bridge ntfy` on your main machine: it makes a random topic, prints its address and sends a test
-notification. Subscribe to that address in the ntfy app, then restart the daemon with `bin/claude-bridge restart`.
-On your other machines, copy `~/.claude-bridge/ntfy-topic` from the main machine and restart their daemons.
-
 ### Optional: the home config repository
 
 If your home folder is a git repository (see "Home config repository" below), the bridge commits each home file that
@@ -234,9 +227,10 @@ bin/claude-bridge status [job] [-w] | list | answer yes|no [job] | stop [job]
   (not during a long build or long thinking) and its prompt has waited a minute for input.
 - A signal from Claude Code that the bridge doesn't understand (an unknown hook event, an unknown
   notification type, an unreadable event line) fails the running job with the reason; for a job that
-  isn't running, the user is told.
-- Every failed job sends a push notification, including a turn cut off by a bridge restart (sent when
-  the daemon starts again).
+  isn't running, the user is told at the next call of voice Claude.
+- The bridge sends no push notifications. A job that finishes, fails, asks something or looks stuck after the call
+  has ended is found out only when voice Claude asks (`anything_waiting`, `get_status`). A turn cut off by a bridge
+  restart fails the job when the daemon starts again.
 - A job in a project repository (any git repository other than the home config repository) runs in that folder. A
   job anywhere else, home included, starts in `~/jobs` with its folder added (`--add-dir`): Claude Code never saves
   trust for the home folder itself.
@@ -473,9 +467,8 @@ Setting it up on a Windows machine (Claude Code there can do this):
 2. Clone this repository, then `npm ci` and `npm test`.
 3. `node console/bridge.ts token set` asks for the shared agent token and stores it in
    `~/.claude-bridge/agent-token`.
-4. Copy the ntfy topic, the domain and the configuration of the main machine (`~/.claude-bridge/ntfy-topic`,
-   `~/.claude-bridge/domain` and `~/.claude-bridge/config.json`) to the same place, so that its jobs notify the
-   same phone app.
+4. Copy the domain and the configuration of the main machine (`~/.claude-bridge/domain` and
+   `~/.claude-bridge/config.json`) to the same place.
 5. Open `claude` once in `~/jobs` and accept the trust question (and once in each project repository a job will
    work in).
 6. Add the rule about `bridge-progress` to `~/.claude/CLAUDE.md`, as on the other machines.
@@ -497,7 +490,7 @@ Setting it up on a Windows machine (Claude Code there can do this):
 A Linux machine that has no GitHub credentials can get the repository from another machine instead of cloning it:
 `rsync -a --delete --exclude node_modules --exclude cloud/.dev.vars --exclude cloud/.wrangler ~/projects/claude-bridge/ <host>:projects/claude-bridge/`,
 then `ssh <host> projects/claude-bridge/bin/claude-bridge restart`. The bridge daemon needs no npm packages on Linux.
-Copy the agent token, the ntfy topic, the domain and the configuration from `~/.claude-bridge/` too.
+Copy the agent token, the domain and the configuration from `~/.claude-bridge/` too.
 
 The tests run on Linux and Windows in GitHub Actions on every push (`.github/workflows/test.yml`).
 

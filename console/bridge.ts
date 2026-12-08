@@ -24,7 +24,6 @@ import { parseArgs } from 'node:util';
 import { agentToken, paths, relayDomain, RESTART_EXIT_CODE, setAgentToken, startDaemon } from './daemon.ts';
 import path from 'node:path';
 import { logFile } from './log-file.ts';
-import { NTFY_SERVER, ensureTopic, ntfyNotifier } from './notify.ts';
 import type { Job } from './store.ts';
 import { activity } from './tools.ts';
 
@@ -59,12 +58,6 @@ first if there is none. The cloud relay needs the same token as its secret AGENT
 
 With "set": asks for a token made on another machine (all machines share one) and stores it in place of
 the old one. Restart the daemon afterwards (claude-bridge restart).`,
-
-  ntfy: `claude-bridge ntfy
-
-Prints the ntfy topic to which the daemon sends push notifications (a failed job, a job that looks stuck),
-making the topic first if there is none, and sends a test notification to it. Subscribe to the printed
-address in the ntfy app.`,
 
   send: `claude-bridge send [-f <folder>] [--outside-home] [-w] <message>
 claude-bridge send -j <job> [-w] <message>
@@ -136,7 +129,6 @@ Commands:
   progress   Records a progress note of a running job (also: bridge-progress).
   restart    Restarts the daemon once no job is busy.
   token      Prints or stores the agent token.
-  ntfy       Shows the push notification topic and sends a test notification.
   help       Shows this list, or the help of a command.
 
 Run "claude-bridge help <command>" or "claude-bridge <command> --help" for the options of a command.`;
@@ -294,16 +286,6 @@ async function main() {
       rl.close();
       setAgentToken(paths(), token);
       return console.log('Saved. Restart the daemon (claude-bridge restart) to connect with it.');
-    }
-    case 'ntfy': {
-      // [Claude] Create the topic if needed and send a test notification straight to ntfy, not through the daemon.
-      const topic = ensureTopic(path.join(paths().stateDir, 'ntfy-topic'));
-      console.log(`Subscribe to this in the ntfy app: ${NTFY_SERVER}/${topic}`);
-      let failure = '';
-      ntfyNotifier(topic, (m) => (failure = m))({ title: 'Claude Bridge test', message: 'Notifications from Claude Bridge arrive here.', priority: 3 });
-      await new Promise((r) => setTimeout(r, 5000));
-      console.log(failure || 'Test notification sent. Restart the daemon (claude-bridge restart) if it ran without a topic.');
-      return;
     }
     case 'send': {
       const message = rest.join(' ').trim();
