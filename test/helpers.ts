@@ -39,8 +39,11 @@ export class FakeSession implements SessionHandle {
   type(t: string) {
     this.typed.push(t);
   }
-  interrupt() {
+  /** [Claude] How many interrupts dropped the queued messages. */
+  droppedQueue = 0;
+  interrupt(dropQueued = false) {
     this.interrupted++;
+    if (dropQueued) this.droppedQueue++;
   }
   close() {
     this.closed = true;
@@ -51,8 +54,8 @@ export class FakeSession implements SessionHandle {
     this.exited = true;
     this.cb.onExit(code, 'screen');
   }
-  stop(reply: string) {
-    this.cb.onEvent({ hook_event_name: 'Stop', last_assistant_message: reply });
+  stop(reply: string, transcriptPath?: string) {
+    this.cb.onEvent({ hook_event_name: 'Stop', last_assistant_message: reply, transcript_path: transcriptPath });
   }
   /** [Claude] The PreToolUse hook event of a tool call. */
   tool(name: string, input: unknown) {

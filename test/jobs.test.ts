@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { autoStepFrom, COMMAND_STEP_MAX_LENGTH, JobRunner, PROGRESS_NOTE_MAX_LENGTH, latestStep, NOTES_KEPT, questionIn, STUCK_AFTER_MS, summarize } from '../console/jobs.ts';
+import { autoStepFrom, COMMAND_STEP_MAX_LENGTH, JobRunner, PROGRESS_NOTE_MAX_LENGTH, latestStep, NOTES_KEPT, questionIn, STUCK_AFTER_MS, summarize, unansweredQueued } from '../console/jobs.ts';
 import type { Notice } from '../console/notify.ts';
 import { claudeArgs } from '../console/session.ts';
 import { Store } from '../console/store.ts';
@@ -43,13 +43,89 @@ test('start: a job runs in home by default, gets an id, and finishes on Stop', (
   assert.equal(runner.get('j1').lastReply, 'Here they are.');
 });
 
-test('one job at a time: a second start or continue is refused while one works', () => {
+test('one job at a time: a second start is refused while one works', () => {
   const { runner, sessions } = setup();
   runner.start({ message: 'first' });
   assert.throws(() => runner.start({ message: 'second' }), /^BridgeError: Orion is still busy with: first\. It does one thing at a time/);
-  assert.throws(() => runner.send('j1', 'more'), /still busy/);
   sessions[0].stop('ok');
   assert.equal(runner.start({ message: 'second' }).id, 'j2');
+});
+
+/** [Claude] Writes a transcript of Claude Code, one JSON object per line, and returns its path. */
+function transcript(...entries: object[]): string {
+  const file = path.join(tempDir(), 'transcript.jsonl');
+  fs.writeFileSync(file, entries.map((e) => JSON.stringify(e)).join('\n') + '\n');
+  return file;
+}
+const userEntry = (content: unknown) => ({ type: 'user', message: { role: 'user', content } });
+const replyEntry = (text: string) => ({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text }] } });
+const toolEntry = () => ({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', name: 'Bash', input: {} }] } });
+const enqueue = (content: string) => ({ type: 'queue-operation', operation: 'enqueue', content });
+const absorbed = (prompt: string) => ({ type: 'attachment', attachment: { type: 'queued_command', prompt } });
+
+test('a message sent while a turn runs is queued in the live session, and the turn that takes it in ends the job', () => {
+  const { runner, sessions } = setup();
+  runner.start({ message: 'first' });
+  const sent = runner.send('j1', 'also this\nplease');
+  assert.equal(sent.queued, true);
+  assert.deepEqual(sessions[0].typed, ['also this please']);
+  assert.deepEqual(runner.get('j1').queued, ['also this please']);
+  assert.equal(runner.get('j1').turns, 1);
+  const file = transcript(userEntry('first'), toolEntry(), enqueue('also this please'), userEntry([{ type: 'tool_result' }]), absorbed('also this please'), replyEntry('FIRST and THIS'));
+  sessions[0].stop('FIRST and THIS', file);
+  assert.equal(runner.get('j1').status, 'done');
+  assert.equal(runner.get('j1').lastReply, 'FIRST and THIS');
+  assert.equal(runner.get('j1').queued, undefined);
+});
+
+test('a queued message that runs as a turn of its own holds the job working until that turn ends', () => {
+  const { runner, sessions } = setup();
+  runner.start({ message: 'first' });
+  runner.send('j1', 'second');
+  const entries = [userEntry('first'), enqueue('second'), replyEntry('FIRST')];
+  sessions[0].stop('FIRST', transcript(...entries));
+  assert.equal(runner.get('j1').status, 'working');
+  assert.deepEqual(runner.get('j1').replies, ['FIRST']);
+  assert.equal(runner.get('j1').autoStep?.note, 'going on with the message sent while it worked');
+  sessions[0].stop('SECOND', transcript(...entries, { type: 'queue-operation', operation: 'dequeue' }, userEntry('second'), replyEntry('SECOND')));
+  assert.equal(runner.get('j1').status, 'done');
+  assert.equal(runner.get('j1').lastReply, 'FIRST\n\nSECOND');
+});
+
+test('a queued message counts as answered when the transcript cannot be read', () => {
+  const { runner, sessions } = setup();
+  runner.start({ message: 'first' });
+  runner.send('j1', 'second');
+  sessions[0].stop('FIRST', path.join(tempDir(), 'missing.jsonl'));
+  assert.equal(runner.get('j1').status, 'done');
+});
+
+test('a message is refused while the job waits for a yes or no, and stopping a job drops its queued messages', () => {
+  const { runner, sessions } = setup();
+  runner.start({ message: 'first' });
+  runner.requestPermission('j1', { tool_name: 'Bash', tool_input: { command: 'ls' } });
+  assert.throws(() => runner.send('j1', 'more'), /waiting for a yes or no/);
+  runner.answer('yes', 'j1');
+  runner.send('j1', 'more');
+  runner.stop('j1');
+  assert.equal(sessions[0].droppedQueue, 1);
+  assert.equal(runner.get('j1').queued, undefined);
+  runner.send('j1', 'carry on');
+  runner.stop('j1');
+  assert.equal(sessions[0].interrupted, 2);
+  assert.equal(sessions[0].droppedQueue, 1);
+});
+
+test('unansweredQueued: only a message taken in before the last reply, after its enqueue, counts as answered', () => {
+  const t = (...entries: object[]) => entries.map((e) => JSON.stringify(e)).join('\n') + '\n{"type":"cut off';
+  // [Claude] An earlier prompt with the same words does not count, because it comes before the enqueue.
+  assert.deepEqual(unansweredQueued(t(userEntry('yes'), replyEntry('ok?'), enqueue('yes'), replyEntry('done')), 'done', ['yes']), ['yes']);
+  assert.deepEqual(unansweredQueued(t(enqueue('a'), absorbed('a'), replyEntry('done')), 'done', ['a']), []);
+  // [Claude] A reply of the next turn already in the transcript does not move the end of the turn that stopped.
+  assert.deepEqual(unansweredQueued(t(enqueue('a'), replyEntry('done'), userEntry('a'), replyEntry('next')), 'done', ['a']), ['a']);
+  assert.deepEqual(unansweredQueued(t(enqueue('a'), enqueue('b'), absorbed('a'), replyEntry('done')), 'done', ['a', 'b']), ['b']);
+  // [Claude] A message typed just after the turn ended is a plain prompt, without an enqueue.
+  assert.deepEqual(unansweredQueued(t(userEntry('first'), replyEntry('one'), userEntry('b'), replyEntry('two')), 'two', ['b']), []);
 });
 
 test('continue: types into the live session; resumes when its process is gone', () => {
@@ -745,7 +821,7 @@ test('a message to a job during a pending restart is held, and the next daemon r
   runner.start({ message: 'x' });
   sessions[0].stop('ok');
   runner.restartWhenIdle(() => {});
-  assert.equal(runner.send('j1', 'more').status, 'held');
+  assert.equal(runner.send('j1', 'more').job.status, 'held');
   runner.shutdown();
   const next = fakeFactory();
   const again = new JobRunner({ store: new Store(path.join(state, 'jobs.json')), factory: next.factory, home, eventsDir: state, screensDir: state, permissionHook: () => '', hasTranscript: () => true });

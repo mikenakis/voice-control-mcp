@@ -258,9 +258,9 @@ export async function startDaemon(
         return send(res, 201, job);
       }
       if (parts[0] === 'jobs' && parts[2] === 'messages') {
-        const job = runner.send(parts[1], String(body.message ?? ''));
-        log(`${job.id} continued`);
-        return send(res, 200, job);
+        const { job, queued } = runner.send(parts[1], String(body.message ?? ''));
+        log(`${job.id} ${queued ? 'got a queued message' : 'continued'}`);
+        return send(res, 200, { ...job, queued });
       }
       if (parts[0] === 'jobs' && parts[2] === 'stop') return send(res, 200, runner.stop(parts[1]));
       if (parts[0] === 'jobs' && parts[2] === 'progress') return send(res, 200, runner.progress(parts[1], String(body.note ?? '')));

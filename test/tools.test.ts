@@ -20,7 +20,17 @@ function setup(waits?: (name: string, args: Record<string, unknown>) => number) 
 /** [Claude] Returns the reference that a reply gives, like "orion.kqfa". */
 const refIn = (text: string) => text.match(/\(Ref ([a-z]+\.[a-z]+)\.\)/)![1];
 
-test('a whole voice flow: new work, waiting, yes, done, follow-up, question, answer; never a job name', async () => {
+test('send_to_claude_code says whether a message for the current work was queued or sent', async () => {
+  const { sessions, call } = setup(() => 0);
+  await call('send_to_claude_code', { message: 'tidy my downloads' });
+  const queued = await call('send_to_claude_code', { message: 'and the desktop' });
+  assert.equal(queued.text, "Queued for Orion, which was busy: it takes the message in after its current step, or once its current work is done. It's working on it.");
+  assert.deepEqual(sessions[0].typed, ['and the desktop']);
+  sessions[0].stop('Tidied.');
+  assert.equal((await call('send_to_claude_code', { message: 'thanks, now empty the bin' })).text, "Sent to Orion. It's working on it.");
+});
+
+test('a whole voice flow:new work, waiting, yes, done, follow-up, question, answer; never a job name', async () => {
   const { runner, sessions, call } = setup(() => 0);
   const said: string[] = [];
   const say = async (name: string, args: Record<string, unknown> = {}) => {

@@ -115,7 +115,10 @@ Each machine works on one thing at a time, keeps only its current work, and take
   something new?". New work runs in the home folder unless ${u} names a folder under home. It answers at
   once, without waiting; follow it with wait_for_machine.
 - If the machine that ${u} names isn't connected, say so. Don't send it to ${main} instead unless ${u} says so.
-- If a machine is still busy, it refuses anything new: say so; ${u} can wait, or have it stopped.
+- If a machine is busy, more of its current work is queued: it takes the message in after its current step,
+  or once its current work is done; the reply says "Queued". Tell ${u} that it is queued, not that it is
+  done. New work is refused while a machine is busy, and so is anything while it waits for a yes or no: say
+  so; ${u} can wait, or have it stopped.
 - While a machine works, say so in a few words, then call wait_for_machine straight away. It waits by
   itself, up to about ${MAX_WAIT_SECONDS / 60} minutes, until the machine finishes, fails, is stopped, or needs ${u}; it may go on
   in the background while you talk. If it answers "Nothing yet", call it again at once, without a word: keep
@@ -253,7 +256,7 @@ export function actions(): ActionDef[] {
     {
       tool: 'tool1',
       name: 'send_to_claude_code',
-      description: `Send the words of ${u} to Claude Code on a machine: as new work (new_work true), or, by default, to go on with the current work of that machine. Answers at once, without waiting: follow it with ${WAIT_ACTION}. Refused while the machine is busy.`,
+      description: `Send the words of ${u} to Claude Code on a machine: as new work (new_work true), or, by default, to go on with the current work of that machine. Answers at once, without waiting: follow it with ${WAIT_ACTION}. While the machine is working, more of its current work is queued (the reply says so), and new work is refused.`,
       parameters: obj(
         {
           message: { type: 'string', description: `The message for Claude Code, from the words of ${u}: every requirement named, nothing invented.` },

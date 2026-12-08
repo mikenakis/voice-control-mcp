@@ -54,6 +54,7 @@ export interface Job {
   background?: string[]; // [Claude] the ids of the background tasks of the session that are still running
   heldMessage?: string; // [Claude] the message of a held job, given to Claude Code once the bridge has restarted
   replies?: string[]; // [Claude] the replies of the current turn, held back until its background tasks have ended
+  queued?: string[]; // [Claude] the messages typed while the turn ran, which Claude Code has not answered yet
   createdAt: number;
   updatedAt: number;
 }
