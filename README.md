@@ -451,8 +451,10 @@ Same code, with these differences (`process.platform === 'win32'`):
     starts, only the first one is logged, and then the start that ends the row.
   - At start and at each restart it runs `git pull --ff-only`, and `npm ci` when the pull changed
     `package-lock.json`; when the pull can't fast-forward, the daemon starts with the code as it is.
-  - Its icon in the notification area shows the state of the daemon in its color: green while it is connected to the
-    relay, amber while it runs but is not connected, gray while it doesn't run. The tooltip says the same in words.
+  - Its program icon (`tray/VoiceMcp.ico`, rendered from `tray/VoiceMcp.svg`) is a speech bubble with a terminal
+    prompt in it. Its icon in the notification area is the same bubble, drawn in code, and shows the state of the
+    daemon in its color: green while it is connected to the relay, amber while it runs but is not connected, gray
+    while it doesn't run. The tooltip says the same in words.
   - Its menu has "Open log" (also a double-click on the icon), "Restart" (`claude-bridge restart`) and "Quit", which
     stops the daemon by closing its standard input (`claude-bridge daemon --stop-on-stdin-close`), as Ctrl+C would.
     The daemon also stops when the tray application dies.
