@@ -19,14 +19,14 @@ async function post(path: string, body: Record<string, string> | object, form = 
   return { status: res.status, body: (await res.json().catch(() => null)) as any };
 }
 
-const reg = await post('/register', { client_name: 'Claude Bridge test client', redirect_uris: [redirectUri], token_endpoint_auth_method: 'none' });
+const reg = await post('/register', { client_name: 'Voice Control MCP test client', redirect_uris: [redirectUri], token_endpoint_auth_method: 'none' });
 if (reg.status !== 201) throw new Error(`registration failed: ${reg.status} ${JSON.stringify(reg.body)}`);
 const clientId = reg.body.client_id as string;
 const verifier = b64url(crypto.randomBytes(32));
 const challenge = b64url(crypto.createHash('sha256').update(verifier).digest());
 const state = b64url(crypto.randomBytes(12));
 const url = new URL(base + '/authorize');
-for (const [k, v] of Object.entries({ response_type: 'code', client_id: clientId, redirect_uri: redirectUri, code_challenge: challenge, code_challenge_method: 'S256', state, scope: 'claude-bridge', resource: `${base}/mcp` })) {
+for (const [k, v] of Object.entries({ response_type: 'code', client_id: clientId, redirect_uri: redirectUri, code_challenge: challenge, code_challenge_method: 'S256', state, scope: 'voice-control-mcp', resource: `${base}/mcp` })) {
   url.searchParams.set(k, v);
 }
 console.log(`\nOpen this in your browser (through the SSH tunnel):\n\n${url}\n`);

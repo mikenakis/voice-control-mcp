@@ -40,7 +40,7 @@ export function routeOf(name: string, args: Record<string, unknown>, lastMachine
 /**
  * [Claude] Joins the replies of the connected machines to anything_waiting.
  * [Claude] With only the default machine connected, its reply is passed on as it is; the other machines are mentioned
- * [Claude] only while they are connected, because their bridge may run only now and then.
+ * [Claude] only while they are connected, because Voice Control MCP may run there only now and then.
  */
 export function joinWaiting(replies: { machine: Machine; name: string; result: ToolResult }[], defaultOffline?: ToolResult): ToolResult {
   if (replies.length === 1 && replies[0].machine === config().defaultMachine) return replies[0].result;

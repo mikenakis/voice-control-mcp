@@ -8,7 +8,7 @@ Raw runs are in `out/` and `long/`; `summarize.py out/<file>.jsonl` prints one l
 | Case | What shows up |
 | --- | --- |
 | Finished run | `system/init` (session_id, permissionMode), `assistant`/`user` tool events, then one `result` (`subtype: success`, `result` text, `session_id`, `total_cost_usd`, `permission_denials: []`). |
-| A question | No separate event. The run ends as `result success` whose text happens to be a question. The bridge can't tell "done" from "asking" without a convention in the prompt (GoldenGuts asks for a VOICE line). |
+| A question | No separate event. The run ends as `result success` whose text happens to be a question. Voice Control MCP can't tell "done" from "asking" without a convention in the prompt (GoldenGuts asks for a VOICE line). |
 | Refused action | `system/permission_denied` (tool_name, message) as it happens, and the same entry in `result.permission_denials`. The run carries on and still ends `success`. |
 | Continue | With `--input-format stream-json`, a second user message on stdin after `result` runs a new turn in the same session and process. |
 
@@ -45,36 +45,36 @@ Also new since the design: `claude --bg`, `claude agents --json`, `claude remote
   and its yes and no both take effect ("Allowed/Denied by PermissionRequest hook").
 - The normal dialog is shown at the same time as the hook waits, and `Notification permission_prompt`
   fires at that moment. It is a race: pressing "1" at the terminal 5 s in won against a hook that
-  would have said no 60 s later. Claude Code then cancels the hook, so the bridge is left holding a stale
+  would have said no 60 s later. Claude Code then cancels the hook, so Voice Control MCP is left holding a stale
   question.
 - Phone test (`out/rc-phone`): Alex tapped Yes in the Claude app about 2 minutes after the prompt,
   while the hook was set to say no after 10 minutes. The file was created, the hook was cancelled without
   answering, and the terminal showed no "Allowed by PermissionRequest hook" line. So the phone answer wins
-  the race just like a key press, and the bridge only learns of it indirectly (the hook process ends,
+  the race just like a key press, and Voice Control MCP only learns of it indirectly (the hook process ends,
   or the next PostToolUse/Stop event arrives).
 - No folder-trust dialog appeared for the new sandbox folder (the parent folder is already trusted).
 
-## Channels test (`bridge-channel.mjs`, `ch-test.mjs`, logs in `out/ch*`)
+## Channels test (`voice-control-channel.mjs`, `ch-test.mjs`, logs in `out/ch*`)
 
 A hand-written stdio channel (no SDK) loaded into an interactive Remote Control session with
-`--dangerously-load-development-channels server:bridge` (server defined in the folder's `.mcp.json`,
+`--dangerously-load-development-channels server:voice-control` (server defined in the folder's `.mcp.json`,
 consent skipped with `enabledMcpjsonServers` in `--settings`). No PermissionRequest hook.
 
-- Start-up shows a full-screen warning naming `server:bridge`; option 1 "I am using this for local
+- Start-up shows a full-screen warning naming `server:voice-control`; option 1 "I am using this for local
   development" is preselected, so Enter accepts. A pty is still needed for that one key.
 - Claude Code first probes with `server/discover` (protocol 2026-07-28), then `initialize` at 2025-11-25;
   answering 2025-06-18 registered the channel fine.
 - A `notifications/claude/channel` push into an idle session starts a turn by itself. Claude sees
-  `<channel source="bridge" chat_id="alex" file="01_first_txt">…</channel>`, and the
+  `<channel source="voice-control" chat_id="alex" file="01_first_txt">…</channel>`, and the
   UserPromptSubmit hook fires with that text. This replaces typing keystrokes.
 - Permission relay works: `permission_request` carries `request_id` (5 letters), `tool_name`,
   `description`, `input_preview`; a `permission` verdict with `allow` and with `deny` both took effect.
   The terminal dialog stays open meanwhile (docs: first answer wins).
 - The `reply` tool works (Claude used it to report back), but it is an MCP tool and asks permission
-  itself unless allowed (`permissions.allow: ["mcp__bridge__reply"]`).
+  itself unless allowed (`permissions.allow: ["mcp__voice-control__reply"]`).
 - Odd: in both channel runs Claude wrote `ch1.txt` to a made-up path, the session's
   `~/.claude/projects/-home-…-ch2-sb` folder name with hyphens read as slashes
-  (`~/projects/claude-bridge-spike/out/ch2-sb/`), and said it "guessed the path from the session name".
+  (`~/projects/voice-control-mcp-spike/out/ch2-sb/`), and said it "guessed the path from the session name".
   0 of 7 writes went wrong in the typed-prompt runs. Cause unknown. Either way, a spoken approval must
   read out the full path, and jobs should be told their working folder explicitly.
 - Not tested: pushes while busy (docs: queued and delivered together on the next turn).

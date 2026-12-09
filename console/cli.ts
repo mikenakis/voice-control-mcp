@@ -1,17 +1,17 @@
 #!/usr/bin/env node
-// claude-bridge: the bridge daemon of Claude Bridge.
+// voice-control-mcp: the Voice Control MCP daemon of Voice Control MCP.
 //
-//   claude-bridge daemon [--relay ws://.../agent]          run the bridge (keeps jobs' sessions alive)
-//   claude-bridge token                                     print the agent token for the cloud relay
-//   claude-bridge token set                                 [Claude] store the agent token made on another machine
-//   claude-bridge send [-f folder] [--outside-home] [-w] message...   start a job
-//   claude-bridge send -j <job> [-w] message...             continue a job
-//   claude-bridge status [job] [-w]                         show a job (default: the latest)
-//   claude-bridge list                                      all jobs, newest first
-//   claude-bridge answer yes|no [job]                       answer a permission question
-//   claude-bridge stop [job]                                interrupt the running job
-//   claude-bridge progress [-j job] note...                 [Claude] a progress note from a running job
-//   claude-bridge restart                                   [Claude] restart the daemon once no job is busy
+//   voice-control-mcp daemon [--relay ws://.../agent]          run Voice Control MCP (keeps jobs' sessions alive)
+//   voice-control-mcp token                                     print the agent token for the cloud relay
+//   voice-control-mcp token set                                 [Claude] store the agent token made on another machine
+//   voice-control-mcp send [-f folder] [--outside-home] [-w] message...   start a job
+//   voice-control-mcp send -j <job> [-w] message...             continue a job
+//   voice-control-mcp status [job] [-w]                         show a job (default: the latest)
+//   voice-control-mcp list                                      all jobs, newest first
+//   voice-control-mcp answer yes|no [job]                       answer a permission question
+//   voice-control-mcp stop [job]                                interrupt the running job
+//   voice-control-mcp progress [-j job] note...                 [Claude] a progress note from a running job
+//   voice-control-mcp restart                                   [Claude] restart the daemon once no job is busy
 //
 // -w / --wait follows the job until its turn ends, asking permission questions here in the terminal.
 // --json prints raw JSON instead.
@@ -27,40 +27,41 @@ import { logFile } from './log-file.ts';
 import type { Job } from './store.ts';
 import { activity } from './tools.ts';
 
-/** [Claude] The help of each command, shown by `claude-bridge help <command>` and `claude-bridge <command> --help`. */
+/** [Claude] The help of each command, shown by `voice-control-mcp help <command>` and `voice-control-mcp <command>
+/** [Claude] --help`. */
 const HELP: Record<string, string> = {
-  daemon: `claude-bridge daemon [--relay <URL>] [--stop-on-stdin-close]
+  daemon: `voice-control-mcp daemon [--relay <URL>] [--stop-on-stdin-close]
 
-Runs the bridge on this machine and keeps running until stopped. The daemon owns the jobs: it starts the
+Runs Voice Control MCP on this machine and keeps running until stopped. The daemon owns the jobs: it starts the
 Claude Code session of each job, follows it through hooks, and answers the other commands through an
-owner-only socket in the state folder. Normally systemd runs it (deploy/claude-bridge.service); on Windows
+owner-only socket in the state folder. Normally systemd runs it (deploy/voice-control-mcp.service); on Windows
 the tray application does (tray/). It writes its log to the console and to daemon.log in the state folder.
 
-  --relay <URL>   The agent address of the cloud relay, like wss://claude-bridge.example.com/agent, so that
-                  voice Claude can reach this machine. Default: the environment variable BRIDGE_RELAY_URL, else
+  --relay <URL>   The agent address of the cloud relay, like wss://voice-control-mcp.example.com/agent, so that
+                  voice Claude can reach this machine. Default: the environment variable VOICE_CONTROL_RELAY_URL, else
                   wss://<domain>/agent, where <domain> is the content of the file "domain" in the state folder.
                   Without any of these, the daemon serves only this terminal.
   --stop-on-stdin-close
                   Stops the daemon when its standard input closes, as Ctrl+C does.
 
 Environment:
-  BRIDGE_MACHINE    The name of this machine, one of the machines of the configuration (default: its default
+  VOICE_CONTROL_MACHINE    The name of this machine, one of the machines of the configuration (default: its default
                     machine). It decides the letter of the job names.
-  BRIDGE_CONFIG_FILE  The configuration file (default: config.json in the state folder).
-  BRIDGE_STATE_DIR  The state folder (default: ~/.claude-bridge).
-  BRIDGE_WARM=0     Turns off the warm session kept ready for the next job in the home folder.`,
+  VOICE_CONTROL_CONFIG_FILE  The configuration file (default: config.json in the state folder).
+  VOICE_CONTROL_STATE_DIR  The state folder (default: ~/.voice-control-mcp).
+  VOICE_CONTROL_WARM=0     Turns off the warm session kept ready for the next job in the home folder.`,
 
-  token: `claude-bridge token
-claude-bridge token set
+  token: `voice-control-mcp token
+voice-control-mcp token set
 
 Without "set": prints the agent token, with which the daemon signs in to the cloud relay, making the token
 first if there is none. The cloud relay needs the same token as its secret AGENT_TOKEN.
 
 With "set": asks for a token made on another machine (all machines share one) and stores it in place of
-the old one. Restart the daemon afterwards (claude-bridge restart).`,
+the old one. Restart the daemon afterwards (voice-control-mcp restart).`,
 
-  send: `claude-bridge send [-f <folder>] [--outside-home] [-w] <message>
-claude-bridge send -j <job> [-w] <message>
+  send: `voice-control-mcp send [-f <folder>] [--outside-home] [-w] <message>
+voice-control-mcp send -j <job> [-w] <message>
 
 Starts a new job with the message as its task, or, with -j, sends the message to an existing job, which
 continues in its own session and folder. All words after the options form the message. Only one job works
@@ -74,7 +75,7 @@ at a time; a message sent while another job works is refused.
   -w, --wait              Follow the job until its turn ends, asking its permission questions here.
   --json                  Print the job as raw JSON.`,
 
-  status: `claude-bridge status [<job>] [-w]
+  status: `voice-control-mcp status [<job>] [-w]
 
 Shows a job (default: the latest): its status, folder and branch, what it is doing if it works, the
 permission question it waits on, its error if it failed, and its last reply.
@@ -82,24 +83,24 @@ permission question it waits on, its error if it failed, and its last reply.
   -w, --wait   Follow the job until its turn ends, asking its permission questions here.
   --json       Print the job as raw JSON.`,
 
-  list: `claude-bridge list
+  list: `voice-control-mcp list
 
 Lists all jobs, newest first, one line each: name, status, title and folder.
 
   --json   Print the jobs as raw JSON.`,
 
-  answer: `claude-bridge answer yes|no [<job>]
+  answer: `voice-control-mcp answer yes|no [<job>]
 
 Answers the permission question that a job waits on (default: the job that waits). When jobs run with
 Remote Control, an answer given in the Claude app first wins.`,
 
-  stop: `claude-bridge stop [<job>]
+  stop: `voice-control-mcp stop [<job>]
 
 Interrupts the turn of a job (default: the latest). The job keeps its session, so a later send -j
 continues it.`,
 
-  progress: `claude-bridge progress [-j <job>] <note>
-bridge-progress <note>
+  progress: `voice-control-mcp progress [-j <job>] <note>
+voice-control-progress <note>
 
 Records a short progress note of a running job, which voice Claude reads out to the user. Jobs run it at
 the start of each step of their work. A note says what the job is doing; it must not ask the user for
@@ -107,31 +108,31 @@ anything, because nobody is told about notes: one that looks like a request (it 
 says "please", or starts with the name of the user and a comma) is refused. To ask, a job ends its turn with a last line that
 starts with "QUESTION:".
 
-  -j, --job <job>   The job (default: the environment variable BRIDGE_JOB, which the daemon gives every
+  -j, --job <job>   The job (default: the environment variable VOICE_CONTROL_JOB, which the daemon gives every
                     job).`,
 
-  restart: `claude-bridge restart
+  restart: `voice-control-mcp restart
 
 Restarts the daemon as soon as no job is busy, including the turn of the job that runs the command, and
 holds new jobs until the restart is done. systemd (or the tray application on Windows) starts the daemon again.
 Use this rather than systemctl, which cuts off the running job.`,
 };
 
-const USAGE = `usage: claude-bridge <command> [options]
+const USAGE = `usage: voice-control-mcp <command> [options]
 
 Commands:
-  daemon     Runs the bridge on this machine.
+  daemon     Runs Voice Control MCP on this machine.
   send       Starts a job, or sends a message to a job.
   status     Shows a job.
   list       Lists all jobs.
   answer     Answers the permission question of a job.
   stop       Interrupts a job.
-  progress   Records a progress note of a running job (also: bridge-progress).
+  progress   Records a progress note of a running job (also: voice-control-progress).
   restart    Restarts the daemon once no job is busy.
   token      Prints or stores the agent token.
   help       Shows this list, or the help of a command.
 
-Run "claude-bridge help <command>" or "claude-bridge <command> --help" for the options of a command.`;
+Run "voice-control-mcp help <command>" or "voice-control-mcp <command> --help" for the options of a command.`;
 
 const { values: opt, positionals } = parseArgs({
   allowPositionals: true,
@@ -162,7 +163,7 @@ function call<T>(method: string, path: string, body?: unknown): Promise<T> {
       });
     });
     req.on('error', (e: NodeJS.ErrnoException) =>
-      reject(e.code === 'ENOENT' || e.code === 'ECONNREFUSED' ? new Error('The bridge daemon is not running. Start it with: claude-bridge daemon') : e),
+      reject(e.code === 'ENOENT' || e.code === 'ECONNREFUSED' ? new Error('The Voice Control MCP daemon is not running. Start it with: voice-control-mcp daemon') : e),
     );
     req.end(body === undefined ? undefined : JSON.stringify(body));
   });
@@ -200,7 +201,7 @@ async function follow(id: string) {
     if (['done', 'question', 'failed', 'stopped', 'held'].includes(job.status)) return show(job);
     if (job.status === 'permission' && job.permission) {
       if (!process.stdin.isTTY) {
-        console.log(`${job.id} waits for a yes or no: ${job.permission.summary}  (claude-bridge answer yes|no)`);
+        console.log(`${job.id} waits for a yes or no: ${job.permission.summary}  (voice-control-mcp answer yes|no)`);
         await sleep(1000);
         continue;
       }
@@ -248,7 +249,7 @@ async function main() {
   switch (command) {
     case 'daemon': {
       const domain = relayDomain(paths());
-      const relayUrl = opt.relay ?? process.env.BRIDGE_RELAY_URL ?? (domain && `wss://${domain}/agent`);
+      const relayUrl = opt.relay ?? process.env.VOICE_CONTROL_RELAY_URL ?? (domain && `wss://${domain}/agent`);
       const { stateDir } = paths();
       fs.mkdirSync(stateDir, { recursive: true, mode: 0o700 });
       const toFile = logFile(path.join(stateDir, 'daemon.log'));
@@ -280,16 +281,17 @@ async function main() {
     }
     case 'token': {
       if (rest[0] !== 'set') return console.log(agentToken(paths(), true));
-      // [Claude] Read the token from the terminal rather than from the command line, which shells keep in their history.
+      // [Claude] Read the token from the terminal rather than from the command line, which shells keep in their
+      // [Claude] history.
       const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
       const token = (await rl.question('Paste the agent token: ')).trim();
       rl.close();
       setAgentToken(paths(), token);
-      return console.log('Saved. Restart the daemon (claude-bridge restart) to connect with it.');
+      return console.log('Saved. Restart the daemon (voice-control-mcp restart) to connect with it.');
     }
     case 'send': {
       const message = rest.join(' ').trim();
-      if (!message) throw new Error('What should the job do? claude-bridge send <message>');
+      if (!message) throw new Error('What should the job do? voice-control-mcp send <message>');
       const job = opt.job
         ? await call<Job & { queued?: boolean }>('POST', `/jobs/${encodeURIComponent(opt.job)}/messages`, { message })
         : await call<Job>('POST', '/jobs', { message, folder: opt.folder, outsideHome: opt['outside-home'] === true });
@@ -311,17 +313,17 @@ async function main() {
     }
     case 'answer': {
       const decision = rest[0]?.toLowerCase();
-      if (decision !== 'yes' && decision !== 'no') throw new Error('claude-bridge answer yes|no [job]');
+      if (decision !== 'yes' && decision !== 'no') throw new Error('voice-control-mcp answer yes|no [job]');
       return show(await call<Job>('POST', '/answer', { decision, job: rest[1] }), false);
     }
     case 'stop':
       return show(await call<Job>('POST', `/jobs/${encodeURIComponent(rest[0] ?? (await latestId()))}/stop`), false);
     case 'progress': {
-      // [Claude] Take the job from BRIDGE_JOB, because the daemon puts it in the environment of every job.
-      const id = opt.job ?? process.env.BRIDGE_JOB;
-      if (!id) throw new Error('Which job? BRIDGE_JOB is not set, so this is not run by a bridge job; use -j <job>.');
+      // [Claude] Take the job from VOICE_CONTROL_JOB, because the daemon puts it in the environment of every job.
+      const id = opt.job ?? process.env.VOICE_CONTROL_JOB;
+      if (!id) throw new Error('Which job? VOICE_CONTROL_JOB is not set, so this is not run by a Voice Control MCP job; use -j <job>.');
       const note = rest.join(' ').trim();
-      if (!note) throw new Error('What was done? claude-bridge progress <short note>');
+      if (!note) throw new Error('What was done? voice-control-mcp progress <short note>');
       await call<Job>('POST', `/jobs/${encodeURIComponent(id)}/progress`, { note });
       return;
     }

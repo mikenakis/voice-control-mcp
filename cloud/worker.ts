@@ -27,7 +27,7 @@ interface Env {
   ALLOWED_GITHUB_IDS: string; // "123,456": numeric GitHub user ids
   ALLOWED_REDIRECT_HOSTS?: string; // default claude.ai,claude.com
   /** [Claude] The configuration of the owner (shared/config.ts) as JSON, set by `npm run deploy:cloud`. */
-  BRIDGE_CONFIG?: string;
+  VOICE_CONTROL_CONFIG?: string;
 }
 
 let configText: string | undefined;
@@ -37,9 +37,9 @@ let configText: string | undefined;
  * [Claude] It is parsed again only when the text differs from the one in use.
  */
 function configure(env: Env): void {
-  if (env.BRIDGE_CONFIG === configText) return;
-  useConfig(parseConfig(env.BRIDGE_CONFIG, 'the variable BRIDGE_CONFIG of the Worker'));
-  configText = env.BRIDGE_CONFIG;
+  if (env.VOICE_CONTROL_CONFIG === configText) return;
+  useConfig(parseConfig(env.VOICE_CONTROL_CONFIG, 'the variable VOICE_CONTROL_CONFIG of the Worker'));
+  configText = env.VOICE_CONTROL_CONFIG;
 }
 
 /** What a token carries (encrypted by the library); checked again on every MCP request. */
@@ -48,7 +48,7 @@ interface Props {
   login: string;
 }
 
-const SCOPE = 'claude-bridge';
+const SCOPE = 'voice-control-mcp';
 
 // [Claude] claude.ai hangs up on a call after 240 s without a reply, so even the wait of wait_for_job
 // [Claude] (MAX_WAIT_SECONDS), with the margins below, answers before that.
@@ -61,7 +61,7 @@ const HARD_TIMEOUT_MS = MAX_WAIT_SECONDS * 1000 + 10_000;
 // [Claude] reconnect.
 // [Claude] The work on the machines is not affected, so voice Claude only needs to ask again.
 const RELAY_RESTARTING: ToolResult = {
-  text: 'The Bridge is restarting. Try again in a few seconds; the work on the machine keeps running.',
+  text: 'Voice Control MCP is restarting. Try again in a few seconds; the work on the machine keeps running.',
   isError: true,
 };
 
@@ -129,7 +129,7 @@ const site = {
       if (url.pathname === '/authorize' && req.method === 'GET') {
         const request = await oauth.parseAuthRequest(req);
         if (!redirectHostAllowed(request.redirectUri, env.ALLOWED_REDIRECT_HOSTS)) {
-          return html(messagePage('Not allowed', `Claude Bridge only signs in for Claude. This request wants to send access to ${new URL(request.redirectUri).hostname}.`), 400);
+          return html(messagePage('Not allowed', `Voice Control MCP only signs in for Claude. This request wants to send access to ${new URL(request.redirectUri).hostname}.`), 400);
         }
         const details = await oauth.describeConsent(request);
         const consent = await oauth.beginConsent(request);
@@ -197,7 +197,7 @@ async function githubUser(env: Env, code: string, verifier: string): Promise<{ i
   const token = (await tokenRes.json().catch(() => ({}))) as { access_token?: string };
   if (!token.access_token) return null;
   const userRes = await fetch('https://api.github.com/user', {
-    headers: { Authorization: `Bearer ${token.access_token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'claude-bridge' },
+    headers: { Authorization: `Bearer ${token.access_token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'voice-control-mcp' },
   });
   const user = (await userRes.json().catch(() => ({}))) as { id?: number; login?: string };
   return typeof user.id === 'number' && user.login ? { id: user.id, login: user.login } : null;
@@ -216,7 +216,7 @@ function oauthProvider(env: Env): OAuthProvider<Env> {
     clientIdMetadataDocumentEnabled: true,
     scopesSupported: [SCOPE],
     requiredScopes: [SCOPE],
-    resourceMetadata: { resource: `${env.PUBLIC_URL}/mcp`, authorization_servers: [env.PUBLIC_URL], resource_name: 'Claude Bridge' },
+    resourceMetadata: { resource: `${env.PUBLIC_URL}/mcp`, authorization_servers: [env.PUBLIC_URL], resource_name: 'Voice Control MCP' },
     accessTokenTTL: 3600,
   });
   return provider;
@@ -228,7 +228,7 @@ export default {
     if (!env.PUBLIC_URL || !env.GITHUB_CLIENT_ID || !env.GITHUB_CLIENT_SECRET || !env.ALLOWED_GITHUB_IDS) {
       const url = new URL(req.url);
       // [Claude] The links of the machines and health keep working; sign-in and MCP are refused until configured.
-      if (url.pathname !== '/agent' && url.pathname !== '/health') return Promise.resolve(new Response('Claude Bridge sign-in is not configured.', { status: 503 }));
+      if (url.pathname !== '/agent' && url.pathname !== '/health') return Promise.resolve(new Response('Voice Control MCP sign-in is not configured.', { status: 503 }));
       return site.fetch(req, env);
     }
     return oauthProvider(env).fetch(req, env, ctx);
@@ -376,8 +376,8 @@ export class Relay extends DurableObject<Env> {
     const mins = last ? Math.max(1, Math.round((Date.now() - last) / 60000)) : 0;
     const ago = last ? ` It was last connected ${mins} minute${mins === 1 ? '' : 's'} ago.` : '';
     if (machine === config().defaultMachine) return { text: `${capital(defaultMachineName())} isn't connected right now, so I can't reach Claude Code.${ago}`, isError: true };
-    if (!known) return { text: `No machine called "${machine}" has connected to the Bridge, so I can't reach Claude Code there. ${capital(user())} starts the bridge there.`, isError: true };
-    return { text: `${capital(known.name)} isn't connected right now, so I can't reach Claude Code there. ${capital(user())} starts the bridge there.${ago}`, isError: true };
+    if (!known) return { text: `No machine called "${machine}" has connected to Voice Control MCP, so I can't reach Claude Code there. ${capital(user())} starts Voice Control MCP there.`, isError: true };
+    return { text: `${capital(known.name)} isn't connected right now, so I can't reach Claude Code there. ${capital(user())} starts Voice Control MCP there.${ago}`, isError: true };
   }
 
   async webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer): Promise<void> {

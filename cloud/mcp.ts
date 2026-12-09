@@ -49,7 +49,7 @@ export async function handleRpc(m: RpcMessage, runTool: ToolRunner): Promise<unk
       return ok({
         protocolVersion: PROTOCOL_VERSIONS.includes(asked) ? asked : PROTOCOL_VERSIONS[0],
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: 'claude-bridge', title: serverTitle(), version: '0.1.0' },
+        serverInfo: { name: 'voice-control-mcp', title: serverTitle(), version: '0.1.0' },
         instructions: serverInstructions(),
       });
     }
@@ -81,7 +81,7 @@ export function json(body: unknown, status = 200): Response {
 /** One HTTP request to the MCP endpoint, after the access check. */
 export async function handleMcpHttp(req: Request, runTool: ToolRunner): Promise<Response> {
   if (req.method !== 'POST') {
-    return new Response('claude-bridge MCP server: send JSON-RPC with POST.', { status: 405, headers: { Allow: 'POST' } });
+    return new Response('voice-control-mcp MCP server: send JSON-RPC with POST.', { status: 405, headers: { Allow: 'POST' } });
   }
   let body: unknown;
   try {

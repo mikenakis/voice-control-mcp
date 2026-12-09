@@ -44,8 +44,8 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     send({ jsonrpc: '2.0', id: msg.id, result: {
       protocolVersion: '2025-06-18',
       capabilities: { experimental: { 'claude/channel': {}, 'claude/channel/permission': {} }, tools: {} },
-      serverInfo: { name: 'bridge', version: '0.0.1' },
-      instructions: 'Messages from Alex arrive as <channel source="bridge" chat_id="..."> events. Do what they ask. When you finish, send a one-sentence summary with the reply tool, passing the chat_id from the tag.',
+      serverInfo: { name: 'voice-control', version: '0.0.1' },
+      instructions: 'Messages from Alex arrive as <channel source="voice-control" chat_id="..."> events. Do what they ask. When you finish, send a one-sentence summary with the reply tool, passing the chat_id from the tag.',
     } });
   } else if (msg.method === 'notifications/initialized') {
     ready = true;

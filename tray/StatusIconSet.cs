@@ -1,4 +1,4 @@
-namespace ClaudeBridgeTray;
+namespace VoiceControlMcpTray;
 
 using System;
 using System.Collections.Generic;
@@ -47,7 +47,8 @@ sealed class StatusIconSet : IDisposable
 		using Icon programIcon = new( stream, SystemInformation.SmallIconSize );
 		using Bitmap bitmap = programIcon.ToBitmap();
 		Recolor( bitmap, bubbleColor );
-		// PEARL: [Claude] Icon.FromHandle does not take ownership of the handle that Bitmap.GetHicon creates, so the icon
+		// PEARL: [Claude] Icon.FromHandle does not take ownership of the handle that Bitmap.GetHicon creates, so the
+		// icon
 		// [Claude] is cloned into one that owns its own handle, and the handle is destroyed.
 		IntPtr handle = bitmap.GetHicon();
 		try

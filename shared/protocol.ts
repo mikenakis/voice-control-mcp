@@ -1,5 +1,5 @@
 // [Claude] What both halves agree on: the MCP tools voice Claude sees and their actions, and the messages between the
-// cloud relay and the bridge daemon over one WebSocket.
+// cloud relay and the Voice Control MCP daemon over one WebSocket.
 // [Claude] Pure TypeScript, importing only shared/config.ts: the Worker and Node both load it.
 // Shape borrowed from GoldenGuts/voice-bridge-claude-code-oss (MIT), bridge/shared/tools.ts.
 
@@ -76,7 +76,7 @@ function machinesSentence(): string {
   const others = Object.keys(c.machines).filter((m) => m !== c.defaultMachine);
   const first = `${capital(describe(c.defaultMachine))} is the default machine`;
   if (!others.length) return `${first}.`;
-  return `${first}; the others are connected only while their bridge runs: ${others.map(describe).join('; ')}.`;
+  return `${first}; the others are connected only while Voice Control MCP runs there: ${others.map(describe).join('; ')}.`;
 }
 
 /**
@@ -90,13 +90,13 @@ export function listingPreamble(): string {
   const main = defaultMachineName();
   const example = exampleMachine();
   return `\
-The Bridge has two tools, all_in_one and wait. Call a tool with action set to the name of one of its actions below
+Voice Control MCP has two tools, all_in_one and wait. Call a tool with action set to the name of one of its actions below
 and parameters set to an object with the parameters of that action, as described by its JSON schema. The
 heading of each action names its tool: wait_for_machine, which waits for a machine, is an action of wait;
 every other action, such as send_to_claude_code or get_status, is an action of all_in_one. While a call of the
 tool wait is waiting, keep calling all_in_one as needed.
 
-Claude Bridge: Claude Code on the machines of ${u}.
+Voice Control MCP: Claude Code on the machines of ${u}.
 ${machinesSentence()}
 ${U} is usually talking by voice, often with earphones: keep every reply short and speakable. Say what was
 done and what is needed from ${u}. Never read out code, logs or long lists; summarize. Do read out a path or
@@ -261,7 +261,7 @@ export function actions(): ActionDef[] {
         {
           message: { type: 'string', description: `The message for Claude Code, from the words of ${u}: every requirement named, nothing invented.` },
           new_work: { type: 'boolean', description: `Optional: true when this is new work (another subject), not more of the current work of the machine. Ask ${u} when unsure.` },
-          folder: { type: 'string', description: 'Optional, new work only: a folder under the home folder, like "~/projects/claude-bridge". Default: the home folder.' },
+          folder: { type: 'string', description: 'Optional, new work only: a folder under the home folder, like "~/projects/voice-control-mcp". Default: the home folder.' },
           machine,
         },
         ['message'],
@@ -310,8 +310,8 @@ export function actions(): ActionDef[] {
 }
 
 /**
- * [Claude] Returns what `list_actions` answers: the guidance, then every action with its tool and the JSON schema of its
- * [Claude] parameters.
+ * [Claude] Returns what `list_actions` answers: the guidance, then every action with its tool and the JSON schema of
+ * [Claude] its parameters.
  */
 export function actionListing(): string {
   const sections = actions().map((a) => `## ${a.name} (tool ${a.tool})\n\n${a.description}\n\nParameters: ${JSON.stringify(a.parameters)}`);
@@ -321,7 +321,8 @@ export function actionListing(): string {
 /**
  * [Claude] Checks the parameters of a call against the schema of its action, and returns them as an object, or the
  * [Claude] spoken error, which names what is wrong and repeats the parameters of the action.
- * [Claude] Parameters given as a JSON string are accepted too, because models sometimes encode a nested object that way.
+ * [Claude] Parameters given as a JSON string are accepted too, because models sometimes encode a nested object that
+ * [Claude] way.
  */
 export function checkParameters(action: ActionDef, given: unknown): { parameters: Record<string, unknown> } | { error: string } {
   const wrong = (problems: string[]) => ({
@@ -375,7 +376,7 @@ export interface ToolResult {
   isError?: boolean;
 }
 
-// Messages between the relay (Worker) and the bridge daemon over one WebSocket.
+// Messages between the relay (Worker) and the Voice Control MCP daemon over one WebSocket.
 // The daemon sends "ping" as plain text every 30 s; the relay answers "pong" without waking up.
 export type RelayToAgent = { type: 'call'; id: string; tool: string; args: Record<string, unknown> };
 export type AgentToRelay = { type: 'hello'; version: string; host: string } | ({ type: 'result'; id: string } & ToolResult);
@@ -386,6 +387,6 @@ export type AgentToRelay = { type: 'hello'; version: string; host: string } | ({
  * [Claude] All the daemons show the relay the same agent token, so these headers are all that tells the machines apart,
  * [Claude] and the relay routes calls by them.
  */
-export const MACHINE_HEADER = 'X-Bridge-Machine';
-export const JOB_PREFIX_HEADER = 'X-Bridge-Job-Prefix';
-export const MACHINE_NAME_HEADER = 'X-Bridge-Machine-Name';
+export const MACHINE_HEADER = 'X-Voice-Control-Machine';
+export const JOB_PREFIX_HEADER = 'X-Voice-Control-Job-Prefix';
+export const MACHINE_NAME_HEADER = 'X-Voice-Control-Machine-Name';

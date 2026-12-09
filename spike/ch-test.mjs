@@ -1,4 +1,4 @@
-// Channels test: interactive `claude --remote-control` in a pty with the custom channel bridge-channel.mjs
+// Channels test: interactive `claude --remote-control` in a pty with the custom channel voice-control-channel.mjs
 // loaded via --dangerously-load-development-channels. No PermissionRequest hook: approvals must come
 // through the channel. Usage: node ch-test.mjs <dir>
 // Env: DISCOVER=1 dumps the start-up screen and exits; DEV_KEY = keys that accept the dev-channels warning.
@@ -10,16 +10,16 @@ const dir = process.argv[2];
 const sb = `${dir}/sb`;
 fs.mkdirSync(`${dir}/inbox`, { recursive: true });
 fs.mkdirSync(sb, { recursive: true });
-fs.writeFileSync(`${sb}/.mcp.json`, JSON.stringify({ mcpServers: { bridge: { command: 'node', args: [`${process.cwd()}/bridge-channel.mjs`], env: { SPIKE_DIR: dir } } } }));
+fs.writeFileSync(`${sb}/.mcp.json`, JSON.stringify({ mcpServers: { 'voice-control': { command: 'node', args: [`${process.cwd()}/voice-control-channel.mjs`], env: { SPIKE_DIR: dir } } } }));
 const events = `${dir}/events.jsonl`;
 fs.writeFileSync(events, '');
 const logHook = [{ hooks: [{ type: 'command', command: `cat >> '${events}'; echo >> '${events}'` }] }];
-const settings = { enabledMcpjsonServers: ['bridge'], permissions: { allow: ['mcp__bridge__reply'] }, hooks: { UserPromptSubmit: logHook, Notification: logHook, Stop: logHook } };
+const settings = { enabledMcpjsonServers: ['voice-control'], permissions: { allow: ['mcp__voice-control__reply'] }, hooks: { UserPromptSubmit: logHook, Notification: logHook, Stop: logHook } };
 const env = { ...process.env, TERM: 'xterm-256color' };
 for (const k of Object.keys(env)) if (/^CLAUDE(CODE$|_CODE_|_AGENT_SDK|_PID$|_EFFORT$|_PREVIEW)/.test(k)) delete env[k];
 
-const args = ['-I', `${process.cwd()}/pty.py`, 'claude', '--remote-control', 'bridge-spike-channel', '--session-id', randomUUID(),
-  '--permission-mode', 'default', '--settings', JSON.stringify(settings), '--dangerously-load-development-channels', 'server:bridge'];
+const args = ['-I', `${process.cwd()}/pty.py`, 'claude', '--remote-control', 'voice-control-spike-channel', '--session-id', randomUUID(),
+  '--permission-mode', 'default', '--settings', JSON.stringify(settings), '--dangerously-load-development-channels', 'server:voice-control'];
 const p = spawn('python3', args, { cwd: sb, env, stdio: ['pipe', 'pipe', 'pipe'] });
 let screen = '';
 const keep = (d) => { screen = (screen + d).slice(-30000); fs.appendFileSync(`${dir}/screen.raw`, d); };

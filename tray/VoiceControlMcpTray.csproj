@@ -6,8 +6,8 @@
 		<Nullable>enable</Nullable>
 		<ImplicitUsings>disable</ImplicitUsings>
 		<TreatWarningsAsErrors>true</TreatWarningsAsErrors>
-		<AssemblyName>ClaudeBridgeTray</AssemblyName>
-		<RootNamespace>ClaudeBridgeTray</RootNamespace>
+		<AssemblyName>VoiceControlMcpTray</AssemblyName>
+		<RootNamespace>VoiceControlMcpTray</RootNamespace>
 		<ApplicationIcon>VoiceMcp.ico</ApplicationIcon>
 	</PropertyGroup>
 	<ItemGroup>

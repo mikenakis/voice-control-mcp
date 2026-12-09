@@ -1,4 +1,4 @@
-namespace ClaudeBridgeTray;
+namespace VoiceControlMcpTray;
 
 using System;
 using System.IO;
@@ -8,16 +8,16 @@ using System.Windows.Forms;
 static class Program
 {
 	/// <summary>
-	/// [Claude] Runs the tray application: <c>ClaudeBridgeTray.exe [&lt;machine&gt;]</c>, where the machine, one of the
-	/// [Claude] machines of the bridge configuration, defaults to the environment variable BRIDGE_MACHINE, else to the
-	/// [Claude] default machine of the configuration.
+	/// [Claude] Runs the tray application: <c>VoiceControlMcpTray.exe [&lt;machine&gt;]</c>, where the machine, one of
+	/// [Claude] the machines of the configuration of Voice Control MCP, defaults to the environment variable
+	/// [Claude] VOICE_CONTROL_MACHINE, else to the default machine of the configuration.
 	/// </summary>
 	[STAThread]
 	static int Main( string[] arguments )
 	{
 		if( arguments.Length > 1 )
 		{
-			MessageBox.Show( "Usage: ClaudeBridgeTray [<machine>]", "Claude Bridge" );
+			MessageBox.Show( "Usage: VoiceControlMcpTray [<machine>]", "Voice Control MCP" );
 			return 2;
 		}
 		string? machine = arguments.Length == 1 ? arguments[0] : null;
@@ -28,11 +28,11 @@ static class Program
 
 		// [Claude] Refuse to run a second time for the same state folder, because the second daemon would fail to start
 		// [Claude] and its tray application would keep trying.
-		string mutexName = $"ClaudeBridgeTray-{stateFolder.ToLowerInvariant().Replace( '\\', '/' )}";
+		string mutexName = $"VoiceControlMcpTray-{stateFolder.ToLowerInvariant().Replace( '\\', '/' )}";
 		using Mutex mutex = new( true, mutexName, out bool createdNew );
 		if( !createdNew )
 		{
-			MessageBox.Show( "The Claude Bridge tray application is already running.", "Claude Bridge" );
+			MessageBox.Show( "The Voice Control MCP tray application is already running.", "Voice Control MCP" );
 			return 1;
 		}
 
@@ -46,26 +46,26 @@ static class Program
 	}
 
 	/// <summary>
-	/// [Claude] Returns the folder of the claude-bridge repository, the first folder above the executable that holds
-	/// [Claude] <c>console\bridge.ts</c>, because the application is built and run inside the repository.
+	/// [Claude] Returns the folder of the voice-control-mcp repository, the first folder above the executable that
+	/// [Claude] holds <c>console\cli.ts</c>, because the application is built and run inside the repository.
 	/// </summary>
 	static string RepositoryFolder( string executableFolder )
 	{
 		for( DirectoryInfo? folder = new( executableFolder ); folder != null; folder = folder.Parent )
-			if( File.Exists( Path.Combine( folder.FullName, "console", "bridge.ts" ) ) )
+			if( File.Exists( Path.Combine( folder.FullName, "console", "cli.ts" ) ) )
 				return folder.FullName;
-		throw new InvalidOperationException( $"No folder above {executableFolder} holds console\\bridge.ts." );
+		throw new InvalidOperationException( $"No folder above {executableFolder} holds console\\cli.ts." );
 	}
 
 	/// <summary>
-	/// [Claude] Returns the state folder of the bridge, like <c>defaultStateDir</c> in <c>console/config.ts</c>.
+	/// [Claude] Returns the state folder of Voice Control MCP, like <c>defaultStateDir</c> in <c>console/config.ts</c>.
 	/// </summary>
 	static string StateFolder()
 	{
-		string? overridden = Environment.GetEnvironmentVariable( "BRIDGE_STATE_DIR" );
+		string? overridden = Environment.GetEnvironmentVariable( "VOICE_CONTROL_STATE_DIR" );
 		if( !string.IsNullOrEmpty( overridden ) )
 			return Path.GetFullPath( overridden );
 		string home = Environment.GetFolderPath( Environment.SpecialFolder.UserProfile );
-		return Path.Combine( home, ".claude-bridge" );
+		return Path.Combine( home, ".voice-control-mcp" );
 	}
 }

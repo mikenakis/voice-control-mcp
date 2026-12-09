@@ -10,7 +10,7 @@ export type Status =
   | 'done' // the turn ended
   | 'failed'
   | 'stopped'
-  | 'held'; // [Claude] a new job or message that arrived while a restart was pending; it runs once the bridge is back
+  | 'held'; // [Claude] a new job or message that arrived while a restart was pending; it runs once Voice Control MCP is back
 
 export interface PermissionAsk {
   tool: string;
@@ -20,8 +20,9 @@ export interface PermissionAsk {
 }
 
 /**
- * [Claude] One step of a working job, as voice Claude reads it out: a note the job gave with bridge-progress, or a step
- * [Claude] the bridge derived from a tool call (auto).
+ * [Claude] One step of a working job, as voice Claude reads it out: a note the job gave with voice-control-progress, or
+ * [Claude] a step
+ * [Claude] Voice Control MCP derived from a tool call (auto).
  * [Claude] Steps are numbered across all the turns of a job, so that voice Claude can say which steps it has heard.
  */
 export interface ProgressStep {
@@ -32,7 +33,7 @@ export interface ProgressStep {
 }
 
 export interface Job {
-  id: string; // [Claude] "j1", "j2", ...: only for the bridge itself, never told to voice Claude
+  id: string; // [Claude] "j1", "j2", ...: only for Voice Control MCP itself, never told to voice Claude
   title: string; // first words of the first message
   folder: string; // the folder asked for
   cwd: string; // where Claude Code runs: the folder itself in a project repository, else ~/jobs
@@ -47,12 +48,12 @@ export interface Job {
   error?: string;
   permission?: PermissionAsk;
   asks?: number; // [Claude] how many times it has asked the user (a yes or no, or a question): numbers each question
-  notes?: ProgressStep[]; // [Claude] the bridge-progress notes of the current turn, oldest first (the last NOTES_KEPT)
+  notes?: ProgressStep[]; // [Claude] the voice-control-progress notes of the current turn, oldest first (the last NOTES_KEPT)
   autoStep?: ProgressStep; // [Claude] the latest step derived from a tool call in the current turn
   lastStep?: number; // [Claude] the number of the latest step of any kind, counting on across turns
   activityAt?: number; // [Claude] the last sign of life of the job: a turn started, a hook event or a progress note
   background?: string[]; // [Claude] the ids of the background tasks of the session that are still running
-  heldMessage?: string; // [Claude] the message of a held job, given to Claude Code once the bridge has restarted
+  heldMessage?: string; // [Claude] the message of a held job, given to Claude Code once Voice Control MCP has restarted
   replies?: string[]; // [Claude] the replies of the current turn, held back until its background tasks have ended
   queued?: string[]; // [Claude] the messages typed while the turn ran, which Claude Code has not answered yet
   createdAt: number;
@@ -78,7 +79,7 @@ export class Store {
       try {
         this.data = JSON.parse(fs.readFileSync(file, 'utf8')) as Data;
       } catch {
-        // A broken file must not stop the bridge: keep it aside and start empty.
+        // A broken file must not stop Voice Control MCP: keep it aside and start empty.
         fs.renameSync(file, `${file}.broken-${Date.now()}`);
       }
     }

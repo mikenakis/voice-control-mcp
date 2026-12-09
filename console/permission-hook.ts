@@ -1,4 +1,5 @@
-// [Claude] A job's PermissionRequest hook: hands the request to the bridge daemon and waits for the answer of the user.
+// [Claude] A job's PermissionRequest hook: hands the request to the Voice Control MCP daemon and waits for the answer
+// [Claude] of the user.
 // Usage (set up by the daemon): node permission-hook.ts <socket> <job id>, hook input on stdin.
 // If the daemon can't be reached it prints nothing, so the normal permission dialog decides
 // (on the phone, at claude.ai/code, or in the terminal).

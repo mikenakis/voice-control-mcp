@@ -1,4 +1,4 @@
-// The bridge daemon: owns the jobs and serves a small JSON API on a Unix socket (owner-only).
+// The Voice Control MCP daemon: owns the jobs and serves a small JSON API on a Unix socket (owner-only).
 // [Claude] On Windows the socket is a named pipe, because Node on Windows takes the path of a socket as the name of a
 // [Claude] named pipe.
 // The command-line client uses it now; the connection to the cloud part (build step 3) will too.
@@ -7,14 +7,14 @@
 //   GET  /jobs/:id                  one job        POST /jobs/:id/messages {message}            continue
 //   POST /answer {decision, job?}   yes or no      POST /jobs/:id/stop                          interrupt
 //   POST /permission/:id            a job's PermissionRequest hook; the response waits for the answer
-//   POST /jobs/:id/progress {note}  [Claude] a progress note from a running job (bridge-progress)
+//   POST /jobs/:id/progress {note}  [Claude] a progress note from a running job (voice-control-progress)
 
 import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { BridgeError } from './errors.ts';
+import { VoiceControlError } from './errors.ts';
 import { createHash, randomBytes } from 'node:crypto';
 import { CONFIG, configFile, defaultStateDir } from './config.ts';
 import { JobRunner } from './jobs.ts';
@@ -37,15 +37,15 @@ export function paths(stateDir = defaultStateDir(), platform = process.platform)
 }
 
 /**
- * [Claude] Returns where the daemon listens: `daemon.sock` in the state folder, or on Windows a named pipe whose name is
- * [Claude] made from the state folder, because named pipes live in a namespace of their own, not in a folder.
+ * [Claude] Returns where the daemon listens: `daemon.sock` in the state folder, or on Windows a named pipe whose name
+ * [Claude] is made from the state folder, because named pipes live in a namespace of their own, not in a folder.
  * [Claude] A named pipe that Node creates can be opened for writing only by its owner, the administrators and the
  * [Claude] system, like the owner-only socket on Linux.
  */
 export function socketPath(stateDir: string, platform = process.platform): string {
   if (platform !== 'win32') return path.join(stateDir, 'daemon.sock');
   const id = createHash('sha256').update(path.win32.resolve(stateDir).toLowerCase()).digest('hex').slice(0, 16);
-  return `\\\\.\\pipe\\claude-bridge-${id}`;
+  return `\\\\.\\pipe\\voice-control-mcp-${id}`;
 }
 
 /**
@@ -64,21 +64,21 @@ export function agentToken(p: DaemonPaths, create = false): string | undefined {
 
 /** [Claude] Stores the agent token that another machine made, owner-only, in place of any token stored before. */
 export function setAgentToken(p: DaemonPaths, token: string): void {
-  if (!/^\S{20,}$/.test(token)) throw new BridgeError('That is not an agent token: it is a single word of at least 20 characters.');
+  if (!/^\S{20,}$/.test(token)) throw new VoiceControlError('That is not an agent token: it is a single word of at least 20 characters.');
   fs.mkdirSync(p.stateDir, { recursive: true, mode: 0o700 });
   fs.writeFileSync(path.join(p.stateDir, 'agent-token'), token + '\n', { mode: 0o600 });
 }
 
 /**
- * [Claude] Returns the domain of the cloud relay, such as `claude-bridge.example.com`, from the file `domain` in the
- * [Claude] state folder, or undefined when there is no such file.
+ * [Claude] Returns the domain of the cloud relay, such as `voice-control-mcp.example.com`, from the file `domain` in
+ * [Claude] the state folder, or undefined when there is no such file.
  * [Claude] The domain is kept there, and not in the repository, so that each deployer configures their own.
  */
 export function relayDomain(p: DaemonPaths): string | undefined {
   const file = path.join(p.stateDir, 'domain');
   if (!fs.existsSync(file)) return undefined;
   const domain = fs.readFileSync(file, 'utf8').trim();
-  if (!/^[a-z0-9.-]+(:\d+)?$/i.test(domain)) throw new BridgeError(`${file} holds no domain (such as claude-bridge.example.com): "${domain}".`);
+  if (!/^[a-z0-9.-]+(:\d+)?$/i.test(domain)) throw new VoiceControlError(`${file} holds no domain (such as voice-control-mcp.example.com): "${domain}".`);
   return domain;
 }
 
@@ -87,7 +87,7 @@ export const RESTART_DELAY_MS = 3000;
 /**
  * [Claude] The exit code of the daemon when it ends for a restart.
  * [Claude] systemd starts the daemon again after any exit; the tray application on Windows does so after any exit but
- * [Claude] 0, which its menu item "Quit" gives, and after this code it first updates the code of the bridge.
+ * [Claude] 0, which its menu item "Quit" gives, and after this code it first updates the code of Voice Control MCP.
  */
 export const RESTART_EXIT_CODE = 75;
 const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
@@ -130,12 +130,12 @@ export function loadPermissions(file = PERMISSIONS_FILE, extraAllow = CONFIG.ext
   try {
     raw = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>;
   } catch (e) {
-    throw new BridgeError(`The job permission rules in ${file} can't be read (${(e as Error).message}), so no job starts until they're fixed.`, 500);
+    throw new VoiceControlError(`The job permission rules in ${file} can't be read (${(e as Error).message}), so no job starts until they're fixed.`, 500);
   }
   const list = (k: string) => {
     const v = raw[k];
     if (!Array.isArray(v) || !v.every((x) => typeof x === 'string' && x.trim())) {
-      throw new BridgeError(`The job permission rules in ${file} need "${k}" as a list of rules, so no job starts until that's fixed.`, 500);
+      throw new VoiceControlError(`The job permission rules in ${file} need "${k}" as a list of rules, so no job starts until that's fixed.`, 500);
     }
     return v as string[];
   };
@@ -149,13 +149,13 @@ function readBody(req: http.IncomingMessage): Promise<Record<string, unknown>> {
     req.setEncoding('utf8');
     req.on('data', (c) => {
       data += c;
-      if (data.length > 1_000_000) reject(new BridgeError('Request too large.', 413));
+      if (data.length > 1_000_000) reject(new VoiceControlError('Request too large.', 413));
     });
     req.on('end', () => {
       try {
         resolve(data ? (JSON.parse(data) as Record<string, unknown>) : {});
       } catch {
-        reject(new BridgeError('The request is not JSON.'));
+        reject(new VoiceControlError('The request is not JSON.'));
       }
     });
     req.on('error', reject);
@@ -195,14 +195,15 @@ export async function startDaemon(
     warm?: boolean;
     claudeVersion?: () => string | undefined;
     permissions?: () => { allow: string[]; ask: string[]; deny: string[] };
-    /** [Claude] Ends the daemon for a restart (systemd starts it again); called by POST /restart once no job is busy. */
+    /** [Claude] Ends the daemon for a restart (systemd starts it again); called by POST /restart once no job is busy.
+    /** [Claude] */
     exit?: () => void;
   } = {},
 ) {
   const p = opts.paths ?? paths();
   const log = opts.log ?? ((m: string) => console.log(`${new Date().toISOString()} ${m}`));
   fs.mkdirSync(p.stateDir, { recursive: true, mode: 0o700 });
-  if (await socketInUse(p.socket)) throw new BridgeError(`A bridge daemon is already running (${p.socket}).`);
+  if (await socketInUse(p.socket)) throw new VoiceControlError(`A Voice Control MCP daemon is already running (${p.socket}).`);
   // [Claude] Remove a socket left behind by a crash; a named pipe goes away with the process that made it.
   if (process.platform !== 'win32') fs.rmSync(p.socket, { force: true });
 
@@ -215,8 +216,8 @@ export async function startDaemon(
     // exec: when Claude Code cancels the hook, the signal reaches the hook itself, not just a shell around it.
     // Safeguards (build step 6): read at each job start, so an edit applies to the next job.
     permissions: () => (opts.permissions ?? loadPermissions)(),
-    // A warm session for the next home-folder job (BRIDGE_WARM=0 turns it off).
-    warm: opts.warm ?? process.env.BRIDGE_WARM !== '0',
+    // A warm session for the next home-folder job (VOICE_CONTROL_WARM=0 turns it off).
+    warm: opts.warm ?? process.env.VOICE_CONTROL_WARM !== '0',
     permissionHook: (jobId) => permissionHookCommand(process.execPath, HOOK, p.socket, jobId),
     // [Claude] Save an untracked home file in the home repository before a job changes it, so that its original can be
     // [Claude] restored.
@@ -228,7 +229,7 @@ export async function startDaemon(
 
   let calls = 0;
   const server = http.createServer(async (req, res) => {
-    const url = new URL(req.url ?? '/', 'http://bridge');
+    const url = new URL(req.url ?? '/', 'http://voice-control-mcp');
     const parts = url.pathname.split('/').filter(Boolean);
     // [Claude] Log every call in full when it arrives and when it finishes.
     // The arrival is logged after the body is read, because the body holds the arguments of the call.
@@ -244,7 +245,7 @@ export async function startDaemon(
       log(`${call} arrived${req.method === 'POST' ? `: ${JSON.stringify(body)}` : ''}`);
       if (req.method === 'GET' && url.pathname === '/jobs') return send(res, 200, runner.list());
       if (req.method === 'GET' && parts[0] === 'jobs' && parts.length === 2) return send(res, 200, runner.get(parts[1]));
-      if (req.method !== 'POST') throw new BridgeError('Not found.', 404);
+      if (req.method !== 'POST') throw new VoiceControlError('Not found.', 404);
       if (url.pathname === '/jobs') {
         const job = runner.start({ message: String(body.message ?? ''), folder: body.folder as string | undefined, outsideHome: body.outsideHome === true });
         log(`${job.id} started in ${job.cwd}: ${job.title}`);
@@ -269,7 +270,7 @@ export async function startDaemon(
       }
       if (url.pathname === '/answer') {
         const d = body.decision;
-        if (d !== 'yes' && d !== 'no') throw new BridgeError('The answer must be yes or no.');
+        if (d !== 'yes' && d !== 'no') throw new VoiceControlError('The answer must be yes or no.');
         const job = runner.answer(d, body.job as string | undefined);
         log(`${job.id} answered ${d}`);
         return send(res, 200, job);
@@ -286,9 +287,9 @@ export async function startDaemon(
         });
         return send(res, 200, await wait.decision);
       }
-      throw new BridgeError('Not found.', 404);
+      throw new VoiceControlError('Not found.', 404);
     } catch (e) {
-      if (e instanceof BridgeError) return send(res, e.status, { error: e.message });
+      if (e instanceof VoiceControlError) return send(res, e.status, { error: e.message });
       log(`error: ${(e as Error).stack ?? e}`);
       return send(res, 500, { error: String((e as Error).message ?? e) });
     }
@@ -300,7 +301,7 @@ export async function startDaemon(
   server.timeout = 0;
 
   if (process.platform !== 'win32' && Buffer.byteLength(p.socket) > 107) {
-    throw new BridgeError(`The socket path is too long for Linux (over 107 bytes): ${p.socket}. Set BRIDGE_STATE_DIR to a shorter folder.`);
+    throw new VoiceControlError(`The socket path is too long for Linux (over 107 bytes): ${p.socket}. Set VOICE_CONTROL_STATE_DIR to a shorter folder.`);
   }
   const oldMask = process.umask(0o177); // socket readable and writable by the owner only
   try {
@@ -332,7 +333,7 @@ export async function startDaemon(
   let relay: Relay | undefined;
   if (opts.relayUrl) {
     const token = agentToken(p);
-    if (!token) throw new BridgeError('No agent token yet: run claude-bridge token set, and paste the agent token from where you keep it.');
+    if (!token) throw new VoiceControlError('No agent token yet: run voice-control-mcp token set, and paste the agent token from where you keep it.');
     relay = new Relay({ url: opts.relayUrl, token, runTool: (name, args) => runTool(runner, name, args), log });
     relay.start();
   }
@@ -345,7 +346,7 @@ export async function startDaemon(
   log(`this machine: ${MACHINE} (${MACHINE_NAME})`);
   log(`default machine: ${CONFIG.defaultMachine} (${defaultMachineName()})`);
   log(`relay: ${opts.relayUrl ?? 'none, so the daemon serves only this terminal'}`);
-  log(`bridge daemon listening on ${p.socket}`);
+  log(`Voice Control MCP daemon listening on ${p.socket}`);
 
   return {
     runner,

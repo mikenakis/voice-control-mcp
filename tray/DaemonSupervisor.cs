@@ -1,4 +1,4 @@
-namespace ClaudeBridgeTray;
+namespace VoiceControlMcpTray;
 
 using System;
 using System.Collections.Generic;
@@ -22,14 +22,14 @@ enum DaemonState
 sealed record DaemonStatus( DaemonState State, string Text );
 
 /// <summary>
-/// [Claude] Runs the bridge daemon without a console window, on a thread of its own, the way systemd runs it on Linux:
-/// [Claude] it updates the code of the bridge before the first start and before each start after a restart, and starts
-/// [Claude] the daemon again after it exits for a restart or a crash.
+/// [Claude] Runs the Voice Control MCP daemon without a console window, on a thread of its own, the way systemd runs it
+/// [Claude] on Linux: it updates the code of Voice Control MCP before the first start and before each start after a
+/// [Claude] restart, and starts the daemon again after it exits for a restart or a crash.
 /// [Claude] It reports what the daemon does through <c>statusChanged</c>, which it calls on its own thread.
 /// </summary>
 sealed class DaemonSupervisor
 {
-	// [Claude] RESTART_EXIT_CODE in console/daemon.ts, with which the daemon exits for `claude-bridge restart`.
+	// [Claude] RESTART_EXIT_CODE in console/daemon.ts, with which the daemon exits for `voice-control-mcp restart`.
 	const int restartExitCode = 75;
 	// [Claude] An attempt to start the daemon costs about 0.15 s, so the attempts can be frequent.
 	static readonly TimeSpan minimumRetryDelay = TimeSpan.FromSeconds( 1 );
@@ -47,8 +47,8 @@ sealed class DaemonSupervisor
 	readonly object @lock = new();
 	Process? daemon;
 	DateTime quitTime;
-	// [Claude] The number of failed starts in a row; only the first one of a row is logged, so that the log file does not
-	// [Claude] fill up while the daemon can't start, such as while another daemon runs.
+	// [Claude] The number of failed starts in a row; only the first one of a row is logged, so that the log file does
+	// [Claude] not fill up while the daemon can't start, such as while another daemon runs.
 	int failureCount;
 
 	public DaemonSupervisor( string repositoryFolder, string? machine, LogFile logFile, Action<DaemonStatus> statusChanged )
@@ -68,8 +68,8 @@ sealed class DaemonSupervisor
 	}
 
 	/// <summary>
-	/// [Claude] Stops the daemon as Ctrl+C would, by closing its standard input, and ends the thread, which then reports
-	/// [Claude] <see cref="DaemonState.Stopped"/>.
+	/// [Claude] Stops the daemon as Ctrl+C would, by closing its standard input, and ends the thread, which then
+	/// [Claude] reports <see cref="DaemonState.Stopped"/>.
 	/// </summary>
 	public void Quit()
 	{
@@ -86,13 +86,13 @@ sealed class DaemonSupervisor
 	}
 
 	/// <summary>
-	/// [Claude] Runs <c>claude-bridge restart</c>, which restarts the daemon once no job is busy.
+	/// [Claude] Runs <c>voice-control-mcp restart</c>, which restarts the daemon once no job is busy.
 	/// </summary>
 	public void Restart()
 	{
 		Task.Run( () =>
 		{
-			(int exitCode, string output) = RunTool( "node", Path.Combine( "console", "bridge.ts" ), "restart" );
+			(int exitCode, string output) = RunTool( "node", Path.Combine( "console", "cli.ts" ), "restart" );
 			logFile.Append( $"tray: Restart: {output.Trim()}{(exitCode == 0 ? "" : $" (exit code {exitCode})")}" );
 		} );
 	}
@@ -155,7 +155,8 @@ sealed class DaemonSupervisor
 			logFile.Append( "tray: git pull failed; starting the daemon with the code as it is" );
 			return;
 		}
-		// [Claude] Install the dependencies again when the pull changed them, since the daemon fails to start without them.
+		// [Claude] Install the dependencies again when the pull changed them, since the daemon fails to start without
+		// [Claude] them.
 		(int diffExitCode, _) = RunTool( "git", "diff", "--quiet", before.Trim(), "HEAD", "--", "package-lock.json" );
 		if( diffExitCode == 0 )
 			return;
@@ -168,7 +169,7 @@ sealed class DaemonSupervisor
 
 	int RunDaemon()
 	{
-		ProcessStartInfo startInfo = NewStartInfo( "node", Path.Combine( "console", "bridge.ts" ), "daemon", "--stop-on-stdin-close" );
+		ProcessStartInfo startInfo = NewStartInfo( "node", Path.Combine( "console", "cli.ts" ), "daemon", "--stop-on-stdin-close" );
 		startInfo.RedirectStandardInput = true;
 		Process process;
 		try
@@ -194,9 +195,9 @@ sealed class DaemonSupervisor
 		{
 			if( e.Data == null )
 				return;
-			// [Claude] Take the last line of a successful start (startDaemon in console/daemon.ts) as the end of a row of
-			// [Claude] failed starts.
-			if( e.Data.Contains( " bridge daemon listening on ", StringComparison.Ordinal ) )
+			// [Claude] Take the last line of a successful start (startDaemon in console/daemon.ts) as the end of a row
+			// [Claude] of failed starts.
+			if( e.Data.Contains( " Voice Control MCP daemon listening on ", StringComparison.Ordinal ) )
 			{
 				lock( @lock )
 				{
@@ -210,9 +211,9 @@ sealed class DaemonSupervisor
 			else if( e.Data.Contains( " relay closed", StringComparison.Ordinal ) || e.Data.Contains( " relay connection error", StringComparison.Ordinal ) || e.Data.Contains( " relay can't connect", StringComparison.Ordinal ) || e.Data.Contains( " relay: no pong", StringComparison.Ordinal ) )
 				statusChanged( new DaemonStatus( DaemonState.Running, "running, not connected to the relay" ) );
 		};
-		// [Claude] Write what the daemon prints to its standard error to the log file, because that is where a crash, or
-		// [Claude] the reason why the daemon can't start, appears; but not for a start that follows a failed one, because it
-		// [Claude] most likely fails for the same reason.
+		// [Claude] Write what the daemon prints to its standard error to the log file, because that is where a crash,
+		// [Claude] or the reason why the daemon can't start, appears; but not for a start that follows a failed one,
+		// [Claude] because it most likely fails for the same reason.
 		process.ErrorDataReceived += ( _, e ) =>
 		{
 			if( e.Data == null )
@@ -223,8 +224,8 @@ sealed class DaemonSupervisor
 		};
 		process.BeginOutputReadLine();
 		process.BeginErrorReadLine();
-		// [Claude] Wait with a timeout, because WaitForExit without one also waits until every process that inherited the
-		// [Claude] output of the daemon has closed it.
+		// [Claude] Wait with a timeout, because WaitForExit without one also waits until every process that inherited
+		// [Claude] the output of the daemon has closed it.
 		while( !process.WaitForExit( 1000 ) )
 		{
 			if( Quitting && DateTime.UtcNow - quitTime > stopTimeout )
@@ -288,7 +289,7 @@ sealed class DaemonSupervisor
 		foreach( string argument in arguments )
 			startInfo.ArgumentList.Add( argument );
 		if( machine != null )
-			startInfo.Environment["BRIDGE_MACHINE"] = machine;
+			startInfo.Environment["VOICE_CONTROL_MACHINE"] = machine;
 		// [Claude] Make git fail rather than wait for a password, because nobody would see the prompt.
 		startInfo.Environment["GIT_TERMINAL_PROMPT"] = "0";
 		return startInfo;

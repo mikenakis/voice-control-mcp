@@ -58,7 +58,7 @@ test('a second daemon on the same socket is refused', async () => {
   await assert.rejects(startDaemon({ paths: { stateDir: state, socket }, factory, home, log: () => {} }), /already running/);
 });
 
-test('start, permission answered through the bridge, finish, continue', async () => {
+test('start, permission answered through Voice Control MCP, finish, continue', async () => {
   const start = await call('POST', '/jobs', { message: 'make notes.txt' });
   assert.equal(start.status, 201);
   const id = (start.body as Job).id;

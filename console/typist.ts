@@ -6,7 +6,8 @@
 // [Claude]   again every 200 ms until the UserPromptSubmit hook fires (23 to 27 Enters when typed at SessionStart).
 // [Claude] - The prompt in UserPromptSubmit is exactly the typed text, so comparing the two catches a garbled message.
 // [Claude]   The exception is a long message (j30, 1,176 characters, Claude Code 2.1.326):
-// [Claude]   Claude Code takes it as a paste and wraps it in a <pasted_content> element, which is removed before comparing.
+// [Claude]   Claude Code takes it as a paste and wraps it in a <pasted_content> element, which is removed before
+// [Claude] comparing.
 // [Claude] Findings of 2026-11-29 (Claude Code on Linux, after m6 on Windows):
 // [Claude] - A turn interrupted with Esc before its first tool call puts its message back into the input box, so a
 // [Claude]   message typed next would be appended to that text.

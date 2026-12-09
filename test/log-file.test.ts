@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { logFile } from '../console/log-file.ts';
 
 test('logFile: appends lines, and rotates the file once it is over the limit', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bridge-log-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'voice-control-log-'));
   const file = path.join(dir, 'daemon.log');
   const log = logFile(file, 15);
   log('first line');
@@ -19,7 +19,7 @@ test('logFile: appends lines, and rotates the file once it is over the limit', (
 });
 
 test('logFile: counts the lines already in the file', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bridge-log-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'voice-control-log-'));
   const file = path.join(dir, 'daemon.log');
   fs.writeFileSync(file, 'an old line that is long\n');
   logFile(file, 10)('new');

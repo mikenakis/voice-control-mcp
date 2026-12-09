@@ -21,7 +21,7 @@ const env = { ...process.env, SPIKE_DIR: dir, TERM: 'xterm-256color' };
 for (const k of Object.keys(env)) if (/^CLAUDE(CODE$|_CODE_|_AGENT_SDK|_PID$|_EFFORT$|_PREVIEW)/.test(k)) delete env[k];
 
 const sid = randomUUID();
-const args = ['-I', `${process.cwd()}/pty.py`, 'claude', '--remote-control', process.env.RC_NAME ?? 'bridge-spike', '--session-id', sid, '--permission-mode', process.env.MODE ?? 'default',
+const args = ['-I', `${process.cwd()}/pty.py`, 'claude', '--remote-control', process.env.RC_NAME ?? 'voice-control-spike', '--session-id', sid, '--permission-mode', process.env.MODE ?? 'default',
   '--settings', JSON.stringify(settings), '--', 'Create rc1.txt containing 1, with one Write call.'];
 const p = spawn('python3', args, { cwd: `${dir}/sb`, env, stdio: ['pipe', 'pipe', 'pipe'] });
 

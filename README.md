@@ -1,45 +1,46 @@
-# Claude Bridge
+# Voice Control MCP
 
 Voice Claude (the Claude app, in voice mode) driving Claude Code on your own machines, Linux or Windows, through a
 Cloudflare relay. `spike/FINDINGS.md` holds the results of the first experiments.
 
 Designation: claude-first. Claude commits and pushes changes here without asking.
 
-Everything that is particular to one owner of the bridge (their name, their machines, their domain, their secrets)
-is kept out of this repository, in the state folder `~/.claude-bridge` of each machine; the configuration file
-`~/.claude-bridge/config.json` holds the names (see step 1 below).
+Everything that is particular to one owner of Voice Control MCP (their name, their machines, their domain, their
+secrets) is kept out of this repository, in the state folder `~/.voice-control-mcp` of each machine; the configuration
+file
+`~/.voice-control-mcp/config.json` holds the names (see step 1 below).
 
-## Setting up your own Claude Bridge
+## Setting up your own Voice Control MCP
 
 This is for someone starting from scratch, with their own Cloudflare account and domain, their own GitHub sign-in
 app and their own machines. You need:
 
 - A Cloudflare account (the free plan is enough) with a domain whose DNS Cloudflare manages, because the Worker is
-  served on a subdomain of it, such as `claude-bridge.example.com`.
-- A GitHub account. Only the GitHub accounts that you list may sign in to the bridge.
+  served on a subdomain of it, such as `voice-control-mcp.example.com`.
+- A GitHub account. Only the GitHub accounts that you list may sign in to Voice Control MCP.
 - A claude.ai account, for voice Claude and for Claude Code.
 - At least one machine to run Claude Code on: Linux (with systemd) or Windows. Each machine needs Node.js 26 or
   later, git, and Claude Code from the native installer, logged in with the claude.ai account. On Windows it also
   needs Git for Windows (Git Bash) and the .NET 10 SDK, for the tray application.
 
-In the steps below, replace `claude-bridge.example.com` with your subdomain.
+In the steps below, replace `voice-control-mcp.example.com` with your subdomain.
 
 ### 1. Clone the repository and write the configuration
 
 On your main machine (the one that is always on, if you have one):
 
 ```sh
-git clone https://github.com/mikenakis/claude-bridge.git ~/projects/claude-bridge
-cd ~/projects/claude-bridge
+git clone https://github.com/mikenakis/voice-control-mcp.git ~/projects/voice-control-mcp
+cd ~/projects/voice-control-mcp
 npm ci
 npm test
 ```
 
-The systemd unit expects the clone at `~/projects/claude-bridge`; if you put it elsewhere, change the paths in
-`deploy/claude-bridge.service`.
+The systemd unit expects the clone at `~/projects/voice-control-mcp`; if you put it elsewhere, change the paths in
+`deploy/voice-control-mcp.service`.
 
-Write the configuration, `~/.claude-bridge/config.json` (the environment variable `BRIDGE_CONFIG_FILE` names
-another file); `test/bridge-config.json` is a sample:
+Write the configuration, `~/.voice-control-mcp/config.json` (the environment variable `VOICE_CONTROL_CONFIG_FILE` names
+another file); `test/sample-config.json` is a sample:
 
 ```json
 {
@@ -48,17 +49,17 @@ another file); `test/bridge-config.json` is a sample:
   "defaultMachine": "orion",
   "machines": {
     "orion": { "name": "Orion", "prefix": "j", "description": "Alex's always-on Linux machine" },
-    "vega": { "name": "Vega", "prefix": "m", "description": "Alex's Windows machine, where Alex starts the bridge when he wants it" }
+    "vega": { "name": "Vega", "prefix": "m", "description": "Alex's Windows machine, where Alex starts Voice Control MCP when he wants it" }
   },
   "extraAllow": ["mcp__github"],
   "remoteControl": false
 }
 ```
 
-- `user` is how the texts of the bridge name you: the guidance for voice Claude, the instructions given to each
+- `user` is how the texts of Voice Control MCP name you: the guidance for voice Claude, the instructions given to each
   job, and some messages. Default: "the user".
 - `machines` lists your machines, as an object with one entry per machine. Default: one machine, `main`, named
-  "the main machine", with the prefix `j`. The key of each entry is the name that `BRIDGE_MACHINE` takes on that
+  "the main machine", with the prefix `j`. The key of each entry is the name that `VOICE_CONTROL_MACHINE` takes on that
   machine: a lowercase word (letters, digits and dashes, starting with a letter). Each entry has:
   - `name` (required): how voice Claude names the machine in a sentence (`Vega`, or `the desktop`), at most 40
     characters.
@@ -68,11 +69,12 @@ another file); `test/bridge-config.json` is a sample:
     connected.
   - `skipPermissions` (optional, true or false): makes the jobs of the machine run Claude Code with
     `--dangerously-skip-permissions` instead of auto mode, so that no tool call waits for a permission question or
-    is refused by the auto-mode classifier; the deny rules still hold, and so do the hooks. The bridge also passes
+    is refused by the auto-mode classifier; the deny rules still hold, and so do the hooks. Voice Control MCP also
+    passes
     `skipDangerousModePermissionPrompt` in the settings of the job, because otherwise Claude Code shows a warning at
     start that waits for an answer in the terminal. Default: false.
 - `defaultMachine` is the machine that gets new work when you don't name one. It is also the default of
-  `BRIDGE_MACHINE`. It must be one of the keys of `machines`. Default: the first machine.
+  `VOICE_CONTROL_MACHINE`. It must be one of the keys of `machines`. Default: the first machine.
 - `serverSubject` is what the instructions of the connector say that it gives access to. Default: "Claude Code on
   the machines of" followed by `user`.
 - `extraAllow` holds permission rules that every job gets, in addition to those of `deploy/job-permissions.json`,
@@ -91,9 +93,9 @@ definition changes.
 
 In GitHub, open Settings → Developer settings → OAuth Apps → New OAuth App, and fill in:
 
-- Application name: anything, such as "Claude Bridge".
-- Homepage URL: `https://claude-bridge.example.com`
-- Authorization callback URL: `https://claude-bridge.example.com/callback`
+- Application name: anything, such as "Voice Control MCP".
+- Homepage URL: `https://voice-control-mcp.example.com`
+- Authorization callback URL: `https://voice-control-mcp.example.com/callback`
 
 Keep its client ID, and generate a client secret and keep it too. Then find the numeric id of each GitHub account
 that may sign in, with `gh api users/<username> --jq .id` or at `https://api.github.com/users/<username>`. The
@@ -107,25 +109,25 @@ Workers, Workers KV and the DNS of your domain. If that sign-in can see more tha
 account, and no id of the store that the Worker keeps sign-ins in: the first deploy creates that store, and later
 deploys keep it.
 
-Put your subdomain in the file `~/.claude-bridge/domain`, which the deploy script and the daemon read; the repository
-names no domain.
+Put your subdomain in the file `~/.voice-control-mcp/domain`, which the deploy script and the daemon read; the
+repository names no domain.
 
 Make the agent token, with which the daemons of your machines sign in to the Worker, and deploy:
 
 ```sh
-mkdir -p ~/.claude-bridge && echo claude-bridge.example.com > ~/.claude-bridge/domain
-bin/claude-bridge token                    # prints the agent token, making it first; keep a copy in a password manager
-npm run deploy:cloud                       # wrangler deploy, on the domain in ~/.claude-bridge/domain
+mkdir -p ~/.voice-control-mcp && echo voice-control-mcp.example.com > ~/.voice-control-mcp/domain
+bin/voice-control-mcp token                    # prints the agent token, making it first; keep a copy in a password manager
+npm run deploy:cloud                       # wrangler deploy, on the domain in ~/.voice-control-mcp/domain
 npx wrangler secret put AGENT_TOKEN --config cloud/wrangler.jsonc            # paste the agent token
 npx wrangler secret put GITHUB_CLIENT_ID --config cloud/wrangler.jsonc       # paste the client ID
 npx wrangler secret put GITHUB_CLIENT_SECRET --config cloud/wrangler.jsonc   # paste the client secret
 npx wrangler secret put ALLOWED_GITHUB_IDS --config cloud/wrangler.jsonc     # the numeric ids, comma-separated
 ```
 
-`npm run deploy:cloud` gives the Worker the configuration as the variable `BRIDGE_CONFIG`, so always deploy with it,
-not with `wrangler deploy`, and again after every change to `config.json`.
+`npm run deploy:cloud` gives the Worker the configuration as the variable `VOICE_CONTROL_CONFIG`, so always deploy with
+it, not with `wrangler deploy`, and again after every change to `config.json`.
 
-`https://claude-bridge.example.com/health` now answers, and shows every machine as offline.
+`https://voice-control-mcp.example.com/health` now answers, and shows every machine as offline.
 
 ### 4. Run the daemon on each machine
 
@@ -136,93 +138,93 @@ On every machine, first prepare Claude Code:
 - Add this rule to `~/.claude/CLAUDE.md`, so that you hear what a job is doing while it works:
 
   ```markdown
-  When you run as a Claude Bridge job (the environment variable `BRIDGE_JOB` is set), run
-  `bridge-progress "<short note>"` at the start of each step of the work, saying in a few plain words what you are
-  about to do, in the present tense.
+  When you run as a Voice Control MCP job (the environment variable `VOICE_CONTROL_JOB` is set), run
+  `voice-control-progress "<short note>"` at the start of each step of the work, saying in a few plain words what you
+  are about to do, in the present tense.
   ```
 
 - Read `deploy/job-permissions.json`, the permission rules that every job gets. As committed, they allow every tool
   and ask about nothing, and git is the undo; narrow them if you want jobs to ask first.
 
-On every machine, put your subdomain in `~/.claude-bridge/domain` and your configuration in
-`~/.claude-bridge/config.json`, as in steps 1 and 3; the daemon connects to `wss://<that domain>/agent`. (`--relay`
-or the environment variable `BRIDGE_RELAY_URL` override it.)
+On every machine, put your subdomain in `~/.voice-control-mcp/domain` and your configuration in
+`~/.voice-control-mcp/config.json`, as in steps 1 and 3; the daemon connects to `wss://<that domain>/agent`. (`--relay`
+or the environment variable `VOICE_CONTROL_RELAY_URL` override it.)
 
 On a Linux machine, the daemon runs as a systemd user service. Tell it its machine name with a drop-in,
-`~/.config/systemd/user/claude-bridge.service.d/local.conf` (not needed on the default machine):
+`~/.config/systemd/user/voice-control-mcp.service.d/local.conf` (not needed on the default machine):
 
 ```ini
 [Service]
-Environment=BRIDGE_MACHINE=orion
+Environment=VOICE_CONTROL_MACHINE=orion
 ```
 
 ```sh
-systemctl --user link ~/projects/claude-bridge/deploy/claude-bridge.service
-systemctl --user enable --now claude-bridge
+systemctl --user link ~/projects/voice-control-mcp/deploy/voice-control-mcp.service
+systemctl --user enable --now voice-control-mcp
 loginctl enable-linger                     # so that it starts at boot, without a login
-journalctl --user -u claude-bridge -f      # its log
+journalctl --user -u voice-control-mcp -f      # its log
 ```
 
 On a Windows machine, the daemon runs under a tray application, which starts at logon; see "The daemon on Windows"
 below.
 
-On every machine other than the first, store the same agent token with `node console/bridge.ts token set`, which
+On every machine other than the first, store the same agent token with `node console/cli.ts token set`, which
 asks for it. On Windows, paste the token with a right-click, or run the command in Windows Terminal: in a classic
 console window, Node puts the console in raw mode, so Ctrl+V arrives as a single control character, and the command
 refuses it as not an agent token.
 
-The daemon writes its log to `~/.claude-bridge/daemon.log` as well as to the console, and renames it to
+The daemon writes its log to `~/.voice-control-mcp/daemon.log` as well as to the console, and renames it to
 `daemon.log.1` when it grows over 10 MB.
 
-`https://claude-bridge.example.com/health` now shows each machine whose daemon runs as online.
+`https://voice-control-mcp.example.com/health` now shows each machine whose daemon runs as online.
 
 ### 5. Add the connector in claude.ai
 
 In claude.ai, open Settings → Connectors → Add custom connector, and give it the URL
-`https://claude-bridge.example.com/mcp`. Connecting it opens a consent page of the Worker, then the GitHub sign-in.
+`https://voice-control-mcp.example.com/mcp`. Connecting it opens a consent page of the Worker, then the GitHub sign-in.
 In the settings of the connector, allow both tools always, so that voice mode doesn't ask before every call.
 
 Then, in a voice conversation with Claude, ask it to have Claude Code on one of your machines do something.
 
 ### Optional: the home config repository
 
-If your home folder is a git repository (see "Home config repository" below), the bridge commits each home file that
-the repository doesn't track yet, before a job changes the file, so that you can restore the original. If it is not
-a git repository, the bridge leaves it alone.
+If your home folder is a git repository (see "Home config repository" below), Voice Control MCP commits each home file
+that the repository doesn't track yet, before a job changes the file, so that you can restore the original. If it is not
+a git repository, Voice Control MCP leaves it alone.
 
 ## Bridge daemon
 
 Needs Node.js 26+ (it runs the TypeScript directly) and Claude Code logged in with a claude.ai account.
 
 ```sh
-bin/claude-bridge daemon                              # keep running; owns the jobs
-bin/claude-bridge send -w "summarize my notes"         # new job in the home folder, follow it
-bin/claude-bridge send -f ~/projects/app -w "fix the failing test"   # works in the repo itself
-bin/claude-bridge send -j j3 -w "now add a test"       # continue job j3
-bin/claude-bridge status [job] [-w] | list | answer yes|no [job] | stop [job]
+bin/voice-control-mcp daemon                              # keep running; owns the jobs
+bin/voice-control-mcp send -w "summarize my notes"         # new job in the home folder, follow it
+bin/voice-control-mcp send -f ~/projects/app -w "fix the failing test"   # works in the repo itself
+bin/voice-control-mcp send -j j3 -w "now add a test"       # continue job j3
+bin/voice-control-mcp status [job] [-w] | list | answer yes|no [job] | stop [job]
 ```
 
 - One job works at a time. Each job is an interactive `claude` session in a pseudo-terminal. With
   `remoteControl` in the configuration, it runs with `--remote-control`, so it also shows in the Claude app.
 - Only the latest job is kept: starting a job deletes every other job, with its events, settings and screen files,
-  and the daemon keeps only the latest job when it starts. Job names stay inside the bridge: voice Claude speaks
+  and the daemon keeps only the latest job when it starts. Job names stay inside Voice Control MCP: voice Claude speaks
   only of the machine and its current work (see the cloud part).
 - No worktrees: a job works directly in the real folder, on the current branch, and git is the undo.
   A job records its repository, branch and starting commit, and is told not to rewrite history, switch
   branches, stash, or discard changes it didn't make. One job at a time, so jobs can't collide.
 - A message sent to a job while its turn runs is typed into its session, where Claude Code queues it, as when
-  someone types into a working Claude Code. The bridge reports it as queued (`queued: true` from the daemon,
+  someone types into a working Claude Code. Voice Control MCP reports it as queued (`queued: true` from the daemon,
   "Queued" to voice Claude). Claude Code hands it to the running turn after its next tool call, or runs it as a
-  turn of its own once the running turn ends. No hook event tells which, so at the end of each turn the bridge
+  turn of its own once the running turn ends. No hook event tells which, so at the end of each turn Voice Control MCP
   reads the transcript of the session to see whether the turn took in every queued message. If it didn't, the
   job keeps working and the reply is held back until the next turn ends. Stopping a job with queued messages
   drops them (Up, then Ctrl+C), because Esc would make Claude Code run them at once. New work, and anything
   for a job that waits for a yes or no, is still refused while a job is busy.
 - Permission questions wait for `answer yes|no`, or are asked in the terminal with `-w`. With Remote
-  Control, an answer given in the Claude app first wins, and the bridge drops the question.
+  Control, an answer given in the Claude app first wins, and Voice Control MCP drops the question.
 - A job's reply that ends with `QUESTION: ...` marks the job as asking. Jobs are told to ask that way for
   anything they need from the user (an action too, like unlocking something), because only events like a
-  question end the wait of voice Claude. `bridge-progress` refuses a note that looks like a request (it ends
+  question end the wait of voice Claude. `voice-control-progress` refuses a note that looks like a request (it ends
   with a question mark, says "please", or starts with the name of the user and a comma) and tells the job to end
   its turn with `QUESTION:` instead.
 - A turn that Claude Code ends with an API error (logged out, usage limit, service error) fails the job
@@ -230,17 +232,17 @@ bin/claude-bridge status [job] [-w] | list | answer yes|no [job] | stop [job]
   process that reads the login again. A turn that ends unreported fails the job too: Claude Code's
   `idle_prompt` notification while the job is working, which Claude Code sends only when no turn is running
   (not during a long build or long thinking) and its prompt has waited a minute for input.
-- A signal from Claude Code that the bridge doesn't understand (an unknown hook event, an unknown
+- A signal from Claude Code that Voice Control MCP doesn't understand (an unknown hook event, an unknown
   notification type, an unreadable event line) fails the running job with the reason; for a job that
   isn't running, the user is told at the next call of voice Claude.
-- The bridge sends no push notifications. A job that finishes, fails, asks something or looks stuck after the call
-  has ended is found out only when voice Claude asks (`anything_waiting`, `get_status`). A turn cut off by a bridge
+- Voice Control MCP sends no push notifications. A job that finishes, fails, asks something or looks stuck after the
+  call has ended is found out only when voice Claude asks (`anything_waiting`, `get_status`). A turn cut off by a bridge
   restart fails the job when the daemon starts again.
 - A job in a project repository (any git repository other than the home config repository) runs in that folder. A
   job anywhere else, home included, starts in `~/jobs` with its folder added (`--add-dir`): Claude Code never saves
   trust for the home folder itself.
 - Folders outside home need `--outside-home`. Claude Code asks once per project repository, and once
-  for `~/jobs`, whether to trust it. The bridge doesn't answer that: open `claude` there once in a terminal.
+  for `~/jobs`, whether to trust it. Voice Control MCP doesn't answer that: open `claude` there once in a terminal.
 
 ## Safeguards
 
@@ -253,7 +255,7 @@ the configuration.
   / `sftp` anywhere, mail, Drive shares and edits to the permission settings all go through. Rules of conduct that
   are not permission rules still hold, such as those in `~/.claude/CLAUDE.md`.
 - **Allow:** every tool and the common claude.ai connectors: reads, edits, any shell command, web fetches and
-  searches, Artifacts, and the Google, Claude Docs, Cloudflare browser and Claude Bridge connectors.
+  searches, Artifacts, and the Google, Claude Docs, Cloudflare browser and Voice Control MCP connectors.
 - Jobs run in auto mode (`console/session.ts`), so the auto mode classifier can still block an action it
   judges dangerous; it blocks rather than asks. The PermissionRequest hook stays in place for any question
   Claude Code raises on its own. git is the undo. On a machine with `skipPermissions` in the configuration, jobs
@@ -262,7 +264,7 @@ the configuration.
 **Confirming by voice** (in voice Claude's instructions, `shared/protocol.ts`): for each permission
 question voice Claude says what is about to happen in as few words as possible, at most eight, naming
 what it affects, then "please confirm". It sends yes only if the reply of the user clearly names that action; a bare
-"yes", "okay" or "aha" doesn't count, and it asks again. The bridge doesn't check this; voice Claude judges it.
+"yes", "okay" or "aha" doesn't count, and it asks again. Voice Control MCP doesn't check this; voice Claude judges it.
 
 Bash rules match command prefixes: a reworded command can slip past one, so the rules are a seatbelt
 and git is the undo.
@@ -270,22 +272,22 @@ and git is the undo.
 ## Home config repository
 
 If `~` is a git repository for config files only (its `.gitignore` ignores everything with `/*`, and a config
-file is tracked only when listed there with `!`), the bridge protects it. Project repositories under `~/projects`
+file is tracked only when listed there with `!`), Voice Control MCP protects it. Project repositories under `~/projects`
 stay separate (ignored by the home repository).
 
-Before a job changes a home file the home repository doesn't track yet, the bridge commits that file
+Before a job changes a home file the home repository doesn't track yet, Voice Control MCP commits that file
 first ("Save ~/<file> before job jN changes it"), so its original can be restored
 (`console/home-guard.ts`, a PreToolUse hook on Write, Edit, MultiEdit and NotebookEdit). It runs
 before the permission check, so allowed edits are covered too. It doesn't copy secrets (`~/.ssh`,
-`~/.gnupg`, the bridge's token and the like) or files over 1 MB into git: those edits are asked about
+`~/.gnupg`, Voice Control MCP's token and the like) or files over 1 MB into git: those edits are asked about
 instead. Claude Code's own state (`~/.claude/history.jsonl`, session transcripts, todos and the like) isn't
 config, so it is neither saved nor asked about; memory notes are saved. For shell commands that write (`sed -i`,
 `mv`, `cp`, `rm`, `tee`, `>`, ...) it saves the untracked home files the command names by absolute path; a quick
 shell check skips it for other commands (35 ms instead of 0.45 s). Jobs are still told to change home files with
 the edit tools.
 
-- State: `~/.claude-bridge/` (config.json, domain, jobs.json, events, the owner-only socket); `BRIDGE_STATE_DIR`
-  overrides it.
+- State: `~/.voice-control-mcp/` (config.json, domain, jobs.json, events, the owner-only socket);
+  `VOICE_CONTROL_STATE_DIR` overrides it.
 
 ## Cloud part
 
@@ -295,8 +297,9 @@ before claude.ai gives up on a tool call (about 270 s).
 
 The server offers two tools, `all_in_one` and `wait`, whose names, descriptions, parameters and server
 instructions never change, because the Claude app resets the "always allow" permission of a tool whenever its
-definition changes. The server instructions name the user and `serverSubject` of the configuration, so those must stay as they
-were when the connector was added. Both definitions are the same except for the name. Each tool takes `action` and
+definition changes. The server instructions name the user and `serverSubject` of the configuration, so those must stay
+as they were when the connector was added. Both definitions are the same except for the name. Each tool takes `action`
+and
 `parameters`. The actions of `all_in_one` are `send_to_claude_code`, `get_status`, `anything_waiting`, `answer` and
 `stop`; the only action of `wait` is `wait_for_machine`, the long wait (`actions` in `shared/protocol.ts`). The
 wait has a tool of its own because claude.ai runs one call of a tool at a time: while `wait_for_machine` waits,
@@ -334,18 +337,18 @@ Local run: a GitHub OAuth app with callback `http://localhost:8787/callback`, th
 (never committed):
 
 ```sh
-AGENT_TOKEN=<output of bin/claude-bridge token>
+AGENT_TOKEN=<output of bin/voice-control-mcp token>
 PUBLIC_URL=http://localhost:8787
 GITHUB_CLIENT_ID=<the OAuth app's client id>
 GITHUB_CLIENT_SECRET=<its client secret>
 ALLOWED_GITHUB_IDS=<numeric GitHub user ids, comma-separated>
 ALLOWED_REDIRECT_HOSTS=claude.ai,claude.com,localhost,127.0.0.1   # localhost only for local tests
-BRIDGE_CONFIG=<the content of ~/.claude-bridge/config.json, on one line>
+VOICE_CONTROL_CONFIG=<the content of ~/.voice-control-mcp/config.json, on one line>
 ```
 
 ```sh
 npm run dev:cloud                                      # wrangler dev on 127.0.0.1:8787
-bin/claude-bridge daemon --relay ws://127.0.0.1:8787/agent
+bin/voice-control-mcp daemon --relay ws://127.0.0.1:8787/agent
 node spike/oauth-test-client.ts                        # plays the Claude connector: sign in, call /mcp
 ```
 
@@ -355,19 +358,19 @@ Without the GitHub settings the Worker refuses sign-in and `/mcp` (503); `/agent
 
 The Worker runs on a subdomain of the owner's domain (Cloudflare custom domain, no workers.dev address), connected
 in Claude as the custom connector `https://<the domain>/mcp`, with its own GitHub OAuth app (callback
-`https://<the domain>/callback`). The repository names no domain: it is in `~/.claude-bridge/domain` on every
-machine, which the daemon and `npm run deploy:cloud` read. Settings and secrets can live in `~/.claude-bridge/`
+`https://<the domain>/callback`). The repository names no domain: it is in `~/.voice-control-mcp/domain` on every
+machine, which the daemon and `npm run deploy:cloud` read. Settings and secrets can live in `~/.voice-control-mcp/`
 (owner-only): `config.json`, `domain`, `agent-token`, and, for deploying, `cloudflare-token` (deploy token),
 `cloudflare-account-id` and `github-client-secret`. The config file of Wrangler names neither the account nor the id
 of the sign-in store (`OAUTH_KV`): Wrangler takes the account from `CLOUDFLARE_ACCOUNT_ID`, and on each deploy binds
 the store that the deployed Worker already has.
 
 ```sh
-export CLOUDFLARE_API_TOKEN=$(cat ~/.claude-bridge/cloudflare-token)
-export CLOUDFLARE_ACCOUNT_ID=$(cat ~/.claude-bridge/cloudflare-account-id)
+export CLOUDFLARE_API_TOKEN=$(cat ~/.voice-control-mcp/cloudflare-token)
+export CLOUDFLARE_ACCOUNT_ID=$(cat ~/.voice-control-mcp/cloudflare-account-id)
 npm run deploy:cloud
-printf '%s' "$(cat ~/.claude-bridge/github-client-secret)" | npx wrangler secret put GITHUB_CLIENT_SECRET --config cloud/wrangler.jsonc
-bin/claude-bridge daemon
+printf '%s' "$(cat ~/.voice-control-mcp/github-client-secret)" | npx wrangler secret put GITHUB_CLIENT_SECRET --config cloud/wrangler.jsonc
+bin/voice-control-mcp daemon
 ```
 
 Secrets on the Worker: `AGENT_TOKEN` (shared by all the machines; keep a copy in a password manager),
@@ -375,21 +378,21 @@ Secrets on the Worker: `AGENT_TOKEN` (shared by all the machines; keep a copy in
 
 ## Running unattended
 
-On Linux the daemon runs as a systemd user service, `deploy/claude-bridge.service` (linked from the repo, so it
+On Linux the daemon runs as a systemd user service, `deploy/voice-control-mcp.service` (linked from the repo, so it
 is versioned with the code), with lingering on, so it starts at boot without a login and restarts 5 s
-after a crash. It connects to the relay on its own (the domain in `~/.claude-bridge/domain`).
+after a crash. It connects to the relay on its own (the domain in `~/.voice-control-mcp/domain`).
 
 ```sh
-systemctl --user link ~/projects/claude-bridge/deploy/claude-bridge.service   # once
-systemctl --user enable --now claude-bridge                                    # once
+systemctl --user link ~/projects/voice-control-mcp/deploy/voice-control-mcp.service   # once
+systemctl --user enable --now voice-control-mcp                                    # once
 loginctl enable-linger                                                         # once
-bin/claude-bridge restart                   # after changing the code: waits until no job is busy
-systemctl --user restart claude-bridge      # at once, cutting off a running turn
-journalctl --user -u claude-bridge -f       # its log
+bin/voice-control-mcp restart                   # after changing the code: waits until no job is busy
+systemctl --user restart voice-control-mcp      # at once, cutting off a running turn
+journalctl --user -u voice-control-mcp -f       # its log
 ```
 
-A restart never cuts off a job, on any machine, as long as it goes through `claude-bridge restart`; a job that
-changes the bridge ends with `claude-bridge restart`, which waits for the turn of that job itself to end.
+A restart never cuts off a job, on any machine, as long as it goes through `voice-control-mcp restart`; a job that
+changes Voice Control MCP ends with `voice-control-mcp restart`, which waits for the turn of that job itself to end.
 
 - The daemon exits only once no job is working or waiting for a yes or no.
 - Meanwhile it holds a new job or a message to a job instead of running it: the job gets the status `held`, is kept
@@ -397,21 +400,22 @@ changes the bridge ends with `claude-bridge restart`, which waits for the turn o
 - The daemon closes its connection to the relay with the code `RESTART_CLOSE_CODE` (`shared/protocol.ts`), and the relay
   holds calls for that machine until its daemon connects again, up to `RESTART_HOLD_SECONDS`, instead of answering
   that the machine is not connected.
-- `systemctl --user restart claude-bridge` (or `systemctl --user stop`) stays the way to restart at once, for
+- `systemctl --user restart voice-control-mcp` (or `systemctl --user stop`) stays the way to restart at once, for
   example when a job hangs: it cuts off a running turn, and the relay answers calls at once that the machine is not
   connected.
 
-When Claude Code's version changes (checked at start and hourly, kept in `~/.claude-bridge/claude-version`),
-voice Claude hears it once, at the next `anything_waiting`: the bridge depends on Claude Code's
+When Claude Code's version changes (checked at start and hourly, kept in `~/.voice-control-mcp/claude-version`),
+voice Claude hears it once, at the next `anything_waiting`: Voice Control MCP depends on Claude Code's
 screen text, hooks and flags, so an update is the first suspect when jobs act oddly.
 
 ## Several machines
 
 The relay holds one daemon connection per machine. All the daemons show the same agent token (`AGENT_TOKEN`), which
 says only that its holder may talk to the Worker. A daemon describes its machine in the headers it connects with,
-from `BRIDGE_MACHINE` and the machines of the configuration: `X-Bridge-Machine` (`vega`), `X-Bridge-Job-Prefix`
-(`m`) and `X-Bridge-Machine-Name` (`Vega`). The relay keeps what it learns that way in its storage, and has no list
-of machines of its own, so adding or removing a machine needs only a change to the configuration on the machines,
+from `VOICE_CONTROL_MACHINE` and the machines of the configuration: `X-Voice-Control-Machine` (`vega`),
+`X-Voice-Control-Job-Prefix`
+(`m`) and `X-Voice-Control-Machine-Name` (`Vega`). The relay keeps what it learns that way in its storage, and has no
+list of machines of its own, so adding or removing a machine needs only a change to the configuration on the machines,
 and a deploy of the Worker only for the guidance of voice Claude, which describes the machines.
 
 - A new connection of a machine replaces the old one, so that a restarted daemon is never locked out by its own
@@ -427,9 +431,9 @@ and a deploy of the Worker only for the guidance of voice Claude, which describe
   connected machine; with only the default machine connected, its answer is passed on as it is.
 - A machine other than the default one may be offline most of the time, such as a Windows PC that is often off.
 
-The token is made once, on the main machine, with `bin/claude-bridge token`, and given to the Worker with
+The token is made once, on the main machine, with `bin/voice-control-mcp token`, and given to the Worker with
 `npx wrangler secret put AGENT_TOKEN --config cloud/wrangler.jsonc`. Every other machine stores it with
-`claude-bridge token set`, which asks for it. To replace the token, delete `~/.claude-bridge/agent-token` on the
+`voice-control-mcp token set`, which asks for it. To replace the token, delete `~/.voice-control-mcp/agent-token` on the
 main machine and do all of that again, then `token set` and restart on every machine.
 
 ### The daemon on Windows
@@ -447,22 +451,22 @@ Same code, with these differences (`process.platform === 'win32'`):
 - The settings go to Claude Code in a file next to the events file, because a Windows command line holds at most
   32,767 characters.
 - `claude` is `claude.exe` from `~/.local/bin` (the native installer) or the PATH.
-- `bin/bridge-progress` serves Git Bash; `bin/bridge-progress.cmd` serves PowerShell and cmd.
+- `bin/voice-control-progress` serves Git Bash; `bin/voice-control-progress.cmd` serves PowerShell and cmd.
 - It is not a service, because a service runs in session 0, which has no desktop, so jobs that need the desktop
   (computer use, starting a browser, the clipboard) would fail there. Instead, a tray application (`tray/`, .NET 10,
   Windows Forms) starts at logon from the Run key of the user, and runs the daemon without a console window:
-  - It sets `BRIDGE_MACHINE` from its argument (`ClaudeBridgeTray.exe vega`).
-  - It starts the daemon again after a restart (`claude-bridge restart` exits with code 75) or a crash, waiting 1 s
+  - It sets `VOICE_CONTROL_MACHINE` from its argument (`VoiceControlMcpTray.exe vega`).
+  - It starts the daemon again after a restart (`voice-control-mcp restart` exits with code 75) or a crash, waiting 1 s
     after a crash, doubling up to 10 s while the crashes go on; an attempt costs about 0.15 s. Of a row of failed
     starts, only the first one is logged, and then the start that ends the row.
   - At start and at each restart it runs `git pull --ff-only`, and `npm ci` when the pull changed
     `package-lock.json`; when the pull can't fast-forward, the daemon starts with the code as it is.
   - Its program icon (`tray/VoiceMcp.ico`, rendered from `tray/VoiceMcp.svg`) is a speech bubble with a terminal
     prompt in it. Its icon in the notification area is the same icon, embedded in the program and loaded from it,
-    with the bubble recolored to show the state of the daemon: green while it is connected to the relay, amber while it runs but is not connected, gray
-    while it doesn't run. The tooltip says the same in words.
-  - Its menu has "Open log" (also a double-click on the icon), "Restart" (`claude-bridge restart`) and "Quit", which
-    stops the daemon by closing its standard input (`claude-bridge daemon --stop-on-stdin-close`), as Ctrl+C would.
+    with the bubble recolored to show the state of the daemon: green while it is connected to the relay, amber while it
+    runs but is not connected, gray while it doesn't run. The tooltip says the same in words.
+  - Its menu has "Open log" (also a double-click on the icon), "Restart" (`voice-control-mcp restart`) and "Quit", which
+    stops the daemon by closing its standard input (`voice-control-mcp daemon --stop-on-stdin-close`), as Ctrl+C would.
     The daemon also stops when the tray application dies.
   - It writes its own lines (`tray: ...`) and the error output of the daemon (`daemon: ...`) to `daemon.log` too, so
     one file tells everything.
@@ -473,32 +477,33 @@ Setting it up on a Windows machine (Claude Code there can do this):
 1. Needs Node.js 26+, Git for Windows (Git Bash), the .NET 10 SDK, and Claude Code from the native installer,
    logged in.
 2. Clone this repository, then `npm ci` and `npm test`.
-3. `node console/bridge.ts token set` asks for the shared agent token and stores it in
-   `~/.claude-bridge/agent-token`.
-4. Copy the domain and the configuration of the main machine (`~/.claude-bridge/domain` and
-   `~/.claude-bridge/config.json`) to the same place.
+3. `node console/cli.ts token set` asks for the shared agent token and stores it in
+   `~/.voice-control-mcp/agent-token`.
+4. Copy the domain and the configuration of the main machine (`~/.voice-control-mcp/domain` and
+   `~/.voice-control-mcp/config.json`) to the same place.
 5. Open `claude` once in `~/jobs` and accept the trust question (and once in each project repository a job will
    work in).
-6. Add the rule about `bridge-progress` to `~/.claude/CLAUDE.md`, as on the other machines.
+6. Add the rule about `voice-control-progress` to `~/.claude/CLAUDE.md`, as on the other machines.
 7. Build the tray application with `dotnet build -c Release tray` (needs the .NET 10 SDK).
 8. Make it start at logon, with the name of the machine as its argument, by adding a value to the Run key of the user
    (in PowerShell, from the repository folder):
 
    ```powershell
-   Set-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Run 'Claude Bridge' "`"$PWD\tray\bin\Release\net10.0-windows\ClaudeBridgeTray.exe`" vega"
+   Set-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Run 'Voice Control MCP' "`"$PWD\tray\bin\Release\net10.0-windows\VoiceControlMcpTray.exe`" vega"
    ```
 
    If Claude Code does this from the Claude desktop app, the write lands in the private registry of the app, so it
    must run the command outside the app.
-9. Start `tray\bin\Release\net10.0-windows\ClaudeBridgeTray.exe vega` (or log on again);
+9. Start `tray\bin\Release\net10.0-windows\VoiceControlMcpTray.exe vega` (or log on again);
    `https://<the domain>/health` then shows the machine online.
 
 ### A machine without GitHub credentials
 
 A Linux machine that has no GitHub credentials can get the repository from another machine instead of cloning it:
-`rsync -a --delete --exclude node_modules --exclude cloud/.dev.vars --exclude cloud/.wrangler ~/projects/claude-bridge/ <host>:projects/claude-bridge/`,
-then `ssh <host> projects/claude-bridge/bin/claude-bridge restart`. The bridge daemon needs no npm packages on Linux.
-Copy the agent token, the domain and the configuration from `~/.claude-bridge/` too.
+`rsync -a --delete --exclude node_modules --exclude cloud/.dev.vars --exclude cloud/.wrangler
+~/projects/voice-control-mcp/ <host>:projects/voice-control-mcp/`, then `ssh <host>
+projects/voice-control-mcp/bin/voice-control-mcp restart`. The Voice Control MCP daemon needs no npm packages on Linux.
+Copy the agent token, the domain and the configuration from `~/.voice-control-mcp/` too.
 
 The tests run on Linux and Windows in GitHub Actions on every push (`.github/workflows/test.yml`).
 
@@ -518,7 +523,7 @@ finished. Fixes:
   mid-sentence; voice Claude tells them when the user asks (`get_status`, with `after`). A wait that runs out
   answers "Nothing yet", without steps. `send_to_claude_code` and `answer` answer at once.
 - A warm session: while nothing is busy (after 15 s of quiet), the daemon keeps one Claude Code
-  session started in `~/jobs` for the next home-folder job, which types into it. `BRIDGE_WARM=0` turns
+  session started in `~/jobs` for the next home-folder job, which types into it. `VOICE_CONTROL_WARM=0` turns
   it off. The same job now takes about 10 s.
 
 Not done: a faster model or lower effort for voice jobs; an SSD.

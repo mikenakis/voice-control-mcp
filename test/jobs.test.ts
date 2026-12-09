@@ -45,7 +45,7 @@ test('start: a job runs in home by default, gets an id, and finishes on Stop', (
 test('one job at a time: a second start is refused while one works', () => {
   const { runner, sessions } = setup();
   runner.start({ message: 'first' });
-  assert.throws(() => runner.start({ message: 'second' }), /^BridgeError: Orion is still busy with: first\. It does one thing at a time/);
+  assert.throws(() => runner.start({ message: 'second' }), /^VoiceControlError: Orion is still busy with: first\. It does one thing at a time/);
   sessions[0].stop('ok');
   assert.equal(runner.start({ message: 'second' }).id, 'j2');
 });
@@ -189,7 +189,7 @@ test('a reply ending in QUESTION: marks the job as asking', () => {
   assert.equal(questionIn('Hmm.\n**QUESTION:** Which?'), 'Which?');
 });
 
-test('permission: answered through the bridge', async () => {
+test('permission: answered through Voice Control MCP', async () => {
   const { runner, sessions } = setup();
   runner.start({ message: 'make a file' });
   const wait = runner.requestPermission('j1', { tool_name: 'Write', tool_input: { file_path: '/home/m/x.txt', content: 'x' } });
@@ -613,7 +613,7 @@ test('a background task stopped with TaskStop counts as ended, and a question is
   s.cb.onEvent(bash('b1'));
   s.cb.onEvent({ hook_event_name: 'Stop', last_assistant_message: 'Done.\nQUESTION: Push it?' });
   assert.equal(runner.get('j1').status, 'working');
-  s.cb.onEvent(ended('unknown')); // [Claude] the late report of a task the bridge does not know
+  s.cb.onEvent(ended('unknown')); // [Claude] the late report of a task Voice Control MCP does not know
   s.cb.onEvent({ hook_event_name: 'PostToolUse', tool_name: 'TaskStop', tool_input: { task_id: 'b1' }, tool_response: { message: 'stopped' } });
   s.cb.onEvent({ hook_event_name: 'Stop', last_assistant_message: 'Stopped the server.' });
   const job = runner.get('j1');
@@ -683,7 +683,7 @@ test('the background tasks of a session are forgotten when it exits', () => {
   assert.equal(runner.get('j1').status, 'failed');
 });
 
-test('a turn cut off by a bridge restart fails the job with the reason', () => {
+test('a turn cut off by a restart of Voice Control MCP fails the job with the reason', () => {
   const home = tempDir();
   const state = tempDir();
   const { factory } = fakeFactory();
@@ -694,12 +694,12 @@ test('a turn cut off by a bridge restart fails the job with the reason', () => {
   // [Claude] Start a second runner on the same jobs file without closing the first, like a daemon that was killed.
   const again = make(new Store(file));
   assert.equal(again.get('j1').status, 'failed');
-  assert.equal(again.get('j1').error, 'The bridge restarted during this turn. Send the message again to carry on.');
+  assert.equal(again.get('j1').error, 'Voice Control MCP restarted during this turn. Send the message again to carry on.');
   again.shutdown();
   runner.shutdown();
 });
 
-test('a signal the bridge does not understand fails a busy job with the reason, and is reported for an idle one', () => {
+test('a signal Voice Control MCP does not understand fails a busy job with the reason, and is reported for an idle one', () => {
   const { runner, sessions } = setup();
   runner.start({ message: 'x' });
   sessions[0].cb.onEvent({ hook_event_name: 'Notification', notification_type: 'auth_success' });
@@ -745,7 +745,7 @@ test('a new job during a pending restart is held, and the next daemon runs it', 
   const job = runner.start({ message: 'held work' });
   assert.equal(job.status, 'held');
   assert.equal(sessions.length, 0);
-  assert.throws(() => runner.start({ message: 'another' }), /holding "held work" until the bridge has restarted/);
+  assert.throws(() => runner.start({ message: 'another' }), /holding "held work" until Voice Control MCP has restarted/);
   runner.shutdown();
   const next = fakeFactory();
   const again = new JobRunner({ store: new Store(path.join(state, 'jobs.json')), factory: next.factory, home, eventsDir: state, screensDir: state, permissionHook: () => '', hasTranscript: () => false });

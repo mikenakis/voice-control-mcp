@@ -6,7 +6,7 @@
 import { type ToolResult, toolWaitSeconds, WAIT_ACTION } from '../shared/protocol.ts';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { BridgeError } from './errors.ts';
+import { VoiceControlError } from './errors.ts';
 import { resolveFolder } from './folders.ts';
 import { type JobRunner, latestStep, questionIn } from './jobs.ts';
 import { MACHINE, MACHINE_NAME, MACHINE_SUBJECT } from './machine.ts';
@@ -128,7 +128,7 @@ export function describe(job: Job, now = Date.now(), after?: number): string {
     case 'stopped':
       return `${MACHINE_SUBJECT} was stopped.`;
     case 'held':
-      return `${MACHINE_SUBJECT} holds this until the bridge has restarted to apply an update. It starts by itself as soon as the bridge is back, in a few seconds.`;
+      return `${MACHINE_SUBJECT} holds this until Voice Control MCP has restarted to apply an update. It starts by itself as soon as Voice Control MCP is back, in a few seconds.`;
   }
 }
 
@@ -157,7 +157,7 @@ export async function runTool(runner: JobRunner, name: string, args: Record<stri
   try {
     return await run(runner, name, args, waits);
   } catch (e) {
-    if (e instanceof BridgeError) return { text: e.message, isError: true };
+    if (e instanceof VoiceControlError) return { text: e.message, isError: true };
     throw e;
   }
 }
@@ -167,7 +167,7 @@ const NOTHING_SENT = `Nothing has been sent to ${MACHINE_NAME} yet.`;
 async function run(runner: JobRunner, name: string, args: Record<string, unknown>, waits: typeof toolWaitSeconds): Promise<ToolResult> {
   const current = (): Job => {
     const job = runner.current();
-    if (!job) throw new BridgeError(NOTHING_SENT);
+    if (!job) throw new VoiceControlError(NOTHING_SENT);
     return job;
   };
 
@@ -220,9 +220,9 @@ async function run(runner: JobRunner, name: string, args: Record<string, unknown
       // Idempotent, because the app may send the same call again: an answer names the question it
       // answers, and one that doesn't match the job's current question is ignored.
       const answer = String(args.answer ?? '').trim();
-      if (!answer) throw new BridgeError('The answer is empty.');
+      if (!answer) throw new VoiceControlError('The answer is empty.');
       const asked = String(args.ref ?? '').replace(/\s+/g, '').toLowerCase();
-      if (!asked) throw new BridgeError(`Say which question this answers: its reference, like ${MACHINE}.abcd, as the status gave it.`);
+      if (!asked) throw new VoiceControlError(`Say which question this answers: its reference, like ${MACHINE}.abcd, as the status gave it.`);
       const job = current();
       if (questionRef(job) !== asked) return { text: `Ignored: that question is already answered or no longer asked. ${describe(job)}` };
       if (job.status === 'permission') {

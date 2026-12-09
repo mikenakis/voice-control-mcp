@@ -69,9 +69,9 @@ test('the domain of the relay comes from the file "domain" in the state folder',
   const p = { stateDir: path.join(tempDir(), 'state') } as Parameters<typeof relayDomain>[0];
   assert.equal(relayDomain(p), undefined);
   fs.mkdirSync(p.stateDir, { recursive: true });
-  fs.writeFileSync(path.join(p.stateDir, 'domain'), 'claude-bridge.example.com\n');
-  assert.equal(relayDomain(p), 'claude-bridge.example.com');
-  fs.writeFileSync(path.join(p.stateDir, 'domain'), 'https://claude-bridge.example.com/agent');
+  fs.writeFileSync(path.join(p.stateDir, 'domain'), 'voice-control-mcp.example.com\n');
+  assert.equal(relayDomain(p), 'voice-control-mcp.example.com');
+  fs.writeFileSync(path.join(p.stateDir, 'domain'), 'https://voice-control-mcp.example.com/agent');
   assert.throws(() => relayDomain(p));
 });
 
@@ -89,9 +89,9 @@ test('job names on Vega, used only inside the machine, start with m', () => {
 });
 
 test('on Windows the daemon listens on a named pipe made from the state folder', () => {
-  const a = socketPath('C:\\Users\\m\\.claude-bridge', 'win32');
-  assert.match(a, /^\\\\\.\\pipe\\claude-bridge-[0-9a-f]{16}$/);
-  assert.equal(socketPath('c:\\users\\M\\.claude-bridge', 'win32'), a);
+  const a = socketPath('C:\\Users\\m\\.voice-control-mcp', 'win32');
+  assert.match(a, /^\\\\\.\\pipe\\voice-control-mcp-[0-9a-f]{16}$/);
+  assert.equal(socketPath('c:\\users\\M\\.voice-control-mcp', 'win32'), a);
   assert.notEqual(socketPath('C:\\Temp\\state', 'win32'), a);
   assert.equal(socketPath('/s', 'linux'), path.join('/s', 'daemon.sock'));
 });

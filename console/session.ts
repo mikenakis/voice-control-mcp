@@ -41,7 +41,8 @@ export const PERMISSION_HOOK_TIMEOUT_S = 86400;
 export const START_TIMEOUT_MS = 60_000;
 /**
  * [Claude] The size at which a screen file stops growing.
- * [Claude] The TUI repaints its spinner many times a second, so a job that runs for hours would otherwise fill the disk.
+ * [Claude] The TUI repaints its spinner many times a second, so a job that runs for hours would otherwise fill the
+ * [Claude] disk.
  */
 export const SCREEN_FILE_MAX_BYTES = 20_000_000;
 /** [Claude] The size of the terminal: roomy, so that the TUI does not wrap everything. */
@@ -94,7 +95,7 @@ export interface SessionOptions {
 export interface SessionCallbacks {
   onEvent(e: HookEvent): void;
   onUnreadable(line: string): void; // [Claude] a line of the events file that isn't one JSON object
-  onTrustPrompt(): void; // Claude Code asks whether to trust the folder: the bridge doesn't answer that
+  onTrustPrompt(): void; // Claude Code asks whether to trust the folder: Voice Control MCP doesn't answer that
   onUndelivered(why: string): void; // [Claude] a typed message wasn't taken, or arrived different
   onNoStart(screenTail: string): void; // [Claude] no SessionStart hook within the start timeout
   onExit(code: number | null, screenTail: string): void;
@@ -135,7 +136,8 @@ export function eventHook(eventsFile: string, platform = process.platform): Hook
   return `cat >> ${shq(eventsFile)}; echo >> ${shq(eventsFile)}`;
 }
 
-/** [Claude] Returns the settings that a session gets through --settings: the hooks, the permission rules, the extra folder. */
+/** [Claude] Returns the settings that a session gets through --settings: the hooks, the permission rules, the extra
+/** [Claude] folder. */
 export function claudeSettings(o: SessionOptions, platform = process.platform): Record<string, unknown> {
   const log = [{ hooks: [hook(eventHook(o.eventsFile, platform))] }];
   return {
@@ -145,7 +147,8 @@ export function claudeSettings(o: SessionOptions, platform = process.platform): 
       Notification: log,
       Stop: log,
       // [Claude] Log failed turns, because a turn that ends with an API error (e.g. an expired login) fires
-      // [Claude] StopFailure instead of Stop, and the job would otherwise look busy forever (j47 and j48 on 2026-11-19).
+      // [Claude] StopFailure instead of Stop, and the job would otherwise look busy forever (j47 and j48 on
+      // [Claude] 2026-11-19).
       StopFailure: log,
       PermissionRequest: [{ matcher: '*', hooks: [hook(o.permissionHook, { timeout: PERMISSION_HOOK_TIMEOUT_S })] }],
       // [Claude] Log every tool call, because the job runner turns tool calls into steps that voice Claude reads out.
@@ -230,7 +233,8 @@ export function pythonTerminal(file: string, args: string[], cwd: string, env: N
   };
 }
 
-/** [Claude] Is the part of node-pty that the bridge uses; node-pty is installed only where it is needed (Windows). */
+/** [Claude] Is the part of node-pty that Voice Control MCP uses; node-pty is installed only where it is needed
+/** [Claude] (Windows). */
 interface NodePty {
   spawn(file: string, args: string[], o: { name: string; cols: number; rows: number; cwd: string; env: NodeJS.ProcessEnv }): {
     write(data: string): void;
@@ -246,7 +250,7 @@ export function conptyTerminal(file: string, args: string[], cwd: string, env: N
   try {
     pty = createRequire(import.meta.url)('node-pty') as NodePty;
   } catch (e) {
-    throw new Error(`node-pty can't be loaded, so no job can start (${(e as Error).message}). Run npm install in the bridge folder.`);
+    throw new Error(`node-pty can't be loaded, so no job can start (${(e as Error).message}). Run npm install in the folder of Voice Control MCP.`);
   }
   const p = pty.spawn(file, args, { name: 'xterm-256color', cols: COLUMNS, rows: ROWS, cwd, env });
   // [Claude] Kill the terminal once its program has exited.
@@ -312,9 +316,9 @@ export class PtySession implements SessionHandle {
       fs.writeFileSync(settingsFile, JSON.stringify(claudeSettings(o, platform), null, 2), { mode: 0o600 });
     }
 
-    // [Claude] Tell the job its id and put bin/ first on its PATH, so that the bridge-progress command in its shell
-    // [Claude] reaches the daemon and names the job.
-    const env = withPathFirst({ ...jobEnv(process.env), BRIDGE_JOB: o.jobId }, BIN);
+    // [Claude] Tell the job its id and put bin/ first on its PATH, so that the voice-control-progress command in its
+    // [Claude] shell reaches the daemon and names the job.
+    const env = withPathFirst({ ...jobEnv(process.env), VOICE_CONTROL_JOB: o.jobId }, BIN);
     this.term = terminal(claude, claudeArgs(o, platform, settingsFile), o.cwd, env);
     this.startTimer = setTimeout(() => {
       this.startTimer = undefined;
@@ -434,9 +438,9 @@ export class PtySession implements SessionHandle {
 
   /**
    * Esc, like in the terminal: interrupts the turn; the session stays open.
-   * [Claude] With `dropQueued`, Up and then Ctrl+C instead, because Esc makes Claude Code run its queued messages as the
-   * [Claude] next turn right away, while Up moves them into the input box and Ctrl+C then interrupts the turn and leaves
-   * [Claude] them there (Claude Code 2.1.339 on 2026-12-08).
+   * [Claude] With `dropQueued`, Up and then Ctrl+C instead, because Esc makes Claude Code run its queued messages as
+   * [Claude] the next turn right away, while Up moves them into the input box and Ctrl+C then interrupts the turn and
+   * [Claude] leaves them there (Claude Code 2.1.339 on 2026-12-08).
    * [Claude] The typist empties the input box before the next message.
    */
   interrupt(dropQueued = false) {

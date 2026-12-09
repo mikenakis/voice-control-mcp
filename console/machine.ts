@@ -1,14 +1,15 @@
-// [Claude] The machine this daemon runs on, from BRIDGE_MACHINE (default: the default machine of the configuration).
+// [Claude] The machine this daemon runs on, from VOICE_CONTROL_MACHINE (default: the default machine of the
+// [Claude] configuration).
 // [Claude] It decides the letter of the job names (j1, m1) and how texts name the machine.
 
 import { CONFIG } from './config.ts';
 import { type Machine, machineNamed } from '../shared/config.ts';
 
 function fromEnvironment(): Machine {
-  const raw = process.env.BRIDGE_MACHINE;
+  const raw = process.env.VOICE_CONTROL_MACHINE;
   if (!raw) return CONFIG.defaultMachine;
   const machine = machineNamed(raw);
-  if (!machine || !CONFIG.machines[machine]) throw new Error(`BRIDGE_MACHINE is "${raw}", which is not one of the machines of the configuration: ${Object.keys(CONFIG.machines).join(', ')}.`);
+  if (!machine || !CONFIG.machines[machine]) throw new Error(`VOICE_CONTROL_MACHINE is "${raw}", which is not one of the machines of the configuration: ${Object.keys(CONFIG.machines).join(', ')}.`);
   return machine;
 }
 

@@ -24,7 +24,7 @@ export const EDIT_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']
 export const SHELL_TOOLS = new Set(['Bash', 'PowerShell']);
 export const MAX_SAVE_BYTES = 1_000_000;
 /** Never copied into git: keys, keyrings, tokens. Relative to home. */
-export const SECRET_PATHS = ['.ssh', '.gnupg', '.claude-bridge', '.claude.json', '.local/share/keyrings', '.pki', '.netrc', '.git-credentials'];
+export const SECRET_PATHS = ['.ssh', '.gnupg', '.voice-control-mcp', '.claude.json', '.local/share/keyrings', '.pki', '.netrc', '.git-credentials'];
 /** Claude Code's own state, not config: changed without saving first (and without asking). Relative to home. */
 export const STATE_PATHS = ['.claude/history.jsonl', '.claude/todos', '.claude/shell-snapshots', '.claude/file-history', '.claude/statsig'];
 // [Claude] Compare without regard to case on Windows, because its file names are not case-sensitive.
@@ -35,7 +35,8 @@ const under = (rel: string, list: string[], platform = process.platform) => {
     return r === s || r.startsWith(s + '/');
   });
 };
-/** Claude Code state: the listed paths and session transcripts (.claude/projects/<folder>/<id>.jsonl). Memory notes are config. */
+/** Claude Code state: the listed paths and session transcripts (.claude/projects/<folder>/<id>.jsonl). Memory notes are
+/** config. */
 export const isClaudeState = (rel: string) => under(rel, STATE_PATHS) || /^\.claude\/projects\/[^/]+\/[^/]+\.jsonl$/.test(rel);
 
 export type GuardResult =
@@ -97,7 +98,8 @@ export function homePathsIn(command: string, home: string, platform = process.pl
   return [...found];
 }
 
-/** Before a writing shell command: save every existing, untracked home file it names (secrets and big files skipped). */
+/** Before a writing shell command: save every existing, untracked home file it names (secrets and big files skipped).
+/** */
 export function guardHomeShell(home: string, jobId: string, command: string): GuardResult {
   if (!writes(command)) return { action: 'none', why: 'not a writing shell command' };
   const homeReal = realPath(home);
@@ -129,7 +131,7 @@ export function guardHomeShell(home: string, jobId: string, command: string): Gu
   try {
     git(homeReal, ['add', '--force', '--', ...rels]);
     const names = rels.map((r) => `~/${r}`).join(', ');
-    git(homeReal, ['commit', '--quiet', '--no-verify', '-m', `Save ${names} before job ${jobId} changes ${rels.length > 1 ? 'them' : 'it'}\n\nSaved by Claude Bridge, so the original can be restored.`, '--', ...rels]);
+    git(homeReal, ['commit', '--quiet', '--no-verify', '-m', `Save ${names} before job ${jobId} changes ${rels.length > 1 ? 'them' : 'it'}\n\nSaved by Voice Control MCP, so the original can be restored.`, '--', ...rels]);
     return { action: 'saved', file: rels.join(', '), commit: git(homeReal, ['rev-parse', '--short', 'HEAD']) };
   } catch (e) {
     const detail = String((e as { stderr?: string }).stderr ?? e).trim().split('\n')[0];
@@ -169,7 +171,7 @@ export function guardHomeEdit(home: string, jobId: string, tool: string, input: 
     // not tracked yet: save it below
   }
   if (under(rel, SECRET_PATHS)) {
-    return { action: 'ask', reason: `${jobId} wants to change ~/${rel}, which holds secrets, so the bridge won't copy it into the home repository. Allow the change without saving the original?` };
+    return { action: 'ask', reason: `${jobId} wants to change ~/${rel}, which holds secrets, so Voice Control MCP won't copy it into the home repository. Allow the change without saving the original?` };
   }
   const size = fs.statSync(file).size;
   if (size > MAX_SAVE_BYTES) {
@@ -178,7 +180,7 @@ export function guardHomeEdit(home: string, jobId: string, tool: string, input: 
   try {
     git(homeReal, ['add', '--force', '--', rel]);
     // Commit only this file, whatever else is staged.
-    git(homeReal, ['commit', '--quiet', '--no-verify', '-m', `Save ~/${rel} before job ${jobId} changes it\n\nSaved by Claude Bridge, so the original can be restored.`, '--', rel]);
+    git(homeReal, ['commit', '--quiet', '--no-verify', '-m', `Save ~/${rel} before job ${jobId} changes it\n\nSaved by Voice Control MCP, so the original can be restored.`, '--', rel]);
     return { action: 'saved', file: rel, commit: git(homeReal, ['rev-parse', '--short', 'HEAD']) };
   } catch (e) {
     const detail = String((e as { stderr?: string }).stderr ?? e).trim().split('\n')[0];
@@ -198,7 +200,7 @@ if (process.argv[1] && realPath(fileURLToPath(import.meta.url)) === realPath(pro
       const h = JSON.parse(stdin || '{}') as { tool_name?: string; tool_input?: Record<string, unknown> };
       r = guardHomeEdit(home, jobId, h.tool_name ?? '', h.tool_input ?? {});
     } catch (e) {
-      r = { action: 'ask', reason: `The bridge couldn't check whether this file's original needs saving (${(e as Error).message}). Allow the change anyway?` };
+      r = { action: 'ask', reason: `Voice Control MCP couldn't check whether this file's original needs saving (${(e as Error).message}). Allow the change anyway?` };
     }
     if (r.action === 'ask') {
       process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask', permissionDecisionReason: r.reason } }) + '\n');

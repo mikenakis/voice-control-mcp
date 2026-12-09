@@ -1,0 +1,24 @@
+# Voice Control MCP daemon as a systemd user service (build step 7).
+# Install: systemctl --user link ~/projects/voice-control-mcp/deploy/voice-control-mcp.service
+#          systemctl --user enable --now voice-control-mcp
+#          loginctl enable-linger   (so it starts at boot, without logging in)
+# Logs:    journalctl --user -u voice-control-mcp -f
+
+[Unit]
+Description=Voice Control MCP daemon (voice Claude -> Claude Code on this machine)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/projects/voice-control-mcp
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/node %h/projects/voice-control-mcp/console/cli.ts daemon
+# The daemon closes job sessions on SIGTERM (/exit, then SIGTERM after 5 s).
+KillSignal=SIGTERM
+TimeoutStopSec=20
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

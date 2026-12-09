@@ -1,5 +1,5 @@
-// [Claude] The log file of the daemon, `daemon.log` in the state folder, which keeps the log where no console or journal
-// [Claude] does, such as on Windows, where the tray application runs the daemon without a console window.
+// [Claude] The log file of the daemon, `daemon.log` in the state folder, which keeps the log where no console or
+// [Claude] journal does, such as on Windows, where the tray application runs the daemon without a console window.
 
 import fs from 'node:fs';
 

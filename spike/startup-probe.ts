@@ -1,5 +1,5 @@
 // Measures how long an interactive claude takes from spawn until its prompt is ready, in a pty
-// (the way the bridge runs jobs). Presses nothing but /exit. Prints CPU time used as well.
+// (the way Voice Control MCP runs jobs). Presses nothing but /exit. Prints CPU time used as well.
 // Usage: node spike/startup-probe.ts <cwd> <label> [claude args...]
 
 import { spawn } from 'node:child_process';

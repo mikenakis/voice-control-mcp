@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { BridgeError } from './errors.ts';
+import { VoiceControlError } from './errors.ts';
 import { prepareWorkplace, realPath, resolveFolder } from './folders.ts';
 import { START_TIMEOUT_MS, type HookCommand, type HookEvent, type PermissionRules, type SessionFactory, type SessionHandle } from './session.ts';
 import { MACHINE, MACHINE_NAME, MACHINE_SUBJECT } from './machine.ts';
@@ -52,14 +52,15 @@ export interface RunnerOptions {
 const BUSY = new Set(['working', 'permission']);
 /** [Claude] The longest progress note kept, because voice Claude reads it aloud. */
 export const PROGRESS_NOTE_MAX_LENGTH = 200;
-/** [Claude] How many bridge-progress notes of a turn are kept; older ones are dropped, so the job file stays small. */
+/** [Claude] How many voice-control-progress notes of a turn are kept; older ones are dropped, so the job file stays
+/** [Claude] small. */
 export const NOTES_KEPT = 20;
 /** [Claude] Returns what Claude Code hears when the user answers no. */
 const no = () => `${capital(user())} said no.`;
 /**
- * [Claude] The types of Notification hook events that the bridge understands; any other type fails the turn.
- * [Claude] Prompts for permission reach the bridge through the PermissionRequest hook, and idle_prompt is handled in
- * [Claude] onEvent; the rest report things that need nothing from the bridge.
+ * [Claude] The types of Notification hook events that Voice Control MCP understands; any other type fails the turn.
+ * [Claude] Prompts for permission reach Voice Control MCP through the PermissionRequest hook, and idle_prompt is
+ * [Claude] handled in onEvent; the rest report things that need nothing from Voice Control MCP.
  */
 const KNOWN_NOTIFICATIONS = new Set(['permission_prompt', 'idle_prompt', 'auth_success', 'agent_completed', 'push_notification']);
 
@@ -69,11 +70,11 @@ export const COMMAND_STEP_MAX_LENGTH = 1000;
 const oneLine = (v: unknown) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '');
 
 /**
- * [Claude] A step for voice Claude derived from a tool call (a PreToolUse hook event), or undefined for a tool not worth
- * [Claude] mentioning.
+ * [Claude] A step for voice Claude derived from a tool call (a PreToolUse hook event), or undefined for a tool not
+ * [Claude] worth mentioning.
  * [Claude] The command line of Bash is replaced by the one-line description that Claude Code writes for a command.
- * [Claude] When Claude Code writes no description, the command is passed with an instruction right next to it, because a
- * [Claude] command read aloud is gibberish, while voice Claude can turn it into a short summary.
+ * [Claude] When Claude Code writes no description, the command is passed with an instruction right next to it, because
+ * [Claude] a command read aloud is gibberish, while voice Claude can turn it into a short summary.
  */
 export function autoStepFrom(tool: string, input: unknown): string | undefined {
   const i = (input ?? {}) as Record<string, unknown>;
@@ -263,14 +264,14 @@ export function systemPrompt(job: Job): string {
   const u = user();
   const U = capital(u);
   return [
-    `You are run by Claude Bridge for ${u}, who talks to you by voice from a phone.`,
+    `You are run by Voice Control MCP for ${u}, who talks to you by voice from a phone.`,
     `${U} hears your replies read aloud and doesn't want to hear about jobs: never mention jobs, job names or job numbers in your replies.`,
     `Your working folder is ${where}. Use absolute paths under it for every file you create or change; don't guess paths from session or folder names.`,
     git,
-    `Change files in the home folder only with the Write, Edit, MultiEdit or NotebookEdit tools, never with shell commands (sed -i, mv, cp, redirections): before such a tool changes a home file the home config repository doesn't track yet, the bridge commits that file so its original is saved, and it can't see shell commands.`,
+    `Change files in the home folder only with the Write, Edit, MultiEdit or NotebookEdit tools, never with shell commands (sed -i, mv, cp, redirections): before such a tool changes a home file the home config repository doesn't track yet, Voice Control MCP commits that file so its original is saved, and it can't see shell commands.`,
     `Keep your final reply short and plain: it is read aloud.`,
     `If you need a decision or information from ${u} before you can go on, end your reply with a last line that starts with "QUESTION:" followed by the question.`,
-    `The same goes for anything else you need from ${u}, such as unlocking something or plugging something in: end your turn with a QUESTION: line saying what to do and to tell you when it is done. Never ask ${u} for anything in a progress note (bridge-progress) or in the middle of a turn: nobody is told about those, so the job would wait unnoticed.`,
+    `The same goes for anything else you need from ${u}, such as unlocking something or plugging something in: end your turn with a QUESTION: line saying what to do and to tell you when it is done. Never ask ${u} for anything in a progress note (voice-control-progress) or in the middle of a turn: nobody is told about those, so the job would wait unnoticed.`,
   ].join(' ');
 }
 
@@ -287,10 +288,10 @@ export class JobRunner {
 
   constructor(o: RunnerOptions) {
     this.o = o;
-    // A turn that was running when the bridge stopped can't be followed any more.
+    // A turn that was running when Voice Control MCP stopped can't be followed any more.
     for (const j of o.store.all()) {
       if (BUSY.has(j.status)) {
-        this.update(j, { status: 'failed', permission: undefined, error: 'The bridge restarted during this turn. Send the message again to carry on.' });
+        this.update(j, { status: 'failed', permission: undefined, error: 'Voice Control MCP restarted during this turn. Send the message again to carry on.' });
       }
     }
     const latest = o.store.all()[0];
@@ -301,7 +302,7 @@ export class JobRunner {
     this.scheduleWarm();
   }
 
-  /** [Claude] Applies a change to a job, then restarts the bridge if a restart waits for it to become idle. */
+  /** [Claude] Applies a change to a job, then restarts Voice Control MCP if a restart waits for it to become idle. */
   private update(job: Job, change: Partial<Job>) {
     this.o.store.update(job, change);
     this.restartIfIdle();
@@ -318,7 +319,7 @@ export class JobRunner {
 
   get(id: string): Job {
     const job = this.o.store.get(id);
-    if (!job) throw new BridgeError(`There is no job ${id}.`, 404);
+    if (!job) throw new VoiceControlError(`There is no job ${id}.`, 404);
     return job;
   }
 
@@ -327,7 +328,7 @@ export class JobRunner {
     return this.o.store.all().find((j) => BUSY.has(j.status));
   }
 
-  /** [Claude] The job that is held until the bridge has restarted, if any. */
+  /** [Claude] The job that is held until Voice Control MCP has restarted, if any. */
   held(): Job | undefined {
     return this.o.store.all().find((j) => j.status === 'held');
   }
@@ -339,9 +340,9 @@ export class JobRunner {
         b.status === 'permission'
           ? `waiting for a yes or no (it wants to ${b.permission?.summary})`
           : b.status === 'held'
-            ? `holding "${b.title}" until the bridge has restarted`
+            ? `holding "${b.title}" until Voice Control MCP has restarted`
             : `still busy with: ${b.title}`;
-      throw new BridgeError(`${MACHINE_SUBJECT} is ${what}. It does one thing at a time: wait for it, or stop it first.`, 409);
+      throw new VoiceControlError(`${MACHINE_SUBJECT} is ${what}. It does one thing at a time: wait for it, or stop it first.`, 409);
     }
   }
 
@@ -355,20 +356,20 @@ export class JobRunner {
     try {
       this.spawn(job, message, job.turns > 0 && (this.o.hasTranscript ?? hasTranscript)(job.sessionId));
     } catch (e) {
-      this.update(job, { status: 'failed', error: `The bridge could not start the held job after its restart: ${(e as Error).message}` });
+      this.update(job, { status: 'failed', error: `Voice Control MCP could not start the held job after its restart: ${(e as Error).message}` });
     }
   }
 
   start(p: { message: string; folder?: string; outsideHome?: boolean }): Job {
     const message = p.message?.trim();
-    if (!message) throw new BridgeError('The message is empty.');
+    if (!message) throw new VoiceControlError('The message is empty.');
     this.refuseIfBusy();
     const folder = resolveFolder(p.folder, this.o.home, p.outsideHome);
     const id = this.o.store.nextId(); // taken only if the job starts
     const place = prepareWorkplace(folder, this.o.home, this.jobsDir());
     const title = message.split(/\s+/).slice(0, 8).join(' ').slice(0, 60);
-    // [Claude] Hold the new job instead of running it while a restart is pending, because the daemon exits within seconds
-    // [Claude] and would cut off a turn started now (j172 on 2026-11-29).
+    // [Claude] Hold the new job instead of running it while a restart is pending, because the daemon exits within
+    // [Claude] seconds and would cut off a turn started now (j172 on 2026-11-29).
     // [Claude] The next daemon runs the held job.
     const warm = this.onIdle ? undefined : this.takeWarm(folder, id);
     if (warm) {
@@ -432,7 +433,7 @@ export class JobRunner {
    */
   send(id: string, message: string): { job: Job; queued: boolean } {
     const job = this.get(id);
-    if (!message?.trim()) throw new BridgeError('The message is empty.');
+    if (!message?.trim()) throw new VoiceControlError('The message is empty.');
     if (job.status === 'working' && !this.onIdle && this.live?.jobId === id && this.live.handle.alive) {
       const text = message.trim().replace(/\r?\n/g, ' ');
       this.live.handle.type(text);
@@ -455,7 +456,7 @@ export class JobRunner {
   answer(decision: 'yes' | 'no', id?: string): Job {
     const job = id ? this.get(id) : this.o.store.all().find((j) => j.status === 'permission');
     const waiting = job && this.pending.get(job.id);
-    if (!job || !waiting) throw new BridgeError(id ? `Job ${id} isn't waiting for a yes or no.` : 'No job is waiting for a yes or no.', 409);
+    if (!job || !waiting) throw new VoiceControlError(id ? `Job ${id} isn't waiting for a yes or no.` : 'No job is waiting for a yes or no.', 409);
     this.pending.delete(job.id);
     this.update(job, { status: 'working', permission: undefined });
     waiting.resolve(decision === 'yes' ? { behavior: 'allow' } : { behavior: 'deny', message: no() });
@@ -468,9 +469,9 @@ export class JobRunner {
       this.update(job, { status: 'stopped', heldMessage: undefined, lastReply: 'Stopped on request.' });
       return job;
     }
-    if (!job || !BUSY.has(job.status)) throw new BridgeError(id ? `Job ${id} isn't running.` : 'No job is running.', 409);
+    if (!job || !BUSY.has(job.status)) throw new VoiceControlError(id ? `Job ${id} isn't running.` : 'No job is running.', 409);
     // [Claude] Forget the background tasks of the job, because a message that continues the job resumes the same
-    // [Claude] session, and its turn would otherwise wait again for a task whose end the bridge missed (j128).
+    // [Claude] session, and its turn would otherwise wait again for a task whose end Voice Control MCP missed (j128).
     // [Claude] Drop the queued messages too, because the user stopped the work they belong to.
     const dropQueued = !!job.queued?.length;
     this.update(job, { status: 'stopped', permission: undefined, background: undefined, queued: undefined, lastReply: 'Stopped on request.' });
@@ -482,7 +483,7 @@ export class JobRunner {
     return job;
   }
 
-  /** [Claude] Called for a job's PermissionRequest hook; resolves when the user answers through the bridge. */
+  /** [Claude] Called for a job's PermissionRequest hook; resolves when the user answers through Voice Control MCP. */
   requestPermission(jobId: string, hook: { tool_name?: string; tool_input?: unknown }): PermissionWait {
     const job = this.get(jobId);
     const tool = hook.tool_name ?? 'a tool';
@@ -592,21 +593,21 @@ export class JobRunner {
     this.update(job, { status: 'working', turns: job.turns + 1, error: undefined, permission: undefined, notes: undefined, autoStep: undefined, replies: undefined, queued: undefined, activityAt: Date.now() });
   }
 
-  /** [Claude] Records a progress note from a running job (the bridge-progress command). */
+  /** [Claude] Records a progress note from a running job (the voice-control-progress command). */
   progress(id: string, note: string): Job {
     const job = this.get(id);
     const text = note.replace(/\s+/g, ' ').trim();
-    if (!text) throw new BridgeError('The progress note is empty.');
+    if (!text) throw new VoiceControlError('The progress note is empty.');
     // [Claude] Refuse a note that asks the user for something, because the wait of voice Claude ends only on events
     // [Claude] such as a question, never on a progress note, so a request made in a note leaves the job waiting
     // [Claude] unnoticed.
     // [Claude] The error tells the job how to ask instead.
     if (looksLikeRequest(text)) {
-      throw new BridgeError(
+      throw new VoiceControlError(
         `This progress note seems to ask ${user()} for something, but progress notes are never answered and nobody is told about them. To ask ${user()} for a decision, information or an action, end your turn with a last line that starts with "QUESTION:". If the note asks nothing, reword it as a plain statement of what you are doing.`,
       );
     }
-    if (!BUSY.has(job.status)) throw new BridgeError(`Job ${id} isn't running, so it can't report progress.`, 409);
+    if (!BUSY.has(job.status)) throw new VoiceControlError(`Job ${id} isn't running, so it can't report progress.`, 409);
     const now = Date.now();
     const n = (job.lastStep ?? 0) + 1;
     const step: ProgressStep = { n, note: text.slice(0, PROGRESS_NOTE_MAX_LENGTH), at: now };
@@ -689,8 +690,8 @@ export class JobRunner {
           if (this.adopted(job) && BUSY.has(job.status)) {
             this.update(job, { status: 'failed', permission: undefined, error: `${why} Send the message again.` });
           }
-          // [Claude] Close the session, because the message may still sit in its input box, or Claude Code is working on
-          // [Claude] a different one; the next message for the job then resumes it in a new session.
+          // [Claude] Close the session, because the message may still sit in its input box, or Claude Code is working
+          // [Claude] on a different one; the next message for the job then resumes it in a new session.
           handle.close();
         },
         onExit: (code, tail) => {
@@ -756,7 +757,7 @@ export class JobRunner {
       case 'PostToolUse':
         return;
       case 'Stop': {
-        // [Claude] Ignore the end of a turn that the bridge did not take as one (a stopped or failed job, or the
+        // [Claude] Ignore the end of a turn that Voice Control MCP did not take as one (a stopped or failed job, or the
         // [Claude] answer to the report of a background task that ended after the job stopped).
         if (!BUSY.has(job.status)) return;
         const replies = [...(job.replies ?? []), String(e.last_assistant_message ?? '').trim()].filter((r) => r);
@@ -769,8 +770,8 @@ export class JobRunner {
           this.update(job, { replies, autoStep: { n, note: 'waiting for its background tasks to end', at: Date.now(), auto: true }, lastStep: n });
           return;
         }
-        // [Claude] Hold the reply back while queued messages wait for a turn of their own, because Claude Code runs that
-        // [Claude] turn right after this one, and no UserPromptSubmit announces it.
+        // [Claude] Hold the reply back while queued messages wait for a turn of their own, because Claude Code runs
+        // [Claude] that turn right after this one, and no UserPromptSubmit announces it.
         const unanswered = this.unanswered(job, e);
         if (unanswered.length) {
           const n = (job.lastStep ?? 0) + 1;
@@ -793,12 +794,12 @@ export class JobRunner {
   }
 
   /**
-   * [Claude] Fails the turn of a job when its session sends a signal the bridge doesn't understand, because the bridge
-   * [Claude] can't tell whether the turn still runs; a job that isn't busy keeps its status, but the user is told at
-   * [Claude] the next call.
+   * [Claude] Fails the turn of a job when its session sends a signal Voice Control MCP doesn't understand, because
+   * [Claude] Voice Control MCP can't tell whether the turn still runs; a job that isn't busy keeps its status, but the
+   * [Claude] user is told at the next call.
    */
   private notUnderstood(job: Job, what: string, handle: SessionHandle) {
-    const error = `Claude Code sent something the bridge doesn't understand: ${what}. A Claude Code update may have changed it. Send the message again.`;
+    const error = `Claude Code sent something Voice Control MCP doesn't understand: ${what}. A Claude Code update may have changed it. Send the message again.`;
     if (BUSY.has(job.status)) return this.fail(job, error, handle);
     this.addNotice(error);
   }
