@@ -69,8 +69,8 @@ another file); `crates/shared/sample-config.json` is a sample:
   "serverSubject": "Alex's Claude Code on his always-on Linux machine (Orion)",
   "defaultMachine": "orion",
   "machines": {
-    "orion": { "name": "Orion", "prefix": "j", "description": "Alex's always-on Linux machine" },
-    "vega": { "name": "Vega", "prefix": "m", "description": "Alex's Windows machine, where Alex starts Voice Control MCP when he wants it" }
+    "orion": { "name": "Orion", "prefix": "j", "description": "the always-on Linux machine" },
+    "vega": { "name": "Vega", "prefix": "m", "description": "the Windows machine, where the user starts Voice Control MCP when wanted" }
   },
   "extraAllow": ["mcp__github"],
   "remoteControl": false
@@ -80,8 +80,9 @@ another file); `crates/shared/sample-config.json` is a sample:
 - `domain` is your subdomain, on which `bin/voice-control-mcp deploy` serves the MCP server and to which the daemons
   connect (`wss://<domain>/agent`); the repository names no domain. Without it, nothing can be deployed and each daemon
   serves only its own terminal.
-- `user` is how the texts of Voice Control MCP name you: the guidance for voice Claude, the instructions given to each
-  job, and some messages. Default: "the user".
+- `user` is how the texts of Voice Control MCP name you: the instructions given to each job, the instructions of the
+  connector (through `serverSubject`), and some messages. The guidance for voice Claude (the listing of the actions)
+  calls you "the user" instead of naming you. Default: "the user".
 - `machines` lists your machines, as an object with one entry per machine. Default: one machine, `main`, named
   "the main machine", with the prefix `j`. The key of each entry is the name that `VOICE_CONTROL_MACHINE` takes on that
   machine: a lowercase word (letters, digits and dashes, starting with a letter). Each entry has:
@@ -90,7 +91,8 @@ another file); `crates/shared/sample-config.json` is a sample:
   - `prefix` (required): one lowercase letter that the internal job names of the machine start with, different on
     each machine.
   - `description` (optional): what voice Claude is told about the machine, such as what it is and when it is
-    connected.
+    connected. Write it without your name (`the always-on Linux machine`), because the guidance for voice Claude
+    calls you "the user".
   - `skipPermissions` (optional, true or false): makes the jobs of the machine run Claude Code with
     `--dangerously-skip-permissions` instead of auto mode, so that no tool call waits for a permission question or
     is refused by the auto-mode classifier; the deny rules still hold, and so do the hooks. Voice Control MCP also
@@ -380,8 +382,8 @@ Both tools also take `list_actions`, which returns the guidance for voice Claude
 (unknown ones are refused, and the error repeats the schema; an action called on the wrong tool is refused
 with the name of its tool) before forwarding the call to a machine. Actions can be added, changed or moved
 between the tools freely; the tool definitions (`tools`, `server_instructions`) must stay as they are.
-`crates/shared/tests/texts.rs` pins every text that voice Claude sees to what the TypeScript version gave, so that the
-switch to Rust changed none of them.
+`crates/shared/tests/texts.rs` pins every text that voice Claude sees, for the sample configuration, so that none of
+them changes by accident.
 
 The tools are marked read-only (`readOnlyHint`), though three actions act,
 because the Claude app's voice mode asks for approval on every call to any other tool, despite
