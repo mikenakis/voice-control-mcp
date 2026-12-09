@@ -264,8 +264,7 @@ the configuration.
 
 **Confirming by voice** (in voice Claude's instructions, `shared/protocol.ts`): for each permission
 question voice Claude says what is about to happen in as few words as possible, at most eight, naming
-what it affects, then "please confirm". It sends yes only if the reply of the user clearly names that action; a bare
-"yes", "okay" or "aha" doesn't count, and it asks again. Voice Control MCP doesn't check this; voice Claude judges it.
+what it affects, then "please confirm", and sends yes when the user agrees; a plain "yes" is enough.
 
 Bash rules match command prefixes: a reworded command can slip past one, so the rules are a seatbelt
 and git is the undo.

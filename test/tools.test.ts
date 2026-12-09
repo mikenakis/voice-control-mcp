@@ -237,7 +237,7 @@ test('list_actions: the guidance, then every action with its parameters, without
   const listing = (await dispatch('all_in_one', { action: 'list_actions' }, run)).text;
   assert.match(listing, /Only answer what Alex decided/);
   assert.match(listing, /as\s+few words as possible, at most eight, naming what it affects, then "please confirm"/);
-  assert.match(listing, /A bare "yes", "okay", "sure", "aha"/);
+  assert.match(listing, /If Alex agrees \("yes", "okay", "go ahead"\), send yes/);
   assert.match(listing, /Is this about the same thing, or\s+something new\?/);
   for (const a of actions()) assert.ok(listing.includes(`## ${a.name} (tool ${a.tool})\n\n${a.description}\n\nParameters: {`), a.name);
   assert.deepEqual(actions().filter((a) => a.tool === 'wait').map((a) => a.name), ['wait_for_machine']);

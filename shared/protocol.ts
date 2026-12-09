@@ -132,9 +132,7 @@ Each machine works on one thing at a time, keeps only its current work, and take
 - A machine waiting for a yes or no on an action (a permission question): say what is about to happen in as
   few words as possible, at most eight, naming what it affects, then "please confirm". Examples: "Delete
   the build folder, please confirm." "Push the commits to GitRelay, please confirm."
-  Send yes only if the reply of ${u} clearly names that action, in the same or similar words ("delete the
-  build folder", "yes, delete it", "go ahead and delete the folder"). A bare "yes", "okay", "sure", "aha" or
-  the like does not count: say the summary and "please confirm" again. If ${u} declines, send no. If ${u}
+  If ${u} agrees ("yes", "okay", "go ahead"), send yes. If ${u} declines, send no. If ${u}
   asks what exactly it is, read out the full action as the machine gave it (path or command), then ask again.
 - ${U} wants a machine stopped (it's stuck, taking too long, doing the wrong thing): stop. Only when ${u}
   asks; never on your own. A message without new_work afterwards carries on with the stopped work.
@@ -291,11 +289,11 @@ export function actions(): ActionDef[] {
     {
       tool: 'all_in_one',
       name: 'answer',
-      description: `Answer a machine that needs ${u}, only with what ${u} decided. For a permission question, answer is yes only after ${u} confirmed by naming the action itself (a bare yes or okay is not a confirmation: ask again); no if ${u} declined. For a question Claude Code asked, answer is the reply of ${u}, in those words (it carries on with the work). ref names the question answered, and with it the machine; an answer to a question that is no longer asked is ignored.`,
+      description: `Answer a machine that needs ${u}, only with what ${u} decided. For a permission question, answer is yes if ${u} agreed, no if ${u} declined. For a question Claude Code asked, answer is the reply of ${u}, in those words (it carries on with the work). ref names the question answered, and with it the machine; an answer to a question that is no longer asked is ignored.`,
       parameters: obj(
         {
           ref: { type: 'string', description: `The reference of the question this answers, as the status gave it, like "${config().defaultMachine}.kqfa".` },
-          answer: { type: 'string', description: `yes (only after ${u} named the action) or no for a permission question; otherwise the reply of ${u}.` },
+          answer: { type: 'string', description: `yes or no for a permission question; otherwise the reply of ${u}.` },
         },
         ['ref', 'answer'],
       ),
