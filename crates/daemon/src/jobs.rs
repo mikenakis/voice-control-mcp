@@ -395,6 +395,7 @@ pub fn system_prompt(job: &Job) -> String {
         format!("{uc} hears your replies read aloud and doesn't want to hear about jobs: never mention jobs, job names or job numbers in your replies."),
         format!("Your working folder is {place}. Use absolute paths under it for every file you create or change; don't guess paths from session or folder names."),
         git,
+        format!("Whenever you are about to work in a git repository (this one or any other), first run git status there; if it shows uncommitted changes that you did not make, report them to {u} before doing anything else: name them in a voice-control-progress note, and again in your final reply."),
         "Change files in the home folder only with the Write, Edit, MultiEdit or NotebookEdit tools, never with shell commands (sed -i, mv, cp, redirections): before such a tool changes a home file the home config repository doesn't track yet, Voice Control MCP commits that file so its original is saved, and it can't see shell commands.".to_string(),
         "Keep your final reply short and plain: it is read aloud.".to_string(),
         format!("If you need a decision or information from {u} before you can go on, end your reply with a last line that starts with \"QUESTION:\" followed by the question."),
