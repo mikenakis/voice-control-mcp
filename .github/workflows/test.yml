@@ -1,5 +1,6 @@
-# [Claude] Runs the tests on Linux and on Windows, because the daemon runs on both and the Windows parts (ConPTY through
-# [Claude] node-pty, named pipes, hooks in exec form) can't be tried on Linux.
+# [Claude] Runs the tests on Linux and on Windows, because the daemon runs on both and the Windows parts (ConPTY, named
+# [Claude] pipes, hooks in exec form, the tray application) can't be tried on Linux.
+# [Claude] Clippy runs with warnings as errors, because the build must not warn.
 name: test
 on:
   push:
@@ -13,16 +14,13 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 26
-      - run: npm ci
-      - run: npm run typecheck
-      - run: npm test
-      # [Claude] Build the tray application, which runs the daemon on Windows, so that a change that breaks it is seen.
-      - if: runner.os == 'Windows'
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: 10.0.x
-      - if: runner.os == 'Windows'
-        run: dotnet build -c Release tray
+      - run: rustup toolchain install stable --profile minimal --component clippy
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
+  mcp-server:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal --component clippy --target wasm32-unknown-unknown
+      - run: cargo test -p voice-control-mcp-server
+      - run: cargo clippy -p voice-control-mcp-server --target wasm32-unknown-unknown -- -D warnings

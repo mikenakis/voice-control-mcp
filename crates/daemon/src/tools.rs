@@ -1,0 +1,360 @@
+//! [Claude] The actions of the MCP tools (voice_control_shared::protocol), run on the machine against the job runner.
+//! [Claude] Every reply is a few short plain sentences, because voice Claude reads it aloud.
+//! [Claude] Replies speak only of the machine and its current work, never of jobs: the runner keeps only the current
+//! [Claude] job, so the machine alone says what is meant.
+
+use crate::errors::{Result, VoiceControlError};
+use crate::files::{relative, same_path};
+use crate::folders::resolve_folder;
+use crate::identity::identity;
+use crate::jobs::{JobRunner, latest_step, question_in};
+use crate::now_ms;
+use crate::store::{Job, ProgressStep, Status};
+use regex::Regex;
+use serde_json::{Map, Value};
+use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
+use voice_control_shared::js;
+use voice_control_shared::protocol::{ToolResult, WAIT_ACTION};
+
+/// [Claude] Returns a folder as the user hears it: "your home folder", a path under home starting with "~/", or the
+/// [Claude] full path.
+pub fn place(job: &Job, home: &Path) -> String {
+    let folder = PathBuf::from(job.add_dir.as_ref().unwrap_or(&job.cwd));
+    if same_path(&folder, home) {
+        return "your home folder".into();
+    }
+    match relative(home, &folder) {
+        Some(rel) if !rel.is_empty() => format!("~/{rel}"),
+        _ => folder.to_string_lossy().into_owned(),
+    }
+}
+
+/// [Claude] Returns the reference of the question the job is waiting on, like "orion.kqfa", which `answer` must quote,
+/// [Claude] or nothing when it waits on none.
+/// [Claude] The part before the dot names the machine, so that the MCP server routes the answer there.
+/// [Claude] The letters after it are derived from the session and the count of questions, so that each question gets
+/// [Claude] its own reference, and nothing in it sounds like the name or number of a job.
+pub fn question_ref(job: &Job) -> Option<String> {
+    if job.status != Status::Permission && job.status != Status::Question {
+        return None;
+    }
+    let digest = Sha256::digest(format!("{}:{}", job.session_id, job.asks.unwrap_or(0)).as_bytes());
+    let letters: String = digest.iter().take(4).map(|b| char::from(b'a' + b % 26)).collect();
+    Some(format!("{}.{letters}", identity().machine))
+}
+
+/// [Claude] Returns a length of time as voice Claude says it: "less than a minute", "3 minutes", "1 hour and 5
+/// [Claude] minutes".
+pub fn spoken_duration(ms: u64) -> String {
+    let minutes = ms / 60_000;
+    let count = |n: u64, unit: &str| format!("{n} {unit}{}", if n == 1 { "" } else { "s" });
+    if minutes < 1 {
+        return "less than a minute".into();
+    }
+    if minutes < 60 {
+        return count(minutes, "minute");
+    }
+    let (hours, rest) = (minutes / 60, minutes % 60);
+    if rest == 0 { count(hours, "hour") } else { format!("{} and {}", count(hours, "hour"), count(rest, "minute")) }
+}
+
+/// [Claude] "4", "step 4", 4 → 4; anything else → nothing.
+pub fn step_number(raw: Option<&Value>) -> Option<u64> {
+    static STEP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(?:step\s*)?(\d+)$").unwrap());
+    let text = js::text(raw);
+    STEP.captures(text.trim()).and_then(|c| c[1].parse().ok())
+}
+
+/// [Claude] Returns the steps of a working job that voice Claude has not heard yet: every note after step `after`, and
+/// [Claude] the latest automatic step if it is newer than those notes.
+/// [Claude] An automatic step older than the latest note is left out, because a later note already says more.
+/// [Claude] Without `after`, only the latest step.
+pub fn new_steps(job: &Job, after: Option<u64>) -> Vec<ProgressStep> {
+    let Some(after) = after else { return latest_step(job).into_iter().collect() };
+    let mut steps: Vec<ProgressStep> = job.notes.iter().flatten().filter(|s| s.n > after).cloned().collect();
+    let newest_note = steps.last().map_or(0, |s| s.n);
+    if let Some(auto) = job.auto_step.as_ref().filter(|a| a.n > after && a.n > newest_note) {
+        steps.push(auto.clone());
+    }
+    steps
+}
+
+/// [Claude] Returns a step as a spoken sentence: "reading jobs.ts" → "Reading jobs.ts."
+fn sentence(note: &str) -> String {
+    let bare = note.trim_end_matches(['.', '!', '?']);
+    format!("{}.", voice_control_shared::capital(bare))
+}
+
+/// [Claude] Returns the steps voice Claude has not heard, as spoken sentences, or an empty string.
+fn spoken_steps(job: &Job, after: Option<u64>) -> String {
+    let steps = new_steps(job, after);
+    if steps.is_empty() {
+        return String::new();
+    }
+    let label = if steps.len() == 1 { "Latest step" } else { "New steps" };
+    let sentences: Vec<String> = steps.iter().map(|s| sentence(&s.note)).collect();
+    format!(" {label}: {}", sentences.join(" "))
+}
+
+/// [Claude] Returns the name of the latest step, like "(Heard up to step 7.)", which voice Claude passes back as
+/// [Claude] `after`; empty while the job has no steps.
+fn heard_marker(job: &Job) -> String {
+    match job.last_step {
+        Some(n) if n > 0 => format!(" (Heard up to step {n}.)"),
+        _ => String::new(),
+    }
+}
+
+/// [Claude] Returns the steps of a working job that voice Claude has not heard (after step `after`), and how long ago
+/// [Claude] it last showed signs of life.
+pub fn activity(job: &Job, now: u64, after: Option<u64>) -> String {
+    let since = job.activity_at.unwrap_or(job.updated_at);
+    format!("{} Last activity {} ago.{}", spoken_steps(job, after), spoken_duration(now.saturating_sub(since)), heard_marker(job))
+}
+
+fn ref_of(job: &Job) -> String {
+    question_ref(job).unwrap_or_else(|| "undefined".into())
+}
+
+/// [Claude] Returns the current work of the machine, spoken; when working, only the steps after step `after` (default:
+/// [Claude] only the latest step).
+pub fn describe(job: &Job, now: u64, after: Option<u64>) -> String {
+    let subject = &identity().machine_subject;
+    match job.status {
+        Status::Working => format!("{subject} is working on: {}.{}", job.title, activity(job, now, after)),
+        Status::Permission => format!(
+            "{subject} is waiting for a yes or no. It wants to {}. (Ref {}.)",
+            job.permission.as_ref().map_or("do something", |p| p.summary.as_str()),
+            ref_of(job)
+        ),
+        Status::Question => {
+            // [Claude] Say the text above the question line too, because a job explains its question there (j89.3 and
+            // [Claude] j89.4 on 2026-11-23 reached the user as the bare question).
+            let reply = job.last_reply.as_deref().unwrap_or("").trim();
+            let Some(question) = question_in(reply) else {
+                return format!("{subject} asked: {reply} (Ref {}.)", ref_of(job));
+            };
+            let explanation = reply[..reply.rfind('\n').map_or(0, |i| i + 1)].trim();
+            let asked = format!("asked: {question} (Ref {}.)", ref_of(job));
+            if explanation.is_empty() {
+                format!("{subject} {asked}")
+            } else {
+                format!("{subject} wrote: {explanation}\n\nThen it {asked}")
+            }
+        }
+        Status::Done => format!("{subject} finished. {}", job.last_reply.as_deref().unwrap_or("")).trim().to_string(),
+        Status::Failed => format!("{subject} failed. {}", job.error.as_deref().unwrap_or("")).trim().to_string(),
+        Status::Stopped => format!("{subject} was stopped."),
+        Status::Held => format!(
+            "{subject} holds this until Voice Control MCP has restarted to apply an update. It starts by itself as soon as \
+             Voice Control MCP is back, in a few seconds."
+        ),
+    }
+}
+
+static YES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(yes|yeah|yep|yup|sure|ok(ay)?|allow|approve|go ahead|do it)\b").unwrap());
+static NO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(no|nope|nah|deny|don'?t|do not|stop|cancel)\b").unwrap());
+
+/// Wait while the job works, up to `seconds`; then the job as it is.
+/// [Claude] Progress steps do not end the wait, because a result that arrives in the background can cut voice Claude
+/// [Claude] off mid-sentence, so voice Claude hears steps only when the user asks for them.
+/// [Claude] The runner is locked only to look, so that other calls go on meanwhile.
+fn settle(runner: &Mutex<JobRunner>, id: &str, seconds: u64) -> Result<Job> {
+    let until = Instant::now() + Duration::from_secs(seconds);
+    loop {
+        let job = runner.lock().unwrap().get(id)?;
+        if job.status != Status::Working || Instant::now() >= until {
+            return Ok(job);
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
+/// [Claude] Returns how long each action may wait for the job (tests shorten it).
+pub type Waits = dyn Fn(&str) -> u64 + Sync;
+
+/// [Claude] Runs an action and returns what voice Claude hears; an error meant for the user is spoken, not thrown.
+pub fn run_tool(runner: &Mutex<JobRunner>, name: &str, args: &Map<String, Value>, waits: &Waits) -> ToolResult {
+    match run(runner, name, args, waits) {
+        Ok(result) => result,
+        Err(e) => ToolResult::error(e.message),
+    }
+}
+
+fn nothing_sent() -> String {
+    format!("Nothing has been sent to {} yet.", identity().machine_name)
+}
+
+fn current(runner: &Mutex<JobRunner>) -> Result<Job> {
+    runner.lock().unwrap().current().ok_or_else(|| VoiceControlError::new(nothing_sent()))
+}
+
+fn run(runner: &Mutex<JobRunner>, name: &str, args: &Map<String, Value>, waits: &Waits) -> Result<ToolResult> {
+    let me = identity();
+    let (machine_name, subject) = (&me.machine_name, &me.machine_subject);
+    match name {
+        "send_to_claude_code" => {
+            let message = js::text(args.get("message"));
+            let wait = waits(name);
+            let folder = args.get("folder").filter(|v| !js::text(Some(v)).is_empty()).map(|v| js::text(Some(v)));
+            let latest = runner.lock().unwrap().current();
+            // [Claude] Start new work in another folder than that of the current work, because Claude Code fixes the
+            // [Claude] folder of a session when it starts.
+            let fresh = match (&latest, &folder) {
+                _ if args.get("new_work") == Some(&Value::Bool(true)) => true,
+                (None, _) => true,
+                (Some(latest), Some(folder)) => {
+                    let home = runner.lock().unwrap().home().to_path_buf();
+                    resolve_folder(Some(folder), &home, false)?.to_string_lossy() != latest.folder
+                }
+                (Some(_), None) => false,
+            };
+            if let (false, Some(latest)) = (fresh, latest) {
+                let before = latest.last_step.unwrap_or(0);
+                let (sent, queued) = runner.lock().unwrap().send(&latest.id, &message)?;
+                let job = settle(runner, &sent.id, wait)?;
+                // [Claude] Say whether the message was queued, because a queued message is taken in only after the next
+                // [Claude] step of the current work, or after that work.
+                let how = if queued {
+                    format!(
+                        "Queued for {machine_name}, which was busy: it takes the message in after its current step, or once its current work is done."
+                    )
+                } else {
+                    format!("Sent to {machine_name}.")
+                };
+                let text = if job.status == Status::Working {
+                    format!("{how} It's working on it.{}{}", spoken_steps(&job, Some(before)), heard_marker(&job))
+                } else if queued {
+                    format!("{how} {}", describe(&job, now_ms(), None))
+                } else {
+                    describe(&job, now_ms(), None)
+                };
+                return Ok(ToolResult::ok(text));
+            }
+            let started = runner.lock().unwrap().start(&message, folder.as_deref(), false)?;
+            let job = settle(runner, &started.id, wait)?;
+            let home = runner.lock().unwrap().home().to_path_buf();
+            let text = if job.status == Status::Working {
+                format!(
+                    "Sent to {machine_name} as new work, in {}. It's working on it.{}{}",
+                    place(&job, &home),
+                    spoken_steps(&job, Some(0)),
+                    heard_marker(&job)
+                )
+            } else {
+                describe(&job, now_ms(), None)
+            };
+            Ok(ToolResult::ok(text))
+        }
+
+        WAIT_ACTION => {
+            let job = settle(runner, &current(runner)?.id, waits(name))?;
+            // [Claude] Leave the steps and the "(Heard up to step N.)" marker out of a wait that ran out, because voice
+            // [Claude] Claude starts the next wait without a word to the user, so the steps must still be new when asked
+            // [Claude] for.
+            if job.status == Status::Working {
+                return Ok(ToolResult::ok(format!(
+                    "Nothing yet: {machine_name} is still working. Call {WAIT_ACTION} again to keep waiting."
+                )));
+            }
+            Ok(ToolResult::ok(describe(&job, now_ms(), None)))
+        }
+
+        "get_status" => Ok(ToolResult::ok(describe(&current(runner)?, now_ms(), step_number(args.get("after"))))),
+
+        "anything_waiting" => {
+            let (notices, job) = {
+                let mut r = runner.lock().unwrap();
+                (r.take_notices().join(" "), r.current())
+            };
+            let text = match job {
+                None => format!("Nothing needs you. {}", nothing_sent()),
+                Some(job) if matches!(job.status, Status::Permission | Status::Question | Status::Failed) => {
+                    describe(&job, now_ms(), None)
+                }
+                Some(job) => format!("Nothing needs you right now. {}", describe(&job, now_ms(), None)),
+            };
+            Ok(ToolResult::ok(if notices.is_empty() { text } else { format!("{notices} {text}") }))
+        }
+
+        "answer" => {
+            // Idempotent, because the app may send the same call again: an answer names the question it
+            // answers, and one that doesn't match the job's current question is ignored.
+            let answer = js::text(args.get("answer")).trim().to_string();
+            if answer.is_empty() {
+                return Err(VoiceControlError::new("The answer is empty."));
+            }
+            let asked = js::without_whitespace(&js::text(args.get("ref"))).to_lowercase();
+            if asked.is_empty() {
+                return Err(VoiceControlError::new(format!(
+                    "Say which question this answers: its reference, like {}.abcd, as the status gave it.",
+                    me.machine
+                )));
+            }
+            let job = current(runner)?;
+            if question_ref(&job).as_deref() != Some(asked.as_str()) {
+                return Ok(ToolResult::ok(format!(
+                    "Ignored: that question is already answered or no longer asked. {}",
+                    describe(&job, now_ms(), None)
+                )));
+            }
+            let before = job.last_step.unwrap_or(0);
+            if job.status == Status::Permission {
+                let yes = if YES.is_match(&answer) {
+                    true
+                } else if NO.is_match(&answer) {
+                    false
+                } else {
+                    let summary = job.permission.as_ref().map_or("undefined", |p| p.summary.as_str());
+                    return Ok(ToolResult::error(format!(
+                        "{subject} needs a plain yes or no. It wants to {summary}. (Ref {asked}.)"
+                    )));
+                };
+                runner.lock().unwrap().answer(yes, Some(&job.id))?;
+                let after = settle(runner, &job.id, waits(name))?;
+                let decision = if yes { "yes" } else { "no" };
+                let told = format!("Told {machine_name} {decision}.");
+                let text = if after.status == Status::Working {
+                    let next = if yes { "It's carrying on." } else { "It won't do that." };
+                    format!("{told} {next}{}{}", spoken_steps(&after, Some(before)), heard_marker(&after))
+                } else {
+                    format!("{told} {}", describe(&after, now_ms(), None))
+                };
+                return Ok(ToolResult::ok(text));
+            }
+            runner.lock().unwrap().send(&job.id, &answer)?;
+            let after = settle(runner, &job.id, waits(name))?;
+            let text = if after.status == Status::Working {
+                format!("Sent your answer to {machine_name}. It's working on it.{}{}", spoken_steps(&after, Some(before)), heard_marker(&after))
+            } else {
+                describe(&after, now_ms(), None)
+            };
+            Ok(ToolResult::ok(text))
+        }
+
+        "stop" => {
+            // Idempotent like answer, because the app may send the same call again.
+            let mut r = runner.lock().unwrap();
+            let job = r.current();
+            if job.as_ref().is_some_and(|j| j.status == Status::Stopped) {
+                return Ok(ToolResult::ok(format!("{subject} is already stopped.")));
+            }
+            let Some(job) = job.filter(|j| matches!(j.status, Status::Working | Status::Permission | Status::Held)) else {
+                return Ok(ToolResult::ok(format!("{subject} isn't working on anything, so there is nothing to stop.")));
+            };
+            r.stop(Some(&job.id))?;
+            Ok(ToolResult::ok(format!(
+                "Stopped {machine_name}. It can take new work now, or carry on with this work when you send it more."
+            )))
+        }
+
+        _ => Ok(ToolResult::error(format!("Unknown action {name}."))),
+    }
+}
+
+#[cfg(test)]
+#[path = "tools_tests.rs"]
+mod tests;

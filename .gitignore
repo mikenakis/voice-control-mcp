@@ -10,3 +10,5 @@ mcp-server/.wrangler/
 tray/bin/
 tray/obj/
 
+# [Claude] What cargo builds.
+/target/
