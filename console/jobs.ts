@@ -11,7 +11,7 @@ import { randomUUID } from 'node:crypto';
 import { BridgeError } from './errors.ts';
 import { prepareWorkplace, realPath, resolveFolder } from './folders.ts';
 import { START_TIMEOUT_MS, type HookCommand, type HookEvent, type PermissionRules, type SessionFactory, type SessionHandle } from './session.ts';
-import { MACHINE_NAME, MACHINE_SUBJECT } from './machine.ts';
+import { MACHINE, MACHINE_NAME, MACHINE_SUBJECT } from './machine.ts';
 import { capital, config, user } from '../shared/config.ts';
 import type { Job, ProgressStep, Store } from './store.ts';
 
@@ -651,6 +651,7 @@ export class JobRunner {
         permissions: this.o.permissions?.(),
         appendSystemPrompt: systemPrompt(job),
         remoteControl: config().remoteControl,
+        skipPermissions: config().machines[MACHINE]?.skipPermissions ?? false,
       },
       {
         onEvent: (e) => {

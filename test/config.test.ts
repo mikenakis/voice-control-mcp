@@ -14,6 +14,10 @@ test('no configuration gives one machine and names nobody', () => {
   assert.deepEqual(c.extraAllow, []);
   assert.equal(c.remoteControl, false);
   assert.equal(parseConfig('{"remoteControl": true}', 'x').remoteControl, true);
+  assert.equal(c.machines.box.skipPermissions, undefined);
+  const skipping = parseConfig('{"machines": {"a": {"name": "a", "prefix": "a", "skipPermissions": true}, "b": {"name": "b", "prefix": "b", "skipPermissions": false}}}', 'x');
+  assert.equal(skipping.machines.a.skipPermissions, true);
+  assert.equal(skipping.machines.b.skipPermissions, undefined);
 });
 
 test('a wrong configuration is refused, naming its file and what is wrong', () => {
@@ -27,6 +31,7 @@ test('a wrong configuration is refused, naming its file and what is wrong', () =
   refused('{"defaultMachine": "b", "machines": {"a": {"name": "a", "prefix": "a"}}}', /"defaultMachine"/);
   refused('{"extraAllow": [1]}', /"extraAllow"/);
   refused('{"remoteControl": "yes"}', /"remoteControl"/);
+  refused('{"machines": {"a": {"name": "a", "prefix": "a", "skipPermissions": "yes"}}}', /"skipPermissions"/);
 });
 
 test('the instructions and the title of the server come from the configuration', () => {

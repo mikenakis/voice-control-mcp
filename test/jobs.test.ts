@@ -407,6 +407,12 @@ test('claudeArgs: explicit permission mode, remote control, hooks, new vs resume
   const a = claudeArgs({ ...base, resume: false }, 'linux');
   assert.deepEqual(a.slice(0, 4), ['--name', 'j1: x', '--permission-mode', 'auto']);
   assert.deepEqual(claudeArgs({ ...base, resume: false, remoteControl: true }, 'linux').slice(0, 2), ['--remote-control', 'j1: x']);
+  const skipping = claudeArgs({ ...base, resume: false, skipPermissions: true }, 'linux');
+  assert.deepEqual(skipping.slice(0, 3), ['--name', 'j1: x', '--dangerously-skip-permissions']);
+  assert.ok(!skipping.includes('--permission-mode'));
+  // [Claude] The warning of --dangerously-skip-permissions would wait for an answer in the terminal.
+  assert.equal(JSON.parse(skipping[skipping.indexOf('--settings') + 1]).skipDangerousModePermissionPrompt, true);
+  assert.equal(JSON.parse(a[a.indexOf('--settings') + 1]).skipDangerousModePermissionPrompt, undefined);
   assert.deepEqual(a.slice(-4), ['--session-id', 'abc', '--', 'do it']);
   const settings = JSON.parse(a[a.indexOf('--settings') + 1]);
   assert.equal(settings.hooks.PermissionRequest[0].hooks[0].command, 'hook');

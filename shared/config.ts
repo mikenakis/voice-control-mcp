@@ -22,6 +22,11 @@ export interface MachineConfig {
    * [Claude] the bridge there".
    */
   description?: string;
+  /**
+   * [Claude] Whether the jobs of the machine run Claude Code with --dangerously-skip-permissions, so that nothing in
+   * [Claude] them waits for a permission question; the deny rules still hold.
+   */
+  skipPermissions?: boolean;
 }
 
 export interface BridgeConfig {
@@ -95,7 +100,13 @@ export function parseConfig(text: string | undefined, source: string): BridgeCon
     if (typeof m?.name !== 'string' || !m.name.trim() || m.name.length > 40) fail(`needs a "name" of at most 40 characters for the machine "${key}".`);
     if (typeof m.prefix !== 'string' || !/^[a-z]$/.test(m.prefix)) fail(`needs a "prefix" of one lowercase letter for the machine "${key}".`);
     if (m.description !== undefined && typeof m.description !== 'string') fail(`needs "description" as a text for the machine "${key}".`);
-    machines[key] = { name: m.name!.trim(), prefix: m.prefix!, ...(m.description?.trim() ? { description: m.description.trim() } : {}) };
+    if (m.skipPermissions !== undefined && typeof m.skipPermissions !== 'boolean') fail(`needs "skipPermissions" as true or false for the machine "${key}".`);
+    machines[key] = {
+      name: m.name!.trim(),
+      prefix: m.prefix!,
+      ...(m.description?.trim() ? { description: m.description.trim() } : {}),
+      ...(m.skipPermissions ? { skipPermissions: true } : {}),
+    };
   }
   const keys = Object.keys(machines);
   if (!keys.length) fail('names no machine.');

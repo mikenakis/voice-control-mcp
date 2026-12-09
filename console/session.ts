@@ -14,6 +14,8 @@
 // [Claude]   Jobs run in auto mode; ask rules still reach the PermissionRequest hook there (checked 2026-11-15).
 // [Claude]   deploy/job-permissions.json has no ask rules, so the hook sees only questions that
 // [Claude]   Claude Code raises on its own.
+// [Claude]   On a machine with `skipPermissions` in the configuration, jobs run with --dangerously-skip-permissions
+// [Claude]   instead of --permission-mode.
 // [Claude] - On Windows, the pseudo-terminal is ConPTY through node-pty, because pty.py uses Python modules
 // [Claude]   that exist only on Unix; the hooks run as programs with arguments (exec form), without a shell.
 
@@ -86,6 +88,7 @@ export interface SessionOptions {
   permissions?: PermissionRules; // allow / ask / deny rules for the job (deploy/job-permissions.json)
   appendSystemPrompt: string;
   permissionMode?: string;
+  skipPermissions?: boolean; // [Claude] run with --dangerously-skip-permissions instead of --permission-mode
 }
 
 export interface SessionCallbacks {
@@ -158,6 +161,9 @@ export function claudeSettings(o: SessionOptions, platform = process.platform): 
     // [Claude] Give the extra folder through the settings, because since Claude Code 2.1.326 --add-dir asks in the
     // [Claude] terminal whether to trust the folder, and for the home folder the answer holds for one session only.
     ...(o.permissions || o.addDir ? { permissions: { ...o.permissions, ...(o.addDir ? { additionalDirectories: [o.addDir] } : {}) } } : {}),
+    // [Claude] Skip the warning that --dangerously-skip-permissions shows at start, because the warning waits for an
+    // [Claude] answer in the terminal, which nobody gives, so the job would never start (checked with 2.1.340).
+    ...(o.skipPermissions ? { skipDangerousModePermissionPrompt: true } : {}),
   };
 }
 
@@ -168,7 +174,7 @@ export function claudeSettings(o: SessionOptions, platform = process.platform): 
 export function claudeArgs(o: SessionOptions, platform = process.platform, settingsFile?: string): string[] {
   const args = [
     o.remoteControl ? '--remote-control' : '--name', o.name,
-    '--permission-mode', o.permissionMode ?? 'auto',
+    ...(o.skipPermissions ? ['--dangerously-skip-permissions'] : ['--permission-mode', o.permissionMode ?? 'auto']),
     '--settings', settingsFile ?? JSON.stringify(claudeSettings(o, platform)),
     '--append-system-prompt', o.appendSystemPrompt,
   ];

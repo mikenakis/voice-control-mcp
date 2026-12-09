@@ -66,6 +66,11 @@ another file); `test/bridge-config.json` is a sample:
     each machine.
   - `description` (optional): what voice Claude is told about the machine, such as what it is and when it is
     connected.
+  - `skipPermissions` (optional, true or false): makes the jobs of the machine run Claude Code with
+    `--dangerously-skip-permissions` instead of auto mode, so that no tool call waits for a permission question or
+    is refused by the auto-mode classifier; the deny rules still hold, and so do the hooks. The bridge also passes
+    `skipDangerousModePermissionPrompt` in the settings of the job, because otherwise Claude Code shows a warning at
+    start that waits for an answer in the terminal. Default: false.
 - `defaultMachine` is the machine that gets new work when you don't name one. It is also the default of
   `BRIDGE_MACHINE`. It must be one of the keys of `machines`. Default: the first machine.
 - `serverSubject` is what the instructions of the connector say that it gives access to. Default: "Claude Code on
@@ -251,7 +256,8 @@ the configuration.
   searches, Artifacts, and the Google, Claude Docs, Cloudflare browser and Claude Bridge connectors.
 - Jobs run in auto mode (`console/session.ts`), so the auto mode classifier can still block an action it
   judges dangerous; it blocks rather than asks. The PermissionRequest hook stays in place for any question
-  Claude Code raises on its own. git is the undo.
+  Claude Code raises on its own. git is the undo. On a machine with `skipPermissions` in the configuration, jobs
+  run with `--dangerously-skip-permissions` instead, so the classifier blocks nothing there.
 
 **Confirming by voice** (in voice Claude's instructions, `shared/protocol.ts`): for each permission
 question voice Claude says what is about to happen in as few words as possible, at most eight, naming
