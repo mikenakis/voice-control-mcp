@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { consentPage, isAllowed, parseIds, redirectHostAllowed, refusedPage } from '../cloud/auth.ts';
+import { consentPage, isAllowed, parseIds, redirectHostAllowed, refusedPage } from '../mcp-server/auth.ts';
 
 test('allowlist: numeric GitHub ids only', () => {
   assert.deepEqual([...parseIds(' 123, 456 789,abc,-5,0 ')], [123, 456, 789]);

@@ -1,17 +1,18 @@
-// The cloud part: a Cloudflare Worker with one Durable Object, the relay.
+// [Claude] The MCP server on Cloudflare: a Cloudflare Worker with one Durable Object, Relay.
 //   POST /mcp        MCP endpoint for voice Claude (the custom connector); OAuth 2.1 bearer tokens only
 //   GET  /authorize  consent page, then GitHub sign-in; /callback finishes it (only allowed GitHub ids)
 //   /token, /register, /.well-known/*   OAuth endpoints, served by @cloudflare/workers-oauth-provider
 // [Claude]   GET  /agent      WebSocket from the daemon of a machine (Authorization: Bearer <the agent token>, and the
 // [Claude]                    headers that describe the machine)
 // [Claude]   GET  /health     "ok", plus whether each machine is connected
-// [Claude] The relay holds one WebSocket per machine and forwards each tool call to the machine it is for.
+// [Claude] The Durable Object Relay holds one WebSocket per machine and forwards each tool call to the machine it is
+// [Claude] for.
 // Relay and timeouts borrowed from GoldenGuts/voice-bridge-claude-code-oss (MIT), bridge/worker/index.ts.
 
 import { DurableObject } from 'cloudflare:workers';
 import { AuthorizationError, CimdFetchError, OAuthProvider, authorizationErrorRedirect, type OAuthHelpers } from '@cloudflare/workers-oauth-provider';
 import { capital, config, defaultMachineName, parseConfig, useConfig, user } from '../shared/config.ts';
-import { type AgentToRelay, type RelayToAgent, type Machine, MAX_WAIT_SECONDS, RESTART_CLOSE_CODE, RESTART_HOLD_SECONDS, type ToolResult, toolWaitSeconds } from '../shared/protocol.ts';
+import { type AgentToServer, type ServerToAgent, type Machine, MAX_WAIT_SECONDS, RESTART_CLOSE_CODE, RESTART_HOLD_SECONDS, type ToolResult, toolWaitSeconds } from '../shared/protocol.ts';
 import { agentOf, joinWaiting, type KnownMachine, routeOf } from './routing.ts';
 import { consentPage, isAllowed, messagePage, redirectHostAllowed, refusedPage } from './auth.ts';
 import { handleMcpHttp, json, sameSecret } from './mcp.ts';
@@ -26,7 +27,7 @@ interface Env {
   GITHUB_CLIENT_SECRET: string;
   ALLOWED_GITHUB_IDS: string; // "123,456": numeric GitHub user ids
   ALLOWED_REDIRECT_HOSTS?: string; // default claude.ai,claude.com
-  /** [Claude] The configuration of the owner (shared/config.ts) as JSON, set by `npm run deploy:cloud`. */
+  /** [Claude] The configuration of the owner (shared/config.ts) as JSON, set by `npm run deploy:mcp-server`. */
   VOICE_CONTROL_CONFIG?: string;
 }
 
@@ -65,7 +66,7 @@ const RELAY_RESTARTING: ToolResult = {
   isError: true,
 };
 
-// [Claude] The Durable Object keeps the name 'hub' that it had when the relay was called the hub, because a new name
+// [Claude] The Durable Object keeps the name 'hub' that it had when the class Relay was called Hub, because a new name
 // [Claude] would get a new object, without the machines and the last machine kept in the storage of the old one.
 const relayOf = (env: Env) => env.RELAY.get(env.RELAY.idFromName('hub'));
 const html = (body: string, status = 200, headers = new Headers()) => {
@@ -87,7 +88,7 @@ const mcpApi = {
       const late = new Promise<ToolResult>((resolve) =>
         setTimeout(() => resolve({ text: "Claude Code didn't answer in time. Ask for the status before trying again.", isError: true }), HARD_TIMEOUT_MS),
       );
-      // [Claude] Answer every exception from the relay as a restart of the relay.
+      // [Claude] Answer every exception from the Durable Object Relay as a restart of Relay.
       // [Claude] callTool returns a timeout and an offline machine as results, so an exception comes only from the
       // [Claude] Durable Object itself.
       const r = await Promise.race([relay.callTool(name, args), late]).catch((e: unknown) => {
@@ -243,8 +244,8 @@ type SeenMachine = KnownMachine & { lastSeen: number; restartingAt?: number };
 
 /**
  * [Claude] Is the storage key of the machines that have connected, by machine.
- * [Claude] The relay learns the machines from the connections of their daemons, so this record is its only list of
- * [Claude] them.
+ * [Claude] The Durable Object Relay learns the machines from the connections of their daemons, so this record is its
+ * [Claude] only list of them.
  */
 const MACHINES_KEY = 'machines';
 
@@ -362,7 +363,7 @@ export class Relay extends DurableObject<Env> {
       }, timeoutMs);
     });
     try {
-      ws.send(JSON.stringify({ type: 'call', id, tool: name, args } satisfies RelayToAgent));
+      ws.send(JSON.stringify({ type: 'call', id, tool: name, args } satisfies ServerToAgent));
     } catch {
       this.pending.delete(id);
       return this.offline(machine);
@@ -381,9 +382,9 @@ export class Relay extends DurableObject<Env> {
   }
 
   async webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer): Promise<void> {
-    let msg: AgentToRelay;
+    let msg: AgentToServer;
     try {
-      msg = JSON.parse(typeof raw === 'string' ? raw : new TextDecoder().decode(raw)) as AgentToRelay;
+      msg = JSON.parse(typeof raw === 'string' ? raw : new TextDecoder().decode(raw)) as AgentToServer;
     } catch {
       return;
     }

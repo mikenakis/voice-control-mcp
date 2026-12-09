@@ -13,7 +13,7 @@ Wants=network-online.target
 Type=simple
 WorkingDirectory=%h/projects/voice-control-mcp
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
-ExecStart=/usr/bin/node %h/projects/voice-control-mcp/console/cli.ts daemon
+ExecStart=/usr/bin/node %h/projects/voice-control-mcp/daemon/cli.ts daemon
 # The daemon closes job sessions on SIGTERM (/exit, then SIGTERM after 5 s).
 KillSignal=SIGTERM
 TimeoutStopSec=20

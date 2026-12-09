@@ -1,7 +1,7 @@
 // The Voice Control MCP daemon: owns the jobs and serves a small JSON API on a Unix socket (owner-only).
 // [Claude] On Windows the socket is a named pipe, because Node on Windows takes the path of a socket as the name of a
 // [Claude] named pipe.
-// The command-line client uses it now; the connection to the cloud part (build step 3) will too.
+// The command-line client uses it now; the connection to the MCP server (build step 3) will too.
 //
 //   GET  /jobs                      list           POST /jobs {message, folder?, outsideHome?}  start
 //   GET  /jobs/:id                  one job        POST /jobs/:id/messages {message}            continue
@@ -21,7 +21,7 @@ import { JobRunner } from './jobs.ts';
 import { JOB_PREFIX, MACHINE, MACHINE_NAME } from './machine.ts';
 import { defaultMachineName } from '../shared/config.ts';
 import { type Notifier, ntfyNotifier, readTopic } from './notify.ts';
-import { Relay } from './relay.ts';
+import { ServerLink } from './server-link.ts';
 import { RESTART_CLOSE_CODE } from '../shared/protocol.ts';
 import { runTool } from './tools.ts';
 import { checkVersion, claudeVersion } from './version.ts';
@@ -50,7 +50,7 @@ export function socketPath(stateDir: string, platform = process.platform): strin
 }
 
 /**
- * [Claude] Returns the secret the daemon shows the cloud relay (AGENT_TOKEN there), which is the same on every machine.
+ * [Claude] Returns the secret the daemon shows the MCP server (AGENT_TOKEN there), which is the same on every machine.
  * [Claude] With `create`, a missing one is made, owner-only; that is done on one machine, and the others get the token
  * [Claude] with `setAgentToken`.
  */
@@ -179,7 +179,7 @@ export async function startDaemon(
     factory?: SessionFactory;
     home?: string;
     log?: (m: string) => void;
-    relayUrl?: string;
+    serverUrl?: string;
     warm?: boolean;
     claudeVersion?: () => string | undefined;
     permissions?: () => { allow: string[]; ask: string[]; deny: string[] };
@@ -322,13 +322,13 @@ export async function startDaemon(
   const versionTimer = setInterval(checkClaude, 3600_000);
   versionTimer.unref();
 
-  // The link to the cloud relay (build step 3), when a relay URL is given.
-  let relay: Relay | undefined;
-  if (opts.relayUrl) {
+  // [Claude] Open the link to the MCP server (build step 3), when a server URL is given.
+  let serverLink: ServerLink | undefined;
+  if (opts.serverUrl) {
     const token = agentToken(p);
     if (!token) throw new VoiceControlError('No agent token yet: run voice-control-mcp token set, and paste the agent token from where you keep it.');
-    relay = new Relay({ url: opts.relayUrl, token, runTool: (name, args) => runTool(runner, name, args), log });
-    relay.start();
+    serverLink = new ServerLink({ url: opts.serverUrl, token, runTool: (name, args) => runTool(runner, name, args), log });
+    serverLink.start();
   }
 
   // [Claude] Log the configuration only once the start has succeeded, so that a daemon that the tray application on
@@ -338,17 +338,17 @@ export async function startDaemon(
   log(`configuration: ${fs.existsSync(file) ? file : `none (no ${file}), so the defaults`}`);
   log(`this machine: ${MACHINE} (${MACHINE_NAME})`);
   log(`default machine: ${CONFIG.defaultMachine} (${defaultMachineName()})`);
-  log(`relay: ${opts.relayUrl ?? 'none, so the daemon serves only this terminal'}`);
+  log(`MCP server: ${opts.serverUrl ?? 'none, so the daemon serves only this terminal'}`);
   log(notify ? 'push notifications on (ntfy)' : 'push notifications off: no ntfy topic (voice-control-mcp ntfy creates one)');
   log(`Voice Control MCP daemon listening on ${p.socket}`);
 
   return {
     runner,
-    relay,
-    /** [Claude] Ends the daemon; `restarting` tells the relay to hold the calls for this machine until it is back. */
+    serverLink,
+    /** [Claude] Ends the daemon; `restarting` tells the MCP server to hold the calls for this machine until it is back. */
     close: async (restarting = false) => {
       clearInterval(versionTimer);
-      await (restarting ? relay?.stop(RESTART_CLOSE_CODE, 'restarting') : relay?.stop());
+      await (restarting ? serverLink?.stop(RESTART_CLOSE_CODE, 'restarting') : serverLink?.stop());
       runner.shutdown();
       await new Promise<void>((resolve) => {
         server.close(() => resolve());

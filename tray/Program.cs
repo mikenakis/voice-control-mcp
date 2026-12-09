@@ -47,18 +47,18 @@ static class Program
 
 	/// <summary>
 	/// [Claude] Returns the folder of the voice-control-mcp repository, the first folder above the executable that
-	/// [Claude] holds <c>console\cli.ts</c>, because the application is built and run inside the repository.
+	/// [Claude] holds <c>daemon\cli.ts</c>, because the application is built and run inside the repository.
 	/// </summary>
 	static string RepositoryFolder( string executableFolder )
 	{
 		for( DirectoryInfo? folder = new( executableFolder ); folder != null; folder = folder.Parent )
-			if( File.Exists( Path.Combine( folder.FullName, "console", "cli.ts" ) ) )
+			if( File.Exists( Path.Combine( folder.FullName, "daemon", "cli.ts" ) ) )
 				return folder.FullName;
-		throw new InvalidOperationException( $"No folder above {executableFolder} holds console\\cli.ts." );
+		throw new InvalidOperationException( $"No folder above {executableFolder} holds daemon\\cli.ts." );
 	}
 
 	/// <summary>
-	/// [Claude] Returns the state folder of Voice Control MCP, like <c>defaultStateDir</c> in <c>console/config.ts</c>.
+	/// [Claude] Returns the state folder of Voice Control MCP, like <c>defaultStateDir</c> in <c>daemon/config.ts</c>.
 	/// </summary>
 	static string StateFolder()
 	{

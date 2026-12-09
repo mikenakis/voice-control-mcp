@@ -1,14 +1,14 @@
 // [Claude] The settings of one owner of Voice Control MCP: who the owner is, which machines run a daemon, and on which
-// [Claude] domain the relay runs.
+// [Claude] domain the MCP server runs.
 // [Claude] They are kept out of the repository, in the file config.json of the state folder (~/.voice-control-mcp), so
 // [Claude] that the repository names nobody; the same file goes to every machine.
-// [Claude] The daemons read the file when they start (console/config.ts); the Worker gets its content when it is
-// [Claude] deployed (console/deploy-worker.ts), as the variable VOICE_CONTROL_CONFIG.
+// [Claude] The daemons read the file when they start (daemon/config.ts); the Worker gets its content when it is
+// [Claude] deployed (daemon/deploy-worker.ts), as the variable VOICE_CONTROL_CONFIG.
 // [Claude] Pure TypeScript, no imports: the Worker and Node both load it.
 
 /**
  * [Claude] Names a machine that runs a Voice Control MCP daemon: a lowercase word, like "desktop" or "laptop".
- * [Claude] The relay has no list of machines: it learns each one from the headers its daemon connects with.
+ * [Claude] The MCP server has no list of machines: it learns each one from the headers its daemon connects with.
  */
 export type Machine = string;
 
@@ -32,7 +32,7 @@ export interface MachineConfig {
 
 export interface VoiceControlConfig {
   /**
-   * [Claude] The domain of the cloud relay, such as `voice-control-mcp.example.com`.
+   * [Claude] The domain of the MCP server on Cloudflare, such as `voice-control-mcp.example.com`.
    * [Claude] The deploy script serves the Worker on it, and the daemons connect to `wss://<domain>/agent`; without it,
    * [Claude] nothing can be deployed and the daemons serve only their own terminal.
    */

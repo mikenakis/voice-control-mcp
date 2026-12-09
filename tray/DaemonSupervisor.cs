@@ -29,14 +29,15 @@ sealed record DaemonStatus( DaemonState State, string Text );
 /// </summary>
 sealed class DaemonSupervisor
 {
-	// [Claude] RESTART_EXIT_CODE in console/daemon.ts, with which the daemon exits for `voice-control-mcp restart`.
+	// [Claude] RESTART_EXIT_CODE in daemon/daemon.ts, with which the daemon exits for `voice-control-mcp restart`.
 	const int restartExitCode = 75;
 	// [Claude] An attempt to start the daemon costs about 0.15 s, so the attempts can be frequent.
 	static readonly TimeSpan minimumRetryDelay = TimeSpan.FromSeconds( 1 );
 	static readonly TimeSpan maximumRetryDelay = TimeSpan.FromSeconds( 10 );
 	// [Claude] A daemon that ran this long before it crashed was working, so the next crash starts the delays over.
 	static readonly TimeSpan stableRunDuration = TimeSpan.FromMinutes( 1 );
-	// [Claude] The daemon stops its jobs and closes its connection to the relay before it exits, which takes seconds.
+	// [Claude] The daemon stops its jobs and closes its connection to the MCP server before it exits, which takes
+	// [Claude] seconds.
 	static readonly TimeSpan stopTimeout = TimeSpan.FromSeconds( 20 );
 
 	readonly string repositoryFolder;
@@ -92,7 +93,7 @@ sealed class DaemonSupervisor
 	{
 		Task.Run( () =>
 		{
-			(int exitCode, string output) = RunTool( "node", Path.Combine( "console", "cli.ts" ), "restart" );
+			(int exitCode, string output) = RunTool( "node", Path.Combine( "daemon", "cli.ts" ), "restart" );
 			logFile.Append( $"tray: Restart: {output.Trim()}{(exitCode == 0 ? "" : $" (exit code {exitCode})")}" );
 		} );
 	}
@@ -169,7 +170,7 @@ sealed class DaemonSupervisor
 
 	int RunDaemon()
 	{
-		ProcessStartInfo startInfo = NewStartInfo( "node", Path.Combine( "console", "cli.ts" ), "daemon", "--stop-on-stdin-close" );
+		ProcessStartInfo startInfo = NewStartInfo( "node", Path.Combine( "daemon", "cli.ts" ), "daemon", "--stop-on-stdin-close" );
 		startInfo.RedirectStandardInput = true;
 		Process process;
 		try
@@ -188,14 +189,14 @@ sealed class DaemonSupervisor
 			if( Quitting )
 				process.StandardInput.Close();
 		}
-		statusChanged( new DaemonStatus( DaemonState.Running, "running, not connected to the relay" ) );
-		// [Claude] Follow the connection to the relay from the log lines of the daemon (console/relay.ts); the daemon
-		// [Claude] writes them to the log file itself, so they aren't written again.
+		statusChanged( new DaemonStatus( DaemonState.Running, "running, not connected to the MCP server" ) );
+		// [Claude] Follow the connection to the MCP server from the log lines of the daemon (daemon/server-link.ts);
+		// [Claude] the daemon writes them to the log file itself, so they aren't written again.
 		process.OutputDataReceived += ( _, e ) =>
 		{
 			if( e.Data == null )
 				return;
-			// [Claude] Take the last line of a successful start (startDaemon in console/daemon.ts) as the end of a row
+			// [Claude] Take the last line of a successful start (startDaemon in daemon/daemon.ts) as the end of a row
 			// [Claude] of failed starts.
 			if( e.Data.Contains( " Voice Control MCP daemon listening on ", StringComparison.Ordinal ) )
 			{
@@ -206,10 +207,10 @@ sealed class DaemonSupervisor
 					failureCount = 0;
 				}
 			}
-			else if( e.Data.Contains( " relay connected to ", StringComparison.Ordinal ) )
-				statusChanged( new DaemonStatus( DaemonState.Connected, "connected to the relay" ) );
-			else if( e.Data.Contains( " relay closed", StringComparison.Ordinal ) || e.Data.Contains( " relay connection error", StringComparison.Ordinal ) || e.Data.Contains( " relay can't connect", StringComparison.Ordinal ) || e.Data.Contains( " relay: no pong", StringComparison.Ordinal ) )
-				statusChanged( new DaemonStatus( DaemonState.Running, "running, not connected to the relay" ) );
+			else if( e.Data.Contains( " server link connected to ", StringComparison.Ordinal ) )
+				statusChanged( new DaemonStatus( DaemonState.Connected, "connected to the MCP server" ) );
+			else if( e.Data.Contains( " server link closed", StringComparison.Ordinal ) || e.Data.Contains( " server link connection error", StringComparison.Ordinal ) || e.Data.Contains( " server link can't connect", StringComparison.Ordinal ) || e.Data.Contains( " server link: no pong", StringComparison.Ordinal ) )
+				statusChanged( new DaemonStatus( DaemonState.Running, "running, not connected to the MCP server" ) );
 		};
 		// [Claude] Write what the daemon prints to its standard error to the log file, because that is where a crash,
 		// [Claude] or the reason why the daemon can't start, appears; but not for a start that follows a failed one,

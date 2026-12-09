@@ -3,8 +3,8 @@ spike/out/
 spike/long/
 spike/sandbox/
 .claude/settings.local.json
-cloud/.dev.vars
-cloud/.wrangler/
+mcp-server/.dev.vars
+mcp-server/.wrangler/
 .wrangler/
 .vs/
 tray/bin/

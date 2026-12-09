@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { test } from 'node:test';
-import { dispatch, handleMcpHttp, handleRpc, sameSecret } from '../cloud/mcp.ts';
-import { JobRunner } from '../console/jobs.ts';
-import { Store } from '../console/store.ts';
-import { describe, newSteps, questionRef, runTool, spokenDuration, stepNumber } from '../console/tools.ts';
+import { dispatch, handleMcpHttp, handleRpc, sameSecret } from '../mcp-server/mcp.ts';
+import { JobRunner } from '../daemon/jobs.ts';
+import { Store } from '../daemon/store.ts';
+import { describe, newSteps, questionRef, runTool, spokenDuration, stepNumber } from '../daemon/tools.ts';
 import { actions, TOOLS } from '../shared/protocol.ts';
 import { fakeFactory, tempDir } from './helpers.ts';
 
@@ -284,7 +284,7 @@ test('a notice (e.g. Claude Code was updated) is told once, at the next anything
 });
 
 test('checkVersion: first run records, a change gives a notice, the same version gives none', async () => {
-  const { checkVersion } = await import('../console/version.ts');
+  const { checkVersion } = await import('../daemon/version.ts');
   const file = path.join(tempDir(), 'claude-version');
   assert.equal(checkVersion(file, '2.1.325'), undefined);
   assert.equal(checkVersion(file, '2.1.325'), undefined);

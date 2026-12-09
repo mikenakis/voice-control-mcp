@@ -26,7 +26,7 @@ export function where(job: Job, home: string): string {
 /**
  * [Claude] Returns the reference of the question the job is waiting on, like "orion.kqfa", which `answer` must quote,
  * [Claude] or undefined when it waits on none.
- * [Claude] The part before the dot names the machine, so that the relay routes the answer there.
+ * [Claude] The part before the dot names the machine, so that the MCP server routes the answer there.
  * [Claude] The letters after it are derived from the session and the count of questions, so that each question gets
  * [Claude] its own reference, and nothing in it sounds like the name or number of a job.
  */

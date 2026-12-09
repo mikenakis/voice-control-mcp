@@ -9,8 +9,8 @@ using System.Windows.Forms;
 
 /// <summary>
 /// [Claude] Makes the icons of the notification area from the program icon (`VoiceMcp.ico`, embedded in the program),
-/// [Claude] with its bubble recolored green while the daemon is connected to the relay, amber while it runs but is not
-/// [Claude] connected, and gray while it doesn't run; the white of the icon stays white.
+/// [Claude] with its bubble recolored green while the daemon is connected to the MCP server, amber while it runs but is
+/// [Claude] not connected, and gray while it doesn't run; the white of the icon stays white.
 /// [Claude] The whole bubble changes color, because a small mark in a 16-pixel icon is hard to see.
 /// </summary>
 sealed class StatusIconSet : IDisposable

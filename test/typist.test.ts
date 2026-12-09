@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CLEAR_INPUT, DELIVERY_TIMEOUT_MS, Typist } from '../console/typist.ts';
+import { CLEAR_INPUT, DELIVERY_TIMEOUT_MS, Typist } from '../daemon/typist.ts';
 
 function setup() {
   let clock = 0;

@@ -3,11 +3,11 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { guardHomeEdit, homePathsIn, MAX_SAVE_BYTES } from '../console/home-guard.ts';
-import { claudeArgs } from '../console/session.ts';
+import { guardHomeEdit, homePathsIn, MAX_SAVE_BYTES } from '../daemon/home-guard.ts';
+import { claudeArgs } from '../daemon/session.ts';
 import { gitRepo, tempDir } from './helpers.ts';
 
-const GUARD = path.join(import.meta.dirname, '../console/home-guard.ts');
+const GUARD = path.join(import.meta.dirname, '../daemon/home-guard.ts');
 
 /** A home folder like Alex's: a git repository that ignores everything but listed config files. */
 function homeRepo(): string {
@@ -127,7 +127,7 @@ test('homePathsIn finds ~, $HOME, ${HOME} and /home paths', linuxOnly, () => {
 });
 
 test('the hook command skips Node for Bash commands that can\'t change a home file', linuxOnly, async () => {
-  const { homeGuardCommand } = await import('../console/daemon.ts');
+  const { homeGuardCommand } = await import('../daemon/daemon.ts');
   const home = homeRepo();
   fs.writeFileSync(path.join(home, 'notes.txt'), 'x\n');
   const cmd = homeGuardCommand(process.execPath, GUARD, home, 'j3');
