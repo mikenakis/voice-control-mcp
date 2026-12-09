@@ -185,6 +185,14 @@ In the settings of the connector, allow both tools always, so that voice mode do
 
 Then, in a voice conversation with Claude, ask it to have Claude Code on one of your machines do something.
 
+### 6. Push notifications (optional)
+
+The daemon can tell your phone when a job finishes, asks something, needs a yes or no, fails or looks stuck, through
+[ntfy](https://ntfy.sh). Run `bin/voice-control-mcp ntfy` on your main machine: it makes a random topic, prints its
+address and sends a test notification. Subscribe to that address in the ntfy app, then restart the daemon with
+`bin/voice-control-mcp restart`. On your other machines, copy `~/.voice-control-mcp/ntfy-topic` from the main machine
+and restart their daemons.
+
 ### Optional: the home config repository
 
 If your home folder is a git repository (see "Home config repository" below), Voice Control MCP commits each home file
@@ -233,11 +241,10 @@ bin/voice-control-mcp status [job] [-w] | list | answer yes|no [job] | stop [job
   (not during a long build or long thinking) and its prompt has waited a minute for input.
 - A signal from Claude Code that Voice Control MCP doesn't understand (an unknown hook event, an unknown
   notification type, an unreadable event line) fails the running job with the reason; for a job that
-  isn't running, the user is told at the next call of voice Claude.
-- Voice Control MCP sends no push notifications. A job that finishes, fails, asks something or looks stuck after the
-  call has ended is found out only when voice Claude asks (`anything_waiting`, `get_status`). A turn cut off by a restart
-  fails the job when the daemon starts again.
-- A job in a project repository (any git repository other than the home config repository) runs in that folder. A
+  isn't running, the user is told through a push notification and at the next call of voice Claude.
+- With an ntfy topic, every job that finishes, asks something, needs a yes or no or fails sends a push notification,
+  including a turn cut off by a restart of Voice Control MCP (sent when the daemon starts again), and so does a working
+  job that has shown no activity for 10 minutes (once; it is never stopped automatically).- A job in a project repository (any git repository other than the home config repository) runs in that folder. A
   job anywhere else, home included, starts in `~/jobs` with its folder added (`--add-dir`): Claude Code never saves
   trust for the home folder itself.
 - Folders outside home need `--outside-home`. Claude Code asks once per project repository, and once
@@ -479,7 +486,8 @@ Setting it up on a Windows machine (Claude Code there can do this):
 2. Clone this repository, then `npm ci` and `npm test`.
 3. `node console/cli.ts token set` asks for the shared agent token and stores it in
    `~/.voice-control-mcp/agent-token`.
-4. Copy the configuration of the main machine (`~/.voice-control-mcp/config.json`) to the same place.
+4. Copy the ntfy topic and the configuration of the main machine (`~/.voice-control-mcp/ntfy-topic` and
+   `~/.voice-control-mcp/config.json`) to the same place, so that its jobs notify the same phone app.
 5. Open `claude` once in `~/jobs` and accept the trust question (and once in each project repository a job will
    work in).
 6. Add the rule about `voice-control-progress` to `~/.claude/CLAUDE.md`, as on the other machines.
@@ -502,7 +510,7 @@ A Linux machine that has no GitHub credentials can get the repository from anoth
 `rsync -a --delete --exclude node_modules --exclude cloud/.dev.vars --exclude cloud/.wrangler
 ~/projects/voice-control-mcp/ <host>:projects/voice-control-mcp/`, then `ssh <host>
 projects/voice-control-mcp/bin/voice-control-mcp restart`. The Voice Control MCP daemon needs no npm packages on Linux.
-Copy the agent token and the configuration from `~/.voice-control-mcp/` too.
+Copy the agent token, the ntfy topic and the configuration from `~/.voice-control-mcp/` too.
 
 The tests run on Linux and Windows in GitHub Actions on every push (`.github/workflows/test.yml`).
 

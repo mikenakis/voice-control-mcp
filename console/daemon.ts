@@ -20,6 +20,7 @@ import { CONFIG, configFile, defaultStateDir } from './config.ts';
 import { JobRunner } from './jobs.ts';
 import { JOB_PREFIX, MACHINE, MACHINE_NAME } from './machine.ts';
 import { defaultMachineName } from '../shared/config.ts';
+import { type Notifier, ntfyNotifier, readTopic } from './notify.ts';
 import { Relay } from './relay.ts';
 import { RESTART_CLOSE_CODE } from '../shared/protocol.ts';
 import { runTool } from './tools.ts';
@@ -182,8 +183,8 @@ export async function startDaemon(
     warm?: boolean;
     claudeVersion?: () => string | undefined;
     permissions?: () => { allow: string[]; ask: string[]; deny: string[] };
-    /** [Claude] Ends the daemon for a restart (systemd starts it again); called by POST /restart once no job is busy.
-    /** [Claude] */
+    notify?: Notifier;
+    /** [Claude] Ends the daemon for a restart (systemd starts it again); called by POST /restart once no job is busy. */
     exit?: () => void;
   } = {},
 ) {
@@ -194,7 +195,12 @@ export async function startDaemon(
   // [Claude] Remove a socket left behind by a crash; a named pipe goes away with the process that made it.
   if (process.platform !== 'win32') fs.rmSync(p.socket, { force: true });
 
+  // [Claude] Turn on push notifications when `voice-control-mcp ntfy` has created a topic.
+  const topic = readTopic(path.join(p.stateDir, 'ntfy-topic'));
+  const notify = opts.notify ?? (topic ? ntfyNotifier(topic, log) : undefined);
+
   const runner = new JobRunner({
+    notify,
     store: new Store(path.join(p.stateDir, 'jobs.json'), JOB_PREFIX),
     factory: opts.factory ?? ptySessionFactory,
     home: opts.home ?? os.homedir(),
@@ -250,7 +256,7 @@ export async function startDaemon(
         log(busy ? `restart requested: waiting for ${busy.id} to finish its turn` : 'restart requested');
         runner.restartWhenIdle(() => {
           log('restarting: no job is busy');
-          // [Claude] Wait before exiting, so that the reply to the restart request, sent below, reaches the caller.
+          // [Claude] Wait before exiting, because the notification that the last job finished is still being sent.
           setTimeout(() => opts.exit?.(), RESTART_DELAY_MS);
         });
         return send(res, 202, { waitingFor: busy?.id });
@@ -333,6 +339,7 @@ export async function startDaemon(
   log(`this machine: ${MACHINE} (${MACHINE_NAME})`);
   log(`default machine: ${CONFIG.defaultMachine} (${defaultMachineName()})`);
   log(`relay: ${opts.relayUrl ?? 'none, so the daemon serves only this terminal'}`);
+  log(notify ? 'push notifications on (ntfy)' : 'push notifications off: no ntfy topic (voice-control-mcp ntfy creates one)');
   log(`Voice Control MCP daemon listening on ${p.socket}`);
 
   return {
