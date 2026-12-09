@@ -44,6 +44,7 @@ another file); `test/sample-config.json` is a sample:
 
 ```json
 {
+  "domain": "voice-control-mcp.example.com",
   "user": "Alex",
   "serverSubject": "Alex's Claude Code on his always-on Linux machine (Orion)",
   "defaultMachine": "orion",
@@ -56,6 +57,9 @@ another file); `test/sample-config.json` is a sample:
 }
 ```
 
+- `domain` is your subdomain, on which `npm run deploy:cloud` serves the Worker and to which the daemons connect
+  (`wss://<domain>/agent`); the repository names no domain. Without it, nothing can be deployed and each daemon serves
+  only its own terminal.
 - `user` is how the texts of Voice Control MCP name you: the guidance for voice Claude, the instructions given to each
   job, and some messages. Default: "the user".
 - `machines` lists your machines, as an object with one entry per machine. Default: one machine, `main`, named
@@ -109,15 +113,11 @@ Workers, Workers KV and the DNS of your domain. If that sign-in can see more tha
 account, and no id of the store that the Worker keeps sign-ins in: the first deploy creates that store, and later
 deploys keep it.
 
-Put your subdomain in the file `~/.voice-control-mcp/domain`, which the deploy script and the daemon read; the
-repository names no domain.
-
 Make the agent token, with which the daemons of your machines sign in to the Worker, and deploy:
 
 ```sh
-mkdir -p ~/.voice-control-mcp && echo voice-control-mcp.example.com > ~/.voice-control-mcp/domain
 bin/voice-control-mcp token                    # prints the agent token, making it first; keep a copy in a password manager
-npm run deploy:cloud                       # wrangler deploy, on the domain in ~/.voice-control-mcp/domain
+npm run deploy:cloud                       # wrangler deploy, on "domain" of config.json
 npx wrangler secret put AGENT_TOKEN --config cloud/wrangler.jsonc            # paste the agent token
 npx wrangler secret put GITHUB_CLIENT_ID --config cloud/wrangler.jsonc       # paste the client ID
 npx wrangler secret put GITHUB_CLIENT_SECRET --config cloud/wrangler.jsonc   # paste the client secret
@@ -146,9 +146,8 @@ On every machine, first prepare Claude Code:
 - Read `deploy/job-permissions.json`, the permission rules that every job gets. As committed, they allow every tool
   and ask about nothing, and git is the undo; narrow them if you want jobs to ask first.
 
-On every machine, put your subdomain in `~/.voice-control-mcp/domain` and your configuration in
-`~/.voice-control-mcp/config.json`, as in steps 1 and 3; the daemon connects to `wss://<that domain>/agent`. (`--relay`
-or the environment variable `VOICE_CONTROL_RELAY_URL` override it.)
+On every machine, put your configuration in `~/.voice-control-mcp/config.json`, as in step 1; the daemon connects to
+`wss://<domain>/agent`. (`--relay` or the environment variable `VOICE_CONTROL_RELAY_URL` override it.)
 
 On a Linux machine, the daemon runs as a systemd user service. Tell it its machine name with a drop-in,
 `~/.config/systemd/user/voice-control-mcp.service.d/local.conf` (not needed on the default machine):
@@ -288,7 +287,7 @@ config, so it is neither saved nor asked about; memory notes are saved. For shel
 shell check skips it for other commands (35 ms instead of 0.45 s). Jobs are still told to change home files with
 the edit tools.
 
-- State: `~/.voice-control-mcp/` (config.json, domain, jobs.json, events, the owner-only socket);
+- State: `~/.voice-control-mcp/` (config.json, jobs.json, events, the owner-only socket);
   `VOICE_CONTROL_STATE_DIR` overrides it.
 
 ## Cloud part
@@ -360,9 +359,9 @@ Without the GitHub settings the Worker refuses sign-in and `/mcp` (503); `/agent
 
 The Worker runs on a subdomain of the owner's domain (Cloudflare custom domain, no workers.dev address), connected
 in Claude as the custom connector `https://<the domain>/mcp`, with its own GitHub OAuth app (callback
-`https://<the domain>/callback`). The repository names no domain: it is in `~/.voice-control-mcp/domain` on every
-machine, which the daemon and `npm run deploy:cloud` read. Settings and secrets can live in `~/.voice-control-mcp/`
-(owner-only): `config.json`, `domain`, `agent-token`, and, for deploying, `cloudflare-token` (deploy token),
+`https://<the domain>/callback`). The repository names no domain: it is `domain` in `~/.voice-control-mcp/config.json` on
+every machine, which the daemon and `npm run deploy:cloud` read. Settings and secrets can live in
+`~/.voice-control-mcp/` (owner-only): `config.json`, `agent-token`, and, for deploying, `cloudflare-token` (deploy token),
 `cloudflare-account-id` and `github-client-secret`. The config file of Wrangler names neither the account nor the id
 of the sign-in store (`OAUTH_KV`): Wrangler takes the account from `CLOUDFLARE_ACCOUNT_ID`, and on each deploy binds
 the store that the deployed Worker already has.
@@ -382,7 +381,7 @@ Secrets on the Worker: `AGENT_TOKEN` (shared by all the machines; keep a copy in
 
 On Linux the daemon runs as a systemd user service, `deploy/voice-control-mcp.service` (linked from the repo, so it
 is versioned with the code), with lingering on, so it starts at boot without a login and restarts 5 s
-after a crash. It connects to the relay on its own (the domain in `~/.voice-control-mcp/domain`).
+after a crash. It connects to the relay on its own (`domain` in `~/.voice-control-mcp/config.json`).
 
 ```sh
 systemctl --user link ~/projects/voice-control-mcp/deploy/voice-control-mcp.service   # once
@@ -481,8 +480,7 @@ Setting it up on a Windows machine (Claude Code there can do this):
 2. Clone this repository, then `npm ci` and `npm test`.
 3. `node console/cli.ts token set` asks for the shared agent token and stores it in
    `~/.voice-control-mcp/agent-token`.
-4. Copy the domain and the configuration of the main machine (`~/.voice-control-mcp/domain` and
-   `~/.voice-control-mcp/config.json`) to the same place.
+4. Copy the configuration of the main machine (`~/.voice-control-mcp/config.json`) to the same place.
 5. Open `claude` once in `~/jobs` and accept the trust question (and once in each project repository a job will
    work in).
 6. Add the rule about `voice-control-progress` to `~/.claude/CLAUDE.md`, as on the other machines.
@@ -505,7 +503,7 @@ A Linux machine that has no GitHub credentials can get the repository from anoth
 `rsync -a --delete --exclude node_modules --exclude cloud/.dev.vars --exclude cloud/.wrangler
 ~/projects/voice-control-mcp/ <host>:projects/voice-control-mcp/`, then `ssh <host>
 projects/voice-control-mcp/bin/voice-control-mcp restart`. The Voice Control MCP daemon needs no npm packages on Linux.
-Copy the agent token, the domain and the configuration from `~/.voice-control-mcp/` too.
+Copy the agent token and the configuration from `~/.voice-control-mcp/` too.
 
 The tests run on Linux and Windows in GitHub Actions on every push (`.github/workflows/test.yml`).
 

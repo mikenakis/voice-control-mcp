@@ -9,7 +9,7 @@
   "compatibility_flags": ["global_fetch_strictly_public"],
   // Served only on its own subdomain (build step 5); no workers.dev address.
   // [Claude] The subdomain is not named here, so that each deployer configures their own: `npm run deploy:cloud`
-  // [Claude] (console/deploy-worker.ts) reads it from ~/.voice-control-mcp/domain and passes it to Wrangler as the
+  // [Claude] (console/deploy-worker.ts) reads it from "domain" in ~/.voice-control-mcp/config.json and passes it to Wrangler as the
   // [Claude] custom domain and as the variable PUBLIC_URL.
   "workers_dev": false,
   "durable_objects": { "bindings": [{ "name": "RELAY", "class_name": "Relay" }] },

@@ -21,7 +21,8 @@ import http from 'node:http';
 import os from 'node:os';
 import readline from 'node:readline/promises';
 import { parseArgs } from 'node:util';
-import { agentToken, paths, relayDomain, RESTART_EXIT_CODE, setAgentToken, startDaemon } from './daemon.ts';
+import { CONFIG } from './config.ts';
+import { agentToken, paths, RESTART_EXIT_CODE, setAgentToken, startDaemon } from './daemon.ts';
 import path from 'node:path';
 import { logFile } from './log-file.ts';
 import type { Job } from './store.ts';
@@ -39,7 +40,7 @@ the tray application does (tray/). It writes its log to the console and to daemo
 
   --relay <URL>   The agent address of the cloud relay, like wss://voice-control-mcp.example.com/agent, so that
                   voice Claude can reach this machine. Default: the environment variable VOICE_CONTROL_RELAY_URL, else
-                  wss://<domain>/agent, where <domain> is the content of the file "domain" in the state folder.
+                  wss://<domain>/agent, where <domain> is "domain" in the configuration.
                   Without any of these, the daemon serves only this terminal.
   --stop-on-stdin-close
                   Stops the daemon when its standard input closes, as Ctrl+C does.
@@ -248,7 +249,7 @@ async function main() {
   }
   switch (command) {
     case 'daemon': {
-      const domain = relayDomain(paths());
+      const domain = CONFIG.domain;
       const relayUrl = opt.relay ?? process.env.VOICE_CONTROL_RELAY_URL ?? (domain && `wss://${domain}/agent`);
       const { stateDir } = paths();
       fs.mkdirSync(stateDir, { recursive: true, mode: 0o700 });

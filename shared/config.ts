@@ -1,4 +1,5 @@
-// [Claude] The settings of one owner of Voice Control MCP: who the owner is and which machines run a daemon.
+// [Claude] The settings of one owner of Voice Control MCP: who the owner is, which machines run a daemon, and on which
+// [Claude] domain the relay runs.
 // [Claude] They are kept out of the repository, in the file config.json of the state folder (~/.voice-control-mcp), so
 // [Claude] that the repository names nobody; the same file goes to every machine.
 // [Claude] The daemons read the file when they start (console/config.ts); the Worker gets its content when it is
@@ -30,6 +31,12 @@ export interface MachineConfig {
 }
 
 export interface VoiceControlConfig {
+  /**
+   * [Claude] The domain of the cloud relay, such as `voice-control-mcp.example.com`.
+   * [Claude] The deploy script serves the Worker on it, and the daemons connect to `wss://<domain>/agent`; without it,
+   * [Claude] nothing can be deployed and the daemons serve only their own terminal.
+   */
+  domain?: string;
   /** [Claude] How the texts of Voice Control MCP name its owner, the person who talks to voice Claude: "Alex". */
   user: string;
   /** [Claude] The machine that gets new work unless the owner names another. */
@@ -91,6 +98,8 @@ export function parseConfig(text: string | undefined, source: string): VoiceCont
     return v.trim();
   };
   const user = textOf('user', DEFAULT_CONFIG.user);
+  const domain = raw.domain;
+  if (domain !== undefined && (typeof domain !== 'string' || !/^[a-z0-9.-]+(:\d+)?$/i.test(domain.trim()))) fail('needs "domain" as a domain name, such as voice-control-mcp.example.com.');
   const machines: Record<Machine, MachineConfig> = {};
   const rawMachines = raw.machines ?? DEFAULT_CONFIG.machines;
   if (typeof rawMachines !== 'object' || rawMachines === null || Array.isArray(rawMachines)) return fail('needs "machines" as an object.');
@@ -119,7 +128,7 @@ export function parseConfig(text: string | undefined, source: string): VoiceCont
   if (!Array.isArray(extraAllow) || !extraAllow.every((x) => typeof x === 'string' && x.trim())) fail('needs "extraAllow" as a list of permission rules.');
   const remoteControl = raw.remoteControl ?? false;
   if (typeof remoteControl !== 'boolean') fail('needs "remoteControl" as true or false.');
-  return { user, defaultMachine, machines, serverSubject: textOf('serverSubject', `Claude Code on the machines of ${user}`), extraAllow: extraAllow as string[], remoteControl: remoteControl as boolean };
+  return { ...(domain ? { domain: (domain as string).trim() } : {}), user, defaultMachine, machines, serverSubject: textOf('serverSubject', `Claude Code on the machines of ${user}`), extraAllow: extraAllow as string[], remoteControl: remoteControl as boolean };
 }
 
 let current: VoiceControlConfig = DEFAULT_CONFIG;
