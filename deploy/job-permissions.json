@@ -26,7 +26,6 @@
     "mcp__claude_ai_Google_Sheets",
     "mcp__claude_ai_Google_Docs",
     "mcp__claude_ai_Claude_Docs",
-    "mcp__claude_ai_browser_mcp_cloudflare_com",
-    "mcp__claude_ai_Voice_Control_MCP"
+    "mcp__claude_ai_browser_mcp_cloudflare_com"
   ]
 }

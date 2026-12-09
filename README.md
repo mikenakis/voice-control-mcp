@@ -255,7 +255,9 @@ the configuration.
   / `sftp` anywhere, mail, Drive shares and edits to the permission settings all go through. Rules of conduct that
   are not permission rules still hold, such as those in `~/.claude/CLAUDE.md`.
 - **Allow:** every tool and the common claude.ai connectors: reads, edits, any shell command, web fetches and
-  searches, Artifacts, and the Google, Claude Docs, Cloudflare browser and Voice Control MCP connectors.
+  searches, Artifacts, and the Google, Claude Docs and Cloudflare browser connectors. The connector of Voice Control
+  MCP itself goes in `extraAllow`, because its permission rule depends on the name you give it in claude.ai
+  (`mcp__claude_ai_Voice_Control_MCP` for a connector named "Voice Control MCP").
 - Jobs run in auto mode (`console/session.ts`), so the auto mode classifier can still block an action it
   judges dangerous; it blocks rather than asks. The PermissionRequest hook stays in place for any question
   Claude Code raises on its own. git is the undo. On a machine with `skipPermissions` in the configuration, jobs
