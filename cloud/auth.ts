@@ -53,12 +53,11 @@ function page(title: string, body: string): string {
 }
 
 export function consentPage(d: { clientName: string; clientDomain?: string; redirectHost: string; redirectIsLoopback: boolean }, handle: string): string {
-  const name = escapeHtml(d.clientName);
   const origin = d.clientDomain ? `Published by <strong>${escapeHtml(d.clientDomain)}</strong>.` : 'This app registered itself; its name is not verified.';
   const loopback = d.redirectIsLoopback ? '<p><strong>This sends access to an app on this computer.</strong> Continue only if you just started signing in from it.</p>' : '';
   return page(
     `Allow ${d.clientName}?`,
-    `<h1>Allow ${name} to run Claude Code on your machines?</h1>
+    `<h1>Allow Voice Control MCP to control Claude Code on your machines?</h1>
 <p>${origin} Access will be sent to <strong>${escapeHtml(d.redirectHost)}</strong>.</p>
 ${loopback}
 <p class="muted">Next you sign in with GitHub. Only allowed GitHub accounts get through.</p>
