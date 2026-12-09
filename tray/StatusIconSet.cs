@@ -84,10 +84,10 @@ sealed class StatusIconSet : IDisposable
 		GraphicsPath path = new();
 		path.AddArc( 0.5f * unit, 1 * unit, diameter, diameter, 180, 90 );
 		path.AddArc( 9.5f * unit, 1 * unit, diameter, diameter, 270, 90 );
-		path.AddArc( 9.5f * unit, 6 * unit, diameter, diameter, 0, 90 );
-		path.AddLine( 7.5f * unit, 12 * unit, 3.5f * unit, 15.5f * unit );
-		path.AddLine( 3.5f * unit, 15.5f * unit, 3.5f * unit, 12 * unit );
-		path.AddArc( 0.5f * unit, 6 * unit, diameter, diameter, 90, 90 );
+		path.AddArc( 9.5f * unit, 7 * unit, diameter, diameter, 0, 90 );
+		path.AddLine( 7.5f * unit, 13 * unit, 3.5f * unit, 16 * unit );
+		path.AddLine( 3.5f * unit, 16 * unit, 3.5f * unit, 13 * unit );
+		path.AddArc( 0.5f * unit, 7 * unit, diameter, diameter, 90, 90 );
 		path.CloseFigure();
 		return path;
 	}

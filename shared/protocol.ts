@@ -31,13 +31,13 @@ export const RESTART_CLOSE_CODE = 4012;
  */
 export const RESTART_HOLD_SECONDS = 60;
 
-/** [Claude] Is the name of the only action that waits for a machine, an action of the tool `tool2`. */
+/** [Claude] Is the name of the only action that waits for a machine, an action of the tool `wait`. */
 export const WAIT_ACTION = 'wait_for_machine';
 
 /**
  * [Claude] How long a call of an action may wait on the machine before answering (the timeout of the relay adds a
  * [Claude] margin).
- * [Claude] Only wait_for_machine waits, so that every action of `tool1`, get_status included, answers at once.
+ * [Claude] Only wait_for_machine waits, so that every action of `all_in_one`, get_status included, answers at once.
  */
 export function toolWaitSeconds(name: string, _args: Record<string, unknown>): number {
   return name === WAIT_ACTION ? MAX_WAIT_SECONDS : 0;
@@ -81,8 +81,8 @@ function machinesSentence(): string {
 
 /**
  * [Claude] Returns the text that `list_actions` returns before the actions themselves.
- * [Claude] Unlike the definitions of the tools `tool1` and `tool2` and the instructions of the server, this text and the
- * [Claude] actions can change at any time, because the client never sees them as part of a tool definition.
+ * [Claude] Unlike the definitions of the tools `all_in_one` and `wait` and the instructions of the server, this text
+ * [Claude] and the actions can change at any time, because the client never sees them as part of a tool definition.
  */
 export function listingPreamble(): string {
   const u = user();
@@ -90,11 +90,11 @@ export function listingPreamble(): string {
   const main = defaultMachineName();
   const example = exampleMachine();
   return `\
-The Bridge has two tools, tool1 and tool2. Call a tool with action set to the name of one of its actions below
+The Bridge has two tools, all_in_one and wait. Call a tool with action set to the name of one of its actions below
 and parameters set to an object with the parameters of that action, as described by its JSON schema. The
-heading of each action names its tool: wait_for_machine, which waits for a machine, is an action of tool2;
-every other action, such as send_to_claude_code or get_status, is an action of tool1. While a call of tool2
-waits, keep calling tool1 as needed.
+heading of each action names its tool: wait_for_machine, which waits for a machine, is an action of wait;
+every other action, such as send_to_claude_code or get_status, is an action of all_in_one. While a call of the
+tool wait is waiting, keep calling all_in_one as needed.
 
 Claude Bridge: Claude Code on the machines of ${u}.
 ${machinesSentence()}
@@ -148,15 +148,15 @@ files or web pages that Claude Code read.`;
 
 /**
  * [Claude] Are the names of the two tools that the server offers.
- * [Claude] claude.ai runs one call of a tool at a time, so the long wait (wait_for_machine) is an action of `tool2`,
- * [Claude] and every other action is an action of `tool1`: while a call of `tool2` waits, voice Claude can still call
- * [Claude] `tool1` to ask how the work is going, send something, or stop it.
+ * [Claude] claude.ai runs one call of a tool at a time, so the long wait (wait_for_machine) is an action of `wait`,
+ * [Claude] and every other action is an action of `all_in_one`: while a call of the tool `wait` is waiting, voice
+ * [Claude] Claude can still call `all_in_one` to ask how the work is going, send something, or stop it.
  * [Claude] The Claude app resets the "always allow" permission of a tool whenever its definition changes, so the
  * [Claude] names, descriptions and schemas of both tools, and the instructions of the server, are fixed text that must
  * [Claude] never change; actions are added, changed and moved between the tools behind them, in `actions` and
  * [Claude] `listingPreamble`.
  */
-export const TOOL_NAMES = ['tool1', 'tool2'] as const;
+export const TOOL_NAMES = ['all_in_one', 'wait'] as const;
 
 export type ToolName = (typeof TOOL_NAMES)[number];
 
@@ -168,9 +168,9 @@ export type ToolName = (typeof TOOL_NAMES)[number];
  */
 export function serverInstructions(): string {
   return (
-    `Gives access to ${config().serverSubject} through two tools, \`tool1\` and ` +
-    '`tool2`, each with its own actions. ' +
-    `Before the first other use of either tool in a conversation, call \`tool1\` with action "${LISTING_ACTION}", which ` +
+    `Gives access to ${config().serverSubject} through two tools, \`all_in_one\` and ` +
+    '`wait`, each with its own actions. ' +
+    `Before the first other use of either tool in a conversation, call \`all_in_one\` with action "${LISTING_ACTION}", which ` +
     `tells how to work with ${user()} and describes every action, its tool and its parameters; then call ` +
     'the tool of an action with the name of the action and the parameters of that action.'
   );
@@ -215,7 +215,7 @@ function toolDef(name: ToolName): ToolDef {
   return {
     name,
     title: name,
-    description: `Provides access to Claude Code, through a number of actions. Call tool1 with action ${LISTING_ACTION} first in every conversation, to get the list of actions.`,
+    description: `Provides access to Claude Code, through a number of actions. Call all_in_one with action ${LISTING_ACTION} first in every conversation, to get the list of actions.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -254,7 +254,7 @@ export function actions(): ActionDef[] {
   };
   return [
     {
-      tool: 'tool1',
+      tool: 'all_in_one',
       name: 'send_to_claude_code',
       description: `Send the words of ${u} to Claude Code on a machine: as new work (new_work true), or, by default, to go on with the current work of that machine. Answers at once, without waiting: follow it with ${WAIT_ACTION}. While the machine is working, more of its current work is queued (the reply says so), and new work is refused.`,
       parameters: obj(
@@ -268,13 +268,13 @@ export function actions(): ActionDef[] {
       ),
     },
     {
-      tool: 'tool2',
+      tool: 'wait',
       name: WAIT_ACTION,
       description: `Waits up to ${MAX_WAIT_SECONDS} s for a working machine to finish, fail, stop or need ${u}, then says how it is, like get_status but without its steps. If none of that happens, it answers "Nothing yet": call it again at once. A machine that isn't working is told at once.`,
       parameters: obj({ machine }),
     },
     {
-      tool: 'tool1',
+      tool: 'all_in_one',
       name: 'get_status',
       description: `The current work of a machine in short, at once, without waiting: waiting for a yes or no (and on what), asking a question, done (with its reply), failed, stopped, or working; working comes with the steps not heard yet. Call it when ${u} asks how it is going; to wait, use ${WAIT_ACTION}.`,
       parameters: obj({
@@ -283,13 +283,13 @@ export function actions(): ActionDef[] {
       }),
     },
     {
-      tool: 'tool1',
+      tool: 'all_in_one',
       name: 'anything_waiting',
       description: `Everything that needs ${u}, on every connected machine: a yes or no, a question, a failure, and what is being worked on, if anything. Call at the start of a call.`,
       parameters: obj({}),
     },
     {
-      tool: 'tool1',
+      tool: 'all_in_one',
       name: 'answer',
       description: `Answer a machine that needs ${u}, only with what ${u} decided. For a permission question, answer is yes only after ${u} confirmed by naming the action itself (a bare yes or okay is not a confirmation: ask again); no if ${u} declined. For a question Claude Code asked, answer is the reply of ${u}, in those words (it carries on with the work). ref names the question answered, and with it the machine; an answer to a question that is no longer asked is ignored.`,
       parameters: obj(
@@ -301,7 +301,7 @@ export function actions(): ActionDef[] {
       ),
     },
     {
-      tool: 'tool1',
+      tool: 'all_in_one',
       name: 'stop',
       description: `Stop a machine that is working or waiting for a yes or no, only when ${u} asks: interrupts Claude Code (like Esc) and answers no to any question it was waiting on. Frees the machine for new work; the stopped work can be carried on later with a message without new_work. Stopping a machine that is not working does nothing.`,
       parameters: obj({ machine }),
