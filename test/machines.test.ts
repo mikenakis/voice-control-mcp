@@ -5,11 +5,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { agentOf, joinWaiting, routeOf } from '../cloud/routing.ts';
 import { findClaude } from '../console/claude-path.ts';
-import { agentToken, relayDomain, setAgentToken, socketPath } from '../console/daemon.ts';
+import { agentToken, setAgentToken, socketPath } from '../console/daemon.ts';
 import { homePathsIn, writes } from '../console/home-guard.ts';
 import { Store } from '../console/store.ts';
 import { actions, checkParameters, JOB_PREFIX_HEADER, MACHINE_HEADER, MACHINE_NAME_HEADER, machineNamed, machineOfRef } from '../shared/protocol.ts';
-import fs from 'node:fs';
 import path from 'node:path';
 import { tempDir } from './helpers.ts';
 
@@ -63,16 +62,6 @@ test('the agent token made on one machine is stored as it is on another', () => 
   assert.equal(agentToken(p, true), 'abcdefghijklmnopqrstuvwxyz');
   assert.throws(() => setAgentToken(p, 'short'));
   assert.throws(() => setAgentToken(p, 'two words two words two words'));
-});
-
-test('the domain of the relay comes from the file "domain" in the state folder', () => {
-  const p = { stateDir: path.join(tempDir(), 'state') } as Parameters<typeof relayDomain>[0];
-  assert.equal(relayDomain(p), undefined);
-  fs.mkdirSync(p.stateDir, { recursive: true });
-  fs.writeFileSync(path.join(p.stateDir, 'domain'), 'voice-control-mcp.example.com\n');
-  assert.equal(relayDomain(p), 'voice-control-mcp.example.com');
-  fs.writeFileSync(path.join(p.stateDir, 'domain'), 'https://voice-control-mcp.example.com/agent');
-  assert.throws(() => relayDomain(p));
 });
 
 test('anything_waiting: Orion alone as before; another machine named when connected', () => {

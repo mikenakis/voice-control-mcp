@@ -69,19 +69,6 @@ export function setAgentToken(p: DaemonPaths, token: string): void {
   fs.writeFileSync(path.join(p.stateDir, 'agent-token'), token + '\n', { mode: 0o600 });
 }
 
-/**
- * [Claude] Returns the domain of the cloud relay, such as `voice-control-mcp.example.com`, from the file `domain` in
- * [Claude] the state folder, or undefined when there is no such file.
- * [Claude] The domain is kept there, and not in the repository, so that each deployer configures their own.
- */
-export function relayDomain(p: DaemonPaths): string | undefined {
-  const file = path.join(p.stateDir, 'domain');
-  if (!fs.existsSync(file)) return undefined;
-  const domain = fs.readFileSync(file, 'utf8').trim();
-  if (!/^[a-z0-9.-]+(:\d+)?$/i.test(domain)) throw new VoiceControlError(`${file} holds no domain (such as voice-control-mcp.example.com): "${domain}".`);
-  return domain;
-}
-
 /** [Claude] How long a requested restart waits, once no job is busy, before the daemon exits. */
 export const RESTART_DELAY_MS = 3000;
 /**

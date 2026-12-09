@@ -13,6 +13,8 @@ test('no configuration gives one machine and names nobody', () => {
   assert.equal(c.serverSubject, 'Claude Code on the machines of Sam');
   assert.deepEqual(c.extraAllow, []);
   assert.equal(c.remoteControl, false);
+  assert.equal(c.domain, undefined);
+  assert.equal(parseConfig('{"domain": " voice-control-mcp.example.com "}', 'x').domain, 'voice-control-mcp.example.com');
   assert.equal(parseConfig('{"remoteControl": true}', 'x').remoteControl, true);
   assert.equal(c.machines.box.skipPermissions, undefined);
   const skipping = parseConfig('{"machines": {"a": {"name": "a", "prefix": "a", "skipPermissions": true}, "b": {"name": "b", "prefix": "b", "skipPermissions": false}}}', 'x');
@@ -31,6 +33,8 @@ test('a wrong configuration is refused, naming its file and what is wrong', () =
   refused('{"defaultMachine": "b", "machines": {"a": {"name": "a", "prefix": "a"}}}', /"defaultMachine"/);
   refused('{"extraAllow": [1]}', /"extraAllow"/);
   refused('{"remoteControl": "yes"}', /"remoteControl"/);
+  refused('{"domain": "https://voice-control-mcp.example.com/agent"}', /"domain"/);
+  refused('{"domain": 1}', /"domain"/);
   refused('{"machines": {"a": {"name": "a", "prefix": "a", "skipPermissions": "yes"}}}', /"skipPermissions"/);
 });
 

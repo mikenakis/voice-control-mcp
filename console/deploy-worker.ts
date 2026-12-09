@@ -1,21 +1,18 @@
-// [Claude] Deploys the Worker (cloud/) to Cloudflare on the domain in the file "domain" of the state folder
-// [Claude] (~/.voice-control-mcp/domain, or VOICE_CONTROL_STATE_DIR), which the daemon also reads.
+// [Claude] Deploys the Worker (cloud/) to Cloudflare on the domain named by "domain" in the configuration of the owner
+// [Claude] (config.json in the state folder, see shared/config.ts), which the daemon also reads.
 // [Claude] The domain is not in cloud/wrangler.jsonc, so that the repository names no deployer's domain; this script
 // [Claude] hands it to Wrangler as the custom domain and as PUBLIC_URL.
-// [Claude] The configuration of the owner (config.json in the state folder, see shared/config.ts) goes to the Worker
-// [Claude] the same way, as the variable VOICE_CONTROL_CONFIG, because the Worker names the owner and the machines in
-// [Claude] its texts.
+// [Claude] The whole configuration goes to the Worker too, as the variable VOICE_CONTROL_CONFIG, because the Worker
+// [Claude] names the owner and the machines in its texts.
 // [Claude] Usage: npm run deploy:cloud [-- <more Wrangler options, such as --dry-run>]
 
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
-import { CONFIG } from './config.ts';
-import { paths, relayDomain } from './daemon.ts';
+import { CONFIG, configFile } from './config.ts';
 
-const p = paths();
-const domain = relayDomain(p);
+const domain = CONFIG.domain;
 if (!domain) {
-  console.error(`There is no domain to deploy to: put it, such as voice-control-mcp.example.com, in ${path.join(p.stateDir, 'domain')}.`);
+  console.error(`There is no domain to deploy to: put it, such as "domain": "voice-control-mcp.example.com", in ${configFile()}.`);
   process.exit(1);
 }
 const root = path.join(import.meta.dirname, '..');
