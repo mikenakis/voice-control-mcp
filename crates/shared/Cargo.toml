@@ -1,0 +1,15 @@
+[package]
+name = "voice-control-shared"
+description = "What the daemon and the MCP server of Voice Control MCP agree on: the configuration and the protocol"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+regex.workspace = true
+
+[lints]
+workspace = true

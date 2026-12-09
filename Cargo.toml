@@ -1,0 +1,29 @@
+# [Claude] The Rust version of Voice Control MCP: the shared configuration and protocol, the program that runs on each
+# [Claude] machine (daemon, command-line tool, hooks, tray, deploy tool), and the MCP server on Cloudflare.
+[workspace]
+resolver = "3"
+members = ["crates/shared", "crates/daemon", "crates/mcp-server"]
+# [Claude] The MCP server builds only for WebAssembly, so a plain `cargo build` or `cargo test` leaves it out.
+default-members = ["crates/shared", "crates/daemon"]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+# [Claude] preserve_order keeps the keys of a JSON object in the order they were inserted, as JavaScript does, because
+# [Claude] the texts that voice Claude sees (the schemas of the actions) must not change their order.
+serde_json = { version = "1", features = ["preserve_order"] }
+regex = "1"
+sha2 = "0.10"
+voice-control-shared = { path = "crates/shared" }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[profile.release]
+# [Claude] The program is small, so a release build with few codegen units costs little and runs a little faster.
+codegen-units = 4
