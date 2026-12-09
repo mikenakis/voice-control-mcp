@@ -57,6 +57,8 @@ fn options(dir: &Path) -> SessionOptions {
 
 #[test]
 fn a_real_pseudo_terminal_the_session_starts_a_typed_message_is_taken_the_reply_arrives_and_exit_ends_it() {
+    // [Claude] Make the events hook on Windows run voice-control-mcp append-event, not this test runner.
+    voice_control::paths::use_exe(PathBuf::from(env!("CARGO_BIN_EXE_voice-control-mcp")));
     let dir = temp_dir();
     let (tx, rx) = channel();
     let session = PtySession::start(options(&dir), SessionEvents { serial: 1, tx }, &fake_claude()).unwrap();

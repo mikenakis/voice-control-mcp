@@ -43,8 +43,16 @@ pub fn socket_path(state_dir: &Path) -> String {
 /// PEARL: [Claude] On Linux the path of a running program gets " (deleted)" appended once its file is replaced, which
 /// [Claude] `cargo build` does while the daemon runs, so the path is taken when the program starts and kept.
 pub fn exe() -> &'static Path {
-    static EXE: OnceLock<PathBuf> = OnceLock::new();
     EXE.get_or_init(|| std::env::current_exe().unwrap_or_else(|_| PathBuf::from("voice-control-mcp")))
+}
+
+static EXE: OnceLock<PathBuf> = OnceLock::new();
+
+/// [Claude] Makes `exe` return `path` instead of this program, for the tests, whose program is the test runner rather
+/// [Claude] than voice-control-mcp, and which need the hooks of the sessions to run voice-control-mcp.
+/// [Claude] Has no effect once `exe` has been called.
+pub fn use_exe(path: PathBuf) {
+    let _ = EXE.set(path);
 }
 
 /// [Claude] Returns the folder of the repository of Voice Control MCP: the folder above this program that holds the
