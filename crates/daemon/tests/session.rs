@@ -92,6 +92,26 @@ fn a_real_pseudo_terminal_the_session_starts_a_typed_message_is_taken_the_reply_
 }
 
 #[test]
+fn a_real_pseudo_terminal_the_question_whether_to_trust_the_folder_is_reported() {
+    voice_control::paths::use_exe(PathBuf::from(env!("CARGO_BIN_EXE_voice-control-mcp")));
+    let dir = temp_dir();
+    let mut o = options(&dir);
+    o.prompt = "ask whether to trust".into();
+    let (tx, rx) = channel();
+    let session = PtySession::start(o, SessionEvents { serial: 1, tx }, &fake_claude()).unwrap();
+    let until = Instant::now() + Duration::from_secs(30);
+    loop {
+        let left = until.saturating_duration_since(Instant::now());
+        assert!(!left.is_zero(), "timed out waiting for the question; screen: {}", session.screen_tail());
+        if let Ok((_, SessionEvent::TrustPrompt)) = rx.recv_timeout(left) {
+            break;
+        }
+    }
+    session.close();
+    while !matches!(rx.recv_timeout(Duration::from_secs(30)), Ok((_, SessionEvent::Exit(..))) | Err(_)) {}
+}
+
+#[test]
 fn a_missing_working_folder_fails_the_start() {
     let dir = temp_dir();
     let mut o = options(&dir);

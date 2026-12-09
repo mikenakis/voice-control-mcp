@@ -313,6 +313,7 @@ export class PtySession implements SessionHandle {
   private offset = 0;
   private timer: NodeJS.Timeout;
   private trustSeen = false;
+  private started = false; // [Claude] whether the SessionStart hook has fired
   private exited = false;
   private closing = false;
   private typist: Typist;
@@ -359,10 +360,19 @@ export class PtySession implements SessionHandle {
     this.term.onData((d) => {
       this.writeScreenFile(d);
       this.screen = (this.screen + d.toString()).slice(-20000);
-      const flat = flatText(this.screen);
-      if (!this.trustSeen && /trustthisfolder/i.test(flat)) {
-        this.trustSeen = true;
-        cb.onTrustPrompt();
+      // [Claude] Take the words "trust this folder" for the question whether to trust the folder only until the
+      // [Claude] SessionStart hook fires.
+      // [Claude] Claude Code asks that question before it runs any hook, so the words seen later come from the work of
+      // [Claude] the job, such as code shown in a tool result, or a resumed conversation that Claude Code shows again
+      // [Claude] (j268 and j269 on 2026-12-09).
+      // [Claude] Read the events file before deciding, because Claude Code shows a resumed conversation about 0.3 s
+      // [Claude] after the hook fires, sooner than the next poll.
+      if (!this.trustSeen && !this.started && /trustthisfolder/i.test(flatText(this.screen))) {
+        this.poll();
+        if (!this.started) {
+          this.trustSeen = true;
+          cb.onTrustPrompt();
+        }
       }
     });
     this.timer = setInterval(() => this.poll(), 300);
@@ -425,6 +435,7 @@ export class PtySession implements SessionHandle {
         continue;
       }
       if (e.hook_event_name === 'SessionStart') {
+        this.started = true;
         clearTimeout(this.startTimer);
         this.startTimer = undefined;
         this.typist.sessionStarted();

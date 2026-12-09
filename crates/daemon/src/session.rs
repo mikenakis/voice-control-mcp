@@ -513,6 +513,7 @@ impl PtySession {
         let reading = {
             let shared = shared.clone();
             let events = events.clone();
+            let events_file = o.events_file.clone();
             thread::spawn(move || {
                 let mut buf = [0u8; 8192];
                 // [Claude] Keep the bytes of a character split between two reads until the rest arrives.
@@ -534,9 +535,19 @@ impl PtySession {
                     pending.drain(..valid);
                     s.screen.push_str(&text);
                     s.screen = js::last_chars(&s.screen, 20_000);
-                    if !s.trust_seen && flat_text(&s.screen).to_lowercase().contains("trustthisfolder") {
-                        s.trust_seen = true;
-                        events.send(SessionEvent::TrustPrompt);
+                    // [Claude] Take the words "trust this folder" for the question whether to trust the folder only until
+                    // [Claude] the SessionStart hook fires.
+                    // [Claude] Claude Code asks that question before it runs any hook, so the words seen later come from
+                    // [Claude] the work of the job, such as code shown in a tool result, or a resumed conversation that
+                    // [Claude] Claude Code shows again (j268 and j269 on 2026-12-09).
+                    // [Claude] Read the events file before deciding, because Claude Code shows a resumed conversation
+                    // [Claude] about 0.3 s after the hook fires, sooner than the next poll.
+                    if !s.trust_seen && !s.started && flat_text(&s.screen).to_lowercase().contains("trustthisfolder") {
+                        poll(&mut s, &events_file, &events);
+                        if !s.started {
+                            s.trust_seen = true;
+                            events.send(SessionEvent::TrustPrompt);
+                        }
                     }
                 }
             })
