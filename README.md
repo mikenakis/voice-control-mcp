@@ -293,14 +293,14 @@ A Cloudflare Worker (`cloud/`) with one Durable Object, the relay. Voice Claude 
 `/mcp`; the relay forwards each call over the daemon's outbound WebSocket (`/agent`) and answers well
 before claude.ai gives up on a tool call (about 270 s).
 
-The server offers two tools, `tool1` and `tool2`, whose names, descriptions, parameters and server instructions
-never change, because the Claude app resets the "always allow" permission of a tool whenever its definition
-changes. The server instructions name the user and `serverSubject` of the configuration, so those must stay as they
+The server offers two tools, `all_in_one` and `wait`, whose names, descriptions, parameters and server
+instructions never change, because the Claude app resets the "always allow" permission of a tool whenever its
+definition changes. The server instructions name the user and `serverSubject` of the configuration, so those must stay as they
 were when the connector was added. Both definitions are the same except for the name. Each tool takes `action` and
-`parameters`. The actions of `tool1` are `send_to_claude_code`, `get_status`, `anything_waiting`, `answer` and
-`stop`; the only action of `tool2` is `wait_for_machine`, the long wait (`actions` in `shared/protocol.ts`). The
+`parameters`. The actions of `all_in_one` are `send_to_claude_code`, `get_status`, `anything_waiting`, `answer` and
+`stop`; the only action of `wait` is `wait_for_machine`, the long wait (`actions` in `shared/protocol.ts`). The
 wait has a tool of its own because claude.ai runs one call of a tool at a time: while `wait_for_machine` waits,
-voice Claude can still call `tool1`.
+voice Claude can still call `all_in_one`.
 
 Voice Claude never hears of jobs: it sends things to a machine and hears back from it, and every reply speaks of
 the machine ("Orion finished. ..."). Each machine keeps only its current work, plus a warm session for a fast
