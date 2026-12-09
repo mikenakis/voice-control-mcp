@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ntfyNotifier, truncateUtf8 } from '../console/notify.ts';
+import { ntfyNotifier, truncateUtf8 } from '../daemon/notify.ts';
 
 test('truncateUtf8: a string that fits is unchanged', () => {
   assert.equal(truncateUtf8('héllo', 6), 'héllo');

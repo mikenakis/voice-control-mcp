@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { logFile } from '../console/log-file.ts';
+import { logFile } from '../daemon/log-file.ts';
 
 test('logFile: appends lines, and rotates the file once it is over the limit', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'voice-control-log-'));

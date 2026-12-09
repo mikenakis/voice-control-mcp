@@ -7,7 +7,7 @@ using System.IO;
 /// <summary>
 /// [Claude] Appends lines to the log file of the daemon, <c>daemon.log</c> in the state folder, in the format of the
 /// [Claude] daemon, so that one file tells what both did.
-/// [Claude] The daemon renames the file when it grows too big (<c>console/log-file.ts</c>), so each line is appended
+/// [Claude] The daemon renames the file when it grows too big (<c>daemon/log-file.ts</c>), so each line is appended
 /// [Claude] with its own open and close.
 /// </summary>
 sealed class LogFile

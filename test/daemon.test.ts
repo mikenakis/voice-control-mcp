@@ -7,9 +7,9 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { after, test } from 'node:test';
-import { socketPath, startDaemon } from '../console/daemon.ts';
-import type { HookCommand } from '../console/session.ts';
-import type { Job } from '../console/store.ts';
+import { socketPath, startDaemon } from '../daemon/daemon.ts';
+import type { HookCommand } from '../daemon/session.ts';
+import type { Job } from '../daemon/store.ts';
 import { fakeFactory, tempDir } from './helpers.ts';
 
 const state = tempDir();

@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { prepareWorkplace, resolveFolder } from '../console/folders.ts';
+import { prepareWorkplace, resolveFolder } from '../daemon/folders.ts';
 import { gitRepo, tempDir } from './helpers.ts';
 
 test('resolveFolder: default is home, ~ expands, relative is under home', () => {

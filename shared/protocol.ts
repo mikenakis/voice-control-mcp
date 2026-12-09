@@ -1,5 +1,5 @@
 // [Claude] What both halves agree on: the MCP tools voice Claude sees and their actions, and the messages between the
-// cloud relay and the Voice Control MCP daemon over one WebSocket.
+// MCP server on Cloudflare and the Voice Control MCP daemon over one WebSocket.
 // [Claude] Pure TypeScript, importing only shared/config.ts: the Worker and Node both load it.
 // Shape borrowed from GoldenGuts/voice-bridge-claude-code-oss (MIT), bridge/shared/tools.ts.
 
@@ -10,22 +10,22 @@ export { type Machine, machineNamed } from './config.ts';
 /**
  * [Claude] Is the length of the wait of wait_for_machine.
  * [Claude] claude.ai hangs up on a call of this connector after 240 s while no byte of the response has arrived
- * [Claude] ("The connector's server isn't responding", j118 on 2026-11-25), and the relay sends its one JSON reply
+ * [Claude] ("The connector's server isn't responding", j118 on 2026-11-25), and the MCP server sends its one JSON reply
  * [Claude] only at the end.
  * [Claude] The wait therefore ends with a margin of 30 s before that.
  */
 export const MAX_WAIT_SECONDS = 210;
 
 /**
- * [Claude] Is the WebSocket close code with which a daemon ends its connection to the relay when it exits for a
+ * [Claude] Is the WebSocket close code with which a daemon ends its connection to the MCP server when it exits for a
  * [Claude] restart.
- * [Claude] The relay holds the calls for that machine until the daemon is back (up to RESTART_HOLD_SECONDS), instead of
- * [Claude] answering that the machine is not connected.
+ * [Claude] The MCP server holds the calls for that machine until the daemon is back (up to RESTART_HOLD_SECONDS),
+ * [Claude] instead of answering that the machine is not connected.
  */
 export const RESTART_CLOSE_CODE = 4012;
 
 /**
- * [Claude] Is how long after a restart of a daemon the relay holds the calls for its machine.
+ * [Claude] Is how long after a restart of a daemon the MCP server holds the calls for its machine.
  * [Claude] systemd starts the daemon on a Linux machine again 5 s after it exits, and the daemon connects within a few
  * [Claude] seconds more.
  */
@@ -35,7 +35,7 @@ export const RESTART_HOLD_SECONDS = 60;
 export const WAIT_ACTION = 'wait_for_machine';
 
 /**
- * [Claude] How long a call of an action may wait on the machine before answering (the timeout of the relay adds a
+ * [Claude] How long a call of an action may wait on the machine before answering (the timeout of the MCP server adds a
  * [Claude] margin).
  * [Claude] Only wait_for_machine waits, so that every action of `all_in_one`, get_status included, answers at once.
  */
@@ -374,16 +374,16 @@ export interface ToolResult {
   isError?: boolean;
 }
 
-// Messages between the relay (Worker) and the Voice Control MCP daemon over one WebSocket.
-// The daemon sends "ping" as plain text every 30 s; the relay answers "pong" without waking up.
-export type RelayToAgent = { type: 'call'; id: string; tool: string; args: Record<string, unknown> };
-export type AgentToRelay = { type: 'hello'; version: string; host: string } | ({ type: 'result'; id: string } & ToolResult);
+// Messages between the MCP server (Worker) and the Voice Control MCP daemon over one WebSocket.
+// The daemon sends "ping" as plain text every 30 s; the MCP server answers "pong" without waking up.
+export type ServerToAgent = { type: 'call'; id: string; tool: string; args: Record<string, unknown> };
+export type AgentToServer = { type: 'hello'; version: string; host: string } | ({ type: 'result'; id: string } & ToolResult);
 
 /**
- * [Claude] Are the request headers in which a daemon describes its machine when it connects to the relay: the machine
- * [Claude] ("orion"), the letter of its job names ("j"), and how voice Claude names it ("Orion", URI-encoded).
- * [Claude] All the daemons show the relay the same agent token, so these headers are all that tells the machines apart,
- * [Claude] and the relay routes calls by them.
+ * [Claude] Are the request headers in which a daemon describes its machine when it connects to the MCP server: the
+ * [Claude] machine ("orion"), the letter of its job names ("j"), and how voice Claude names it ("Orion", URI-encoded).
+ * [Claude] All the daemons show the MCP server the same agent token, so these headers are all that tells the machines
+ * [Claude] apart, and the MCP server routes calls by them.
  */
 export const MACHINE_HEADER = 'X-Voice-Control-Machine';
 export const JOB_PREFIX_HEADER = 'X-Voice-Control-Job-Prefix';

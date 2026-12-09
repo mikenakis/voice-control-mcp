@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { SessionCallbacks, SessionFactory, SessionHandle, SessionOptions } from '../console/session.ts';
+import type { SessionCallbacks, SessionFactory, SessionHandle, SessionOptions } from '../daemon/session.ts';
 
 export function tempDir(prefix = 'voice-control-test-'): string {
   // [Claude] Use the native realpath, as Voice Control MCP does, so that on Windows the folder has its full long name.

@@ -3,11 +3,11 @@
 // Usage: node spike/startup-probe.ts <cwd> <label> [claude args...]
 
 import { spawn } from 'node:child_process';
-import { flatText, jobEnv } from '../console/session.ts';
+import { flatText, jobEnv } from '../daemon/session.ts';
 
 const [cwd, label, ...args] = process.argv.slice(2);
 const t0 = performance.now();
-const p = spawn('/usr/bin/time', ['-f', '%U %S', 'python3', '-I', new URL('../console/pty.py', import.meta.url).pathname, 'claude', ...args], {
+const p = spawn('/usr/bin/time', ['-f', '%U %S', 'python3', '-I', new URL('../daemon/pty.py', import.meta.url).pathname, 'claude', ...args], {
   cwd,
   env: jobEnv(process.env),
   stdio: ['pipe', 'pipe', 'pipe'],

@@ -4,7 +4,7 @@
     "Nothing is prohibited outright: deny stays empty.",
     "Nothing asks: ask stays empty, and no hook asks; force pushes, destructive sudo commands, ssh, scp, sftp, mail, Drive shares and edits to the permission settings all go through. Rules of conduct that are not permission rules still hold, such as those in ~/.claude/CLAUDE.md.",
     "allow: runs without asking. The rules in extraAllow of the configuration of Voice Control MCP (~/.voice-control-mcp/config.json) are added to these, for the connectors of the owner.",
-    "Jobs run in auto mode (console/session.ts), so the auto mode classifier can still block an action it judges dangerous; it blocks rather than asks.",
+    "Jobs run in auto mode (daemon/session.ts), so the auto mode classifier can still block an action it judges dangerous; it blocks rather than asks.",
     "git is the undo."
   ],
   "deny": [],

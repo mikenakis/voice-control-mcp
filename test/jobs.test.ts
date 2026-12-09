@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { autoStepFrom, COMMAND_STEP_MAX_LENGTH, JobRunner, PROGRESS_NOTE_MAX_LENGTH, latestStep, NOTES_KEPT, questionIn, STUCK_AFTER_MS, summarize, unansweredQueued } from '../console/jobs.ts';
-import type { Notice } from '../console/notify.ts';
-import { claudeArgs } from '../console/session.ts';
-import { Store } from '../console/store.ts';
+import { autoStepFrom, COMMAND_STEP_MAX_LENGTH, JobRunner, PROGRESS_NOTE_MAX_LENGTH, latestStep, NOTES_KEPT, questionIn, STUCK_AFTER_MS, summarize, unansweredQueued } from '../daemon/jobs.ts';
+import type { Notice } from '../daemon/notify.ts';
+import { claudeArgs } from '../daemon/session.ts';
+import { Store } from '../daemon/store.ts';
 import { fakeFactory, gitRepo, tempDir } from './helpers.ts';
 
 function setup(transcripts = true) {
@@ -569,7 +569,7 @@ test('every job gets the permission rules in its settings, read fresh at each st
 });
 
 test('no job starts without readable permission rules', async () => {
-  const { loadPermissions } = await import('../console/daemon.ts');
+  const { loadPermissions } = await import('../daemon/daemon.ts');
   const dir = tempDir();
   assert.throws(() => loadPermissions(path.join(dir, 'missing.json')), /can't be read/);
   fs.writeFileSync(path.join(dir, 'bad.json'), JSON.stringify({ deny: ['x'], ask: 'oops', allow: [] }));
@@ -580,7 +580,7 @@ test('no job starts without readable permission rules', async () => {
 });
 
 test('the real rules file: valid, nothing prohibited, and nothing asks', async () => {
-  const { loadPermissions } = await import('../console/daemon.ts');
+  const { loadPermissions } = await import('../daemon/daemon.ts');
   const r = loadPermissions();
   assert.equal(r.deny.length, 0); // Alex: nothing outright prohibited
   assert.equal(r.ask.length, 0); // [Claude] Alex, 2026-11-27: nothing asks

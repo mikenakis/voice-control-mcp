@@ -2,16 +2,16 @@
   "name": "voice-control-mcp",
   "version": "0.1.0",
   "private": true,
-  "description": "Voice Claude driving Claude Code on your machines through a Cloudflare relay",
+  "description": "Voice Claude driving Claude Code on your machines through an MCP server on Cloudflare",
   "type": "module",
   "engines": {
     "node": ">=26"
   },
   "scripts": {
     "test": "node --import ./test/setup.ts --test \"test/*.test.ts\"",
-    "typecheck": "tsc --noEmit && tsc --noEmit -p cloud",
-    "dev:cloud": "wrangler dev --config cloud/wrangler.jsonc",
-    "deploy:cloud": "node console/deploy-worker.ts"
+    "typecheck": "tsc --noEmit && tsc --noEmit -p mcp-server",
+    "dev:mcp-server": "wrangler dev --config mcp-server/wrangler.jsonc",
+    "deploy:mcp-server": "node daemon/deploy-worker.ts"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261115.1",

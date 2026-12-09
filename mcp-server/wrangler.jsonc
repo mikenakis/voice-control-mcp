@@ -8,12 +8,12 @@
   // CIMD client lookups must not reach private addresses (SSRF protection, workers-oauth-provider).
   "compatibility_flags": ["global_fetch_strictly_public"],
   // Served only on its own subdomain (build step 5); no workers.dev address.
-  // [Claude] The subdomain is not named here, so that each deployer configures their own: `npm run deploy:cloud`
-  // [Claude] (console/deploy-worker.ts) reads it from "domain" in ~/.voice-control-mcp/config.json and passes it to Wrangler as the
-  // [Claude] custom domain and as the variable PUBLIC_URL.
+  // [Claude] The subdomain is not named here, so that each deployer configures their own: `npm run deploy:mcp-server`
+  // [Claude] (daemon/deploy-worker.ts) reads it from "domain" in ~/.voice-control-mcp/config.json and passes it to
+  // [Claude] Wrangler as the custom domain and as the variable PUBLIC_URL.
   "workers_dev": false,
   "durable_objects": { "bindings": [{ "name": "RELAY", "class_name": "Relay" }] },
-  // [Claude] The relay was called the hub when the class was first deployed, so migration v2 renames the class,
+  // [Claude] The class Relay was called Hub when the class was first deployed, so migration v2 renames the class,
   // [Claude] keeping its objects and their storage.
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["Hub"] },
@@ -24,8 +24,8 @@
   // [Claude] namespace that the deployed Worker already has under OAUTH_KV, and creates one on the first deploy.
   "kv_namespaces": [{ "binding": "OAUTH_KV" }],
   "observability": { "enabled": true },
-  // Local only: `wrangler dev` listens on 127.0.0.1; cloud/.dev.vars overrides PUBLIC_URL there.
+  // Local only: `wrangler dev` listens on 127.0.0.1; mcp-server/.dev.vars overrides PUBLIC_URL there.
   "dev": { "ip": "127.0.0.1", "port": 8787 }
   // Secrets (wrangler secret put, never committed): AGENT_TOKEN, GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET,
-  // ALLOWED_GITHUB_IDS. Locally they come from cloud/.dev.vars.
+  // ALLOWED_GITHUB_IDS. Locally they come from mcp-server/.dev.vars.
 }

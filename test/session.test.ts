@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { test } from 'node:test';
-import { claudeArgs, claudeSettings, eventHook, type HookEvent, platformTerminal, PtySession, pythonTerminal, type SessionOptions, withPathFirst } from '../console/session.ts';
+import { claudeArgs, claudeSettings, eventHook, type HookEvent, platformTerminal, PtySession, pythonTerminal, type SessionOptions, withPathFirst } from '../daemon/session.ts';
 import { tempDir } from './helpers.ts';
 
 const FAKE = path.join(import.meta.dirname, 'fake-claude.ts');
@@ -26,7 +26,7 @@ const options = (dir: string, more: Partial<SessionOptions> = {}): SessionOption
 
 test('on Windows every hook runs in exec form, and the PowerShell tool is guarded too', () => {
   const s = claudeSettings(options('/d'), 'win32') as { hooks: Record<string, { matcher?: string; hooks: Record<string, unknown>[] }[]> };
-  assert.deepEqual(s.hooks.Stop[0].hooks[0], { type: 'command', command: process.execPath, args: [path.join(import.meta.dirname, '../console/append-event.ts'), path.join('/d', 'm1.jsonl')] });
+  assert.deepEqual(s.hooks.Stop[0].hooks[0], { type: 'command', command: process.execPath, args: [path.join(import.meta.dirname, '../daemon/append-event.ts'), path.join('/d', 'm1.jsonl')] });
   assert.deepEqual(s.hooks.PermissionRequest[0].hooks[0], { type: 'command', command: 'node', args: ['permission-hook.ts', 'pipe', 'm1'], timeout: 86400 });
   assert.equal(s.hooks.PreToolUse[1].matcher, 'Write|Edit|MultiEdit|NotebookEdit|Bash|PowerShell');
   assert.deepEqual(s.hooks.PreToolUse[1].hooks[0].args, ['home-guard.ts', 'C:\\Users\\m', 'm1']);

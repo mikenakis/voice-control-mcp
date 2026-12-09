@@ -3,11 +3,11 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { agentOf, joinWaiting, routeOf } from '../cloud/routing.ts';
-import { findClaude } from '../console/claude-path.ts';
-import { agentToken, setAgentToken, socketPath } from '../console/daemon.ts';
-import { homePathsIn, writes } from '../console/home-guard.ts';
-import { Store } from '../console/store.ts';
+import { agentOf, joinWaiting, routeOf } from '../mcp-server/routing.ts';
+import { findClaude } from '../daemon/claude-path.ts';
+import { agentToken, setAgentToken, socketPath } from '../daemon/daemon.ts';
+import { homePathsIn, writes } from '../daemon/home-guard.ts';
+import { Store } from '../daemon/store.ts';
 import { actions, checkParameters, JOB_PREFIX_HEADER, MACHINE_HEADER, MACHINE_NAME_HEADER, machineNamed, machineOfRef } from '../shared/protocol.ts';
 import path from 'node:path';
 import { tempDir } from './helpers.ts';
@@ -38,7 +38,7 @@ test('routing: by the reference of a question, else the machine named, else Orio
   assert.equal(routeOf('stop', {}, 'vega'), 'vega');
 });
 
-test('the machine parameter takes any machine name, which the relay routes', () => {
+test('the machine parameter takes any machine name, which the MCP server routes', () => {
   const send = actions().find((a) => a.name === 'send_to_claude_code')!;
   assert.deepEqual(checkParameters(send, { message: 'x', machine: 'Lyra' }), { parameters: { message: 'x', machine: 'Lyra' } });
 });
