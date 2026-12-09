@@ -57,7 +57,7 @@ export function consentPage(d: { clientName: string; clientDomain?: string; redi
   const loopback = d.redirectIsLoopback ? '<p><strong>This sends access to an app on this computer.</strong> Continue only if you just started signing in from it.</p>' : '';
   return page(
     `Allow ${d.clientName}?`,
-    `<h1>Allow Voice Control MCP to control Claude Code on your machines?</h1>
+    `<h1>Voice Control MCP: allow Claude to control Claude Code on your machines?</h1>
 <p>${origin} Access will be sent to <strong>${escapeHtml(d.redirectHost)}</strong>.</p>
 ${loopback}
 <p class="muted">Next you sign in with GitHub. Only allowed GitHub accounts get through.</p>
