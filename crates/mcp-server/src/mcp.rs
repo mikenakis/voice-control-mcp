@@ -252,8 +252,8 @@ mod tests {
     fn list_actions_answers_without_asking_a_machine() {
         let c = sample();
         let listing = block_on(dispatch(&c, "all_in_one", &json!({"action": "list_actions"}), &never)).text;
-        assert!(listing.contains("Only answer what Alex decided"));
-        assert!(listing.contains("If Alex agrees (\"yes\", \"okay\", \"go ahead\"), send yes"));
+        assert!(listing.contains("Only answer what the user decided"));
+        assert!(listing.contains("If the user agrees (\"yes\", \"okay\", \"go ahead\"), send yes"));
     }
 
     #[test]
