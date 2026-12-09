@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { autoStepFrom, COMMAND_STEP_MAX_LENGTH, JobRunner, PROGRESS_NOTE_MAX_LENGTH, latestStep, NOTES_KEPT, questionIn, summarize, unansweredQueued } from '../console/jobs.ts';
+import { autoStepFrom, COMMAND_STEP_MAX_LENGTH, JobRunner, PROGRESS_NOTE_MAX_LENGTH, latestStep, NOTES_KEPT, questionIn, STUCK_AFTER_MS, summarize, unansweredQueued } from '../console/jobs.ts';
+import type { Notice } from '../console/notify.ts';
 import { claudeArgs } from '../console/session.ts';
 import { Store } from '../console/store.ts';
 import { fakeFactory, gitRepo, tempDir } from './helpers.ts';
@@ -335,6 +336,58 @@ test('autoStepFrom: what each tool call is called aloud', () => {
   assert.equal(autoStepFrom('mcp__x__y', {}), undefined);
 });
 
+function notifying() {
+  const home = tempDir();
+  const state = tempDir();
+  const { factory, sessions } = fakeFactory();
+  const sent: Notice[] = [];
+  const runner = new JobRunner({ store: new Store(path.join(state, 'jobs.json')), factory, home, eventsDir: state, screensDir: state, permissionHook: () => 'hook', hasTranscript: () => true, notify: (n) => sent.push(n), stuckCheckMs: 3_600_000 });
+  return { runner, sessions, sent };
+}
+
+test('notifications: finished, a question, a yes or no, and a failure; a stop sends none', () => {
+  const { runner, sessions, sent } = notifying();
+  runner.start({ message: 'tidy up' });
+  assert.equal(sent.length, 0);
+  sessions[0].stop('Tidied.');
+  assert.deepEqual(sent.pop(), { title: 'Orion finished', message: 'Tidied.', priority: 3 });
+  runner.send('j1', 'more');
+  sessions[0].stop('Hmm.\nQUESTION: Which folder?');
+  assert.deepEqual(sent.pop(), { title: 'Orion asks you something', message: 'Which folder?', priority: 4 });
+  runner.send('j1', 'Downloads');
+  runner.requestPermission('j1', { tool_name: 'Bash', tool_input: { command: 'rm x' } });
+  assert.deepEqual(sent.pop(), { title: 'Orion needs a yes or no', message: 'It wants to run the command: rm x.', priority: 4 });
+  runner.stop('j1');
+  assert.equal(sent.length, 0);
+  runner.send('j1', 'again');
+  sessions[0].cb.onUndelivered('Lost.');
+  assert.equal(sent.pop()?.title, 'Orion failed');
+  runner.shutdown();
+});
+
+test('stuck: a quiet working job is reported once per quiet spell, and never stopped', (t) => {
+  // [Claude] Control the clock, because on a fast machine "Linked" below can land in the same millisecond as "Started
+  // [Claude] the build", and then it counts as the same quiet spell.
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
+  const { runner, sessions, sent } = notifying();
+  runner.start({ message: 'long build' });
+  runner.progress('j1', 'Started the build');
+  const at = runner.get('j1').activityAt!;
+  runner.checkStuck(at + STUCK_AFTER_MS - 1);
+  assert.equal(sent.length, 0);
+  runner.checkStuck(at + STUCK_AFTER_MS);
+  assert.deepEqual(sent.pop(), { title: 'Orion looks stuck', message: 'No activity for 10 minutes on: long build. Latest step: Started the build', priority: 4 });
+  runner.checkStuck(at + 2 * STUCK_AFTER_MS);
+  assert.equal(sent.length, 0); // [Claude] once per quiet spell
+  assert.equal(runner.get('j1').status, 'working');
+  assert.equal(sessions[0].interrupted, 0);
+  t.mock.timers.tick(1);
+  runner.progress('j1', 'Linked');
+  runner.checkStuck(runner.get('j1').activityAt! + STUCK_AFTER_MS);
+  assert.equal(sent.pop()?.title, 'Orion looks stuck');
+  runner.shutdown();
+});
+
 test('a session that never starts fails the job with its screen, and is closed', () => {
   const { runner, sessions, state } = setup();
   runner.start({ message: 'x' });
@@ -536,8 +589,12 @@ test('the real rules file: valid, nothing prohibited, and nothing asks', async (
   for (const rule of r.allow) assert.ok(!r.deny.includes(rule) && !r.ask.includes(rule), `${rule} is in two lists`);
 });
 
-test('a turn that fails with an API error fails the job with the reason, and closes the session', () => {
-  const { runner, sessions } = setup();
+test('a turn that fails with an API error fails the job with the reason, tells Alex, and closes the session', () => {
+  const home = tempDir();
+  const state = tempDir();
+  const { factory, sessions } = fakeFactory();
+  const sent: Notice[] = [];
+  const runner = new JobRunner({ store: new Store(path.join(state, 'jobs.json')), factory, home, eventsDir: state, screensDir: state, permissionHook: () => 'hook', hasTranscript: () => true, notify: (n) => void sent.push(n) });
   runner.start({ message: 'add a rule' });
   sessions[0].cb.onEvent({ hook_event_name: 'UserPromptSubmit', prompt: 'add a rule' });
   sessions[0].cb.onEvent({ hook_event_name: 'StopFailure', error: 'authentication_failed', last_assistant_message: 'Login expired · Please run /login' });
@@ -545,6 +602,7 @@ test('a turn that fails with an API error fails the job with the reason, and clo
   assert.equal(job.status, 'failed');
   assert.match(job.error!, /not logged in.*\/login.*Login expired/);
   assert.equal(sessions[0].closed, true);
+  assert.equal(sent.pop()?.title, 'Orion failed');
   // [Claude] The next message starts a new process.
   runner.send('j1', 'again');
   assert.equal(sessions.length, 2);
@@ -582,7 +640,7 @@ const agent = (id: string) => ({ hook_event_name: 'PostToolUse', tool_name: 'Age
 const ended = (id: string) => ({ hook_event_name: 'UserPromptSubmit', prompt: `<task-notification>\n<task-id>${id}</task-id>\n<status>completed</status>\n</task-notification>` });
 
 test('a job with background tasks finishes once, after the last task ends, with all its replies (j55)', () => {
-  const { runner, sessions } = setup();
+  const { runner, sessions, sent } = withNotices();
   runner.start({ message: 'x' });
   const s = sessions[0];
   s.cb.onEvent({ hook_event_name: 'UserPromptSubmit', prompt: 'x' });
@@ -602,6 +660,7 @@ test('a job with background tasks finishes once, after the last task ends, with 
   assert.equal(job.lastReply, 'the real report\n\nthe server stopped');
   assert.equal(job.turns, 1);
   assert.equal(job.background, undefined);
+  assert.deepEqual(sent.filter((n) => n.title.endsWith(' finished')).map((n) => n.title), ['Orion finished']);
   runner.shutdown();
 });
 
@@ -683,24 +742,30 @@ test('the background tasks of a session are forgotten when it exits', () => {
   assert.equal(runner.get('j1').status, 'failed');
 });
 
-test('a turn cut off by a restart of Voice Control MCP fails the job with the reason', () => {
+function withNotices() {
   const home = tempDir();
   const state = tempDir();
-  const { factory } = fakeFactory();
+  const { factory, sessions } = fakeFactory();
+  const sent: Notice[] = [];
   const file = path.join(state, 'jobs.json');
-  const make = (store: Store) => new JobRunner({ store, factory, home, eventsDir: state, screensDir: state, permissionHook: () => 'hook', hasTranscript: () => true });
-  const runner = make(new Store(file));
+  const store = new Store(file);
+  const make = (s = store) => new JobRunner({ store: s, factory, home, eventsDir: state, screensDir: state, permissionHook: () => 'hook', hasTranscript: () => true, notify: (n) => void sent.push(n) });
+  return { runner: make(), make, sessions, sent, file };
+}
+
+test('a turn cut off by a restart of Voice Control MCP fails the job and tells Alex', () => {
+  const { runner, make, sent, file } = withNotices();
   runner.start({ message: 'long work' });
   // [Claude] Start a second runner on the same jobs file without closing the first, like a daemon that was killed.
   const again = make(new Store(file));
   assert.equal(again.get('j1').status, 'failed');
-  assert.equal(again.get('j1').error, 'Voice Control MCP restarted during this turn. Send the message again to carry on.');
+  assert.deepEqual(sent.pop(), { title: 'Orion failed', message: 'Voice Control MCP restarted during this turn. Send the message again to carry on.', priority: 4 });
   again.shutdown();
   runner.shutdown();
 });
 
 test('a signal Voice Control MCP does not understand fails a busy job with the reason, and is reported for an idle one', () => {
-  const { runner, sessions } = setup();
+  const { runner, sessions, sent } = withNotices();
   runner.start({ message: 'x' });
   sessions[0].cb.onEvent({ hook_event_name: 'Notification', notification_type: 'auth_success' });
   sessions[0].cb.onEvent({ hook_event_name: 'SessionStart' });
@@ -708,6 +773,7 @@ test('a signal Voice Control MCP does not understand fails a busy job with the r
   sessions[0].cb.onEvent({ hook_event_name: 'Notification', notification_type: 'elicitation_dialog', message: 'Server wants input' });
   assert.equal(runner.get('j1').status, 'failed');
   assert.match(runner.get('j1').error!, /doesn't understand: a notification of type elicitation_dialog: Server wants input/);
+  assert.equal(sent.pop()?.title, 'Orion failed');
   assert.equal(sessions[0].closed, true);
 
   runner.send('j1', 'again');
@@ -720,9 +786,11 @@ test('a signal Voice Control MCP does not understand fails a busy job with the r
 
   runner.send('j1', 'last');
   sessions[3].stop('ok');
+  sent.length = 0;
   runner.takeNotices();
   sessions[3].cb.onEvent({ hook_event_name: 'BrandNewHook' });
   assert.equal(runner.get('j1').status, 'done');
+  assert.equal(sent.pop()?.title, 'Orion: Claude Code sent something unknown');
   assert.match(runner.takeNotices().join(' '), /doesn't understand: a hook event named BrandNewHook/);
   runner.shutdown();
 });

@@ -13,6 +13,7 @@ import { prepareWorkplace, realPath, resolveFolder } from './folders.ts';
 import { START_TIMEOUT_MS, type HookCommand, type HookEvent, type PermissionRules, type SessionFactory, type SessionHandle } from './session.ts';
 import { MACHINE, MACHINE_NAME, MACHINE_SUBJECT } from './machine.ts';
 import { capital, config, user } from '../shared/config.ts';
+import type { Notifier } from './notify.ts';
 import type { Job, ProgressStep, Store } from './store.ts';
 
 export type Decision = { behavior: 'allow' } | { behavior: 'deny'; message: string };
@@ -47,7 +48,17 @@ export interface RunnerOptions {
    */
   warm?: boolean;
   warmDelayMs?: number;
+  /** [Claude] Sends a push notification to the user: a job finished, failed, needs the user, or looks stuck. */
+  notify?: Notifier;
+  /** [Claude] How long a working job may go without activity before it looks stuck (default STUCK_AFTER_MS). */
+  stuckAfterMs?: number;
+  /** [Claude] How often working jobs are checked for being stuck (default STUCK_CHECK_MS). */
+  stuckCheckMs?: number;
 }
+
+/** [Claude] How long a working job may go without activity before the user is told that it looks stuck. */
+export const STUCK_AFTER_MS = 10 * 60_000;
+export const STUCK_CHECK_MS = 60_000;
 
 const BUSY = new Set(['working', 'permission']);
 /** [Claude] The longest progress note kept, because voice Claude reads it aloud. */
@@ -283,12 +294,15 @@ export class JobRunner {
   private notices: string[] = [];
   private warmTimer?: NodeJS.Timeout;
   private warmPausedUntil = 0;
+  private stuckTimer?: NodeJS.Timeout;
+  private stuckAlerted = new Map<string, number>(); // [Claude] job id → the activityAt it was reported stuck for
   private submitted = new Set<string>(); // [Claude] ids of jobs whose current turn Claude Code has taken (UserPromptSubmit)
   private onIdle?: () => void; // [Claude] set by restartWhenIdle
 
   constructor(o: RunnerOptions) {
     this.o = o;
     // A turn that was running when Voice Control MCP stopped can't be followed any more.
+    // [Claude] Fail it through update, so that the user is told, because every failed job must reach the user.
     for (const j of o.store.all()) {
       if (BUSY.has(j.status)) {
         this.update(j, { status: 'failed', permission: undefined, error: 'Voice Control MCP restarted during this turn. Send the message again to carry on.' });
@@ -300,12 +314,50 @@ export class JobRunner {
       if (j.status === 'held') this.runHeld(j);
     }
     this.scheduleWarm();
+    if (o.notify) {
+      this.stuckTimer = setInterval(() => this.checkStuck(Date.now()), o.stuckCheckMs ?? STUCK_CHECK_MS);
+      this.stuckTimer.unref?.();
+    }
   }
 
-  /** [Claude] Applies a change to a job, then restarts Voice Control MCP if a restart waits for it to become idle. */
+  /**
+   * [Claude] Applies a change to a job, restarts Voice Control MCP if a restart waits for it to become idle, and tells
+   * [Claude] the user about a change of status that matters: a job finished, failed, or waits for an answer.
+   */
   private update(job: Job, change: Partial<Job>) {
+    const before = job.status;
     this.o.store.update(job, change);
     this.restartIfIdle();
+    if (!this.o.notify || !this.adopted(job) || job.status === before) return;
+    const reply = (job.lastReply ?? '').trim();
+    switch (job.status) {
+      case 'done':
+        return this.o.notify({ title: `${MACHINE_SUBJECT} finished`, message: reply || job.title, priority: 3 });
+      case 'question':
+        return this.o.notify({ title: `${MACHINE_SUBJECT} asks you something`, message: questionIn(reply) ?? reply, priority: 4 });
+      case 'permission':
+        return this.o.notify({ title: `${MACHINE_SUBJECT} needs a yes or no`, message: `It wants to ${job.permission?.summary ?? 'do something'}.`, priority: 4 });
+      case 'failed':
+        return this.o.notify({ title: `${MACHINE_SUBJECT} failed`, message: job.error ?? job.title, priority: 4 });
+    }
+  }
+
+  /**
+   * [Claude] Tells the user once about a working job that has shown no activity for stuckAfterMs, and never stops it,
+   * [Claude] so that the user decides.
+   * [Claude] A job that becomes active again and then goes quiet again is reported again.
+   */
+  checkStuck(now: number) {
+    const after = this.o.stuckAfterMs ?? STUCK_AFTER_MS;
+    for (const job of this.o.store.all()) {
+      if (job.status !== 'working') continue;
+      const since = job.activityAt ?? job.updatedAt;
+      if (now - since < after || this.stuckAlerted.get(job.id) === since) continue;
+      this.stuckAlerted.set(job.id, since);
+      const step = latestStep(job);
+      const note = step ? ` Latest step: ${step.note}` : '';
+      this.o.notify?.({ title: `${MACHINE_SUBJECT} looks stuck`, message: `No activity for ${Math.floor((now - since) / 60_000)} minutes on: ${job.title}.${note}`, priority: 4 });
+    }
   }
 
   /** The home folder jobs are relative to. */
@@ -414,6 +466,7 @@ export class JobRunner {
    */
   private forgetAllBut(keep: Job) {
     for (const old of this.o.store.keepOnly(keep.id)) {
+      this.stuckAlerted.delete(old.id);
       this.submitted.delete(old.id);
       const events = path.join(this.o.eventsDir, `${old.id}.jsonl`);
       for (const file of [events, events.replace(/\.jsonl$/, '.settings.json'), path.join(this.o.screensDir, `${old.id}.log`)]) {
@@ -543,6 +596,7 @@ export class JobRunner {
   /** End the live and warm sessions (the daemon is shutting down). */
   shutdown() {
     clearTimeout(this.warmTimer);
+    clearInterval(this.stuckTimer);
     this.live?.handle.close();
     this.warm?.handle.close();
     this.warm = undefined;
@@ -796,12 +850,13 @@ export class JobRunner {
   /**
    * [Claude] Fails the turn of a job when its session sends a signal Voice Control MCP doesn't understand, because
    * [Claude] Voice Control MCP can't tell whether the turn still runs; a job that isn't busy keeps its status, but the
-   * [Claude] user is told at the next call.
+   * [Claude] user is told through a push notification and at the next call.
    */
   private notUnderstood(job: Job, what: string, handle: SessionHandle) {
     const error = `Claude Code sent something Voice Control MCP doesn't understand: ${what}. A Claude Code update may have changed it. Send the message again.`;
     if (BUSY.has(job.status)) return this.fail(job, error, handle);
     this.addNotice(error);
+    this.o.notify?.({ title: `${MACHINE_SUBJECT}: Claude Code sent something unknown`, message: error, priority: 4 });
   }
 
   /** [Claude] Called with a line of the events file of a job that isn't one JSON object. */

@@ -25,6 +25,7 @@ import { CONFIG } from './config.ts';
 import { agentToken, paths, RESTART_EXIT_CODE, setAgentToken, startDaemon } from './daemon.ts';
 import path from 'node:path';
 import { logFile } from './log-file.ts';
+import { NTFY_SERVER, ensureTopic, ntfyNotifier } from './notify.ts';
 import type { Job } from './store.ts';
 import { activity } from './tools.ts';
 
@@ -60,6 +61,12 @@ first if there is none. The cloud relay needs the same token as its secret AGENT
 
 With "set": asks for a token made on another machine (all machines share one) and stores it in place of
 the old one. Restart the daemon afterwards (voice-control-mcp restart).`,
+
+  ntfy: `voice-control-mcp ntfy
+
+Prints the ntfy topic to which the daemon sends push notifications (a failed job, a job that looks stuck),
+making the topic first if there is none, and sends a test notification to it. Subscribe to the printed
+address in the ntfy app.`,
 
   send: `voice-control-mcp send [-f <folder>] [--outside-home] [-w] <message>
 voice-control-mcp send -j <job> [-w] <message>
@@ -131,6 +138,7 @@ Commands:
   progress   Records a progress note of a running job (also: voice-control-progress).
   restart    Restarts the daemon once no job is busy.
   token      Prints or stores the agent token.
+  ntfy       Shows the push notification topic and sends a test notification.
   help       Shows this list, or the help of a command.
 
 Run "voice-control-mcp help <command>" or "voice-control-mcp <command> --help" for the options of a command.`;
@@ -289,6 +297,16 @@ async function main() {
       rl.close();
       setAgentToken(paths(), token);
       return console.log('Saved. Restart the daemon (voice-control-mcp restart) to connect with it.');
+    }
+    case 'ntfy': {
+      // [Claude] Create the topic if needed and send a test notification straight to ntfy, not through the daemon.
+      const topic = ensureTopic(path.join(paths().stateDir, 'ntfy-topic'));
+      console.log(`Subscribe to this in the ntfy app: ${NTFY_SERVER}/${topic}`);
+      let failure = '';
+      ntfyNotifier(topic, (m) => (failure = m))({ title: 'Voice Control MCP test', message: 'Notifications from Voice Control MCP arrive here.', priority: 3 });
+      await new Promise((r) => setTimeout(r, 5000));
+      console.log(failure || 'Test notification sent. Restart the daemon (voice-control-mcp restart) if it ran without a topic.');
+      return;
     }
     case 'send': {
       const message = rest.join(' ').trim();
