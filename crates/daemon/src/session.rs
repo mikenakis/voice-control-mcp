@@ -50,6 +50,8 @@ const COLUMNS: u16 = 160;
 const ROWS: u16 = 50;
 /// [Claude] The Up arrow key, which moves the queued messages of Claude Code into its input box.
 const UP: &str = "\x1b[A";
+/// [Claude] The request of a program for the cursor position (Device Status Report).
+const DSR: &[u8] = b"\x1b[6n";
 /// [Claude] How often the events file is read while no message is being typed.
 const POLL_INTERVAL_MS: u64 = 300;
 
@@ -525,6 +527,13 @@ impl PtySession {
                     };
                     let mut s = shared.lock().unwrap();
                     s.write_screen_file(&buf[..n]);
+                    // [Claude] Answer the request for the cursor position, because portable-pty creates the ConPTY
+                    // [Claude] with PSEUDOCONSOLE_INHERIT_CURSOR, so ConPTY sends that request first and runs nothing
+                    // [Claude] until it gets an answer.
+                    if windows && buf[..n].windows(DSR.len()).any(|w| w == DSR) {
+                        let _ = s.writer.write_all(b"\x1b[1;1R");
+                        let _ = s.writer.flush();
+                    }
                     pending.extend_from_slice(&buf[..n]);
                     let valid = match std::str::from_utf8(&pending) {
                         Ok(_) => pending.len(),
