@@ -272,7 +272,9 @@ bin/voice-control-mcp status [job] [-w] | list | answer yes|no [job] | stop [job
   only of the machine and its current work (see "The MCP server on Cloudflare").
 - No worktrees: a job works directly in the real folder, on the current branch, and git is the undo.
   A job records its repository, branch and starting commit, and is told not to rewrite history, switch
-  branches, stash, or discard changes it didn't make. One job at a time, so jobs can't collide.
+  branches, stash, or discard changes it didn't make. Before it works in any git repository, a job is told to run
+  `git status` there and to report uncommitted changes it didn't make (leftovers of an earlier job or of manual
+  work) before doing anything else. One job at a time, so jobs can't collide.
 - A message sent to a job while its turn runs is typed into its session, where Claude Code queues it, as when
   someone types into a working Claude Code. Voice Control MCP reports it as queued (`queued: true` from the daemon,
   "Queued" to voice Claude). Claude Code hands it to the running turn after its next tool call, or runs it as a

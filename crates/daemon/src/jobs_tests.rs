@@ -414,6 +414,7 @@ fn a_job_in_a_project_repository_works_in_the_folder_itself_on_its_branch() {
     assert_eq!(s.opts.add_dir, None);
     assert!(s.opts.append_system_prompt.contains(", on branch main. You work directly there"));
     assert!(s.opts.append_system_prompt.contains("Don't rewrite history"));
+    assert!(s.opts.append_system_prompt.contains("uncommitted changes that you did not make, report them"));
 }
 
 #[test]

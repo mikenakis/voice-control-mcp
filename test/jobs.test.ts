@@ -244,6 +244,7 @@ test('a job in a project repository works in the folder itself, on its branch', 
   assert.equal(sessions[0].opts.addDir, undefined);
   assert.match(sessions[0].opts.appendSystemPrompt, /in the git repository .*, on branch main\. You work directly there/);
   assert.match(sessions[0].opts.appendSystemPrompt, /Don't rewrite history/);
+  assert.match(sessions[0].opts.appendSystemPrompt, /uncommitted changes that you did not make, report them/);
 });
 
 test('a job outside any repository is warned there is no undo', () => {
