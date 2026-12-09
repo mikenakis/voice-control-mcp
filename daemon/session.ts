@@ -18,6 +18,9 @@
 // [Claude]   instead of --permission-mode.
 // [Claude] - On Windows, the pseudo-terminal is ConPTY through node-pty, because pty.py uses Python modules
 // [Claude]   that exist only on Unix; the hooks run as programs with arguments (exec form), without a shell.
+// [Claude] Running `claude --remote-control` in a pseudo-terminal with hooks that append to an events file is the
+// [Claude] approach of GoldenGuts/voice-bridge-claude-code-oss (MIT), bridge/agent/cli.ts; the pieces of code taken
+// [Claude] from that file are marked where they appear (see THIRD-PARTY-NOTICES.md).
 
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -131,6 +134,7 @@ function hook(h: HookCommand, extra: Record<string, unknown> = {}): Record<strin
  * [Claude] Returns the hook that appends the hook input to the events file of the job: a shell command on Linux, and
  * [Claude] append-event.ts on Windows, where the shell that Claude Code picks is not known.
  */
+// [Claude] The shell command is from GoldenGuts/voice-bridge-claude-code-oss (MIT), bridge/agent/cli.ts, `cliArgs`.
 export function eventHook(eventsFile: string, platform = process.platform): HookCommand {
   if (platform === 'win32') return { command: process.execPath, args: [APPEND_EVENT, eventsFile] };
   return `cat >> ${shq(eventsFile)}; echo >> ${shq(eventsFile)}`;
@@ -187,6 +191,8 @@ export function claudeArgs(o: SessionOptions, platform = process.platform, setti
 }
 
 /** The environment for a job: without the markers of a Claude Code session the daemon may run under. */
+// [Claude] The filter of the variables is from GoldenGuts/voice-bridge-claude-code-oss (MIT), bridge/agent/cli.ts,
+// [Claude] `CliProcess` constructor.
 export function jobEnv(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...base, TERM: 'xterm-256color' };
   for (const k of Object.keys(env)) if (/^CLAUDE(CODE$|_CODE_|_AGENT_SDK|_PID$|_EFFORT$|_PREVIEW)/.test(k)) delete env[k];
@@ -204,6 +210,8 @@ export function withPathFirst(env: NodeJS.ProcessEnv, dir: string, delimiter = p
 }
 
 /** Terminal output as plain text: escape codes and whitespace removed (the TUI positions words with escapes). */
+// [Claude] The patterns of the escape codes are from GoldenGuts/voice-bridge-claude-code-oss (MIT),
+// [Claude] bridge/agent/cli.ts, `CliProcess.screenText`.
 export function flatText(screen: string): string {
   return screen
     .replace(/\x1b\][^\x07]*\x07/g, '')
@@ -316,6 +324,8 @@ export class PtySession implements SessionHandle {
   private startTimer?: NodeJS.Timeout;
 
   constructor(o: SessionOptions, cb: SessionCallbacks, terminal: TerminalFactory = platformTerminal, claude = CLAUDE, platform = process.platform) {
+    // [Claude] Start reading the events file at its end: from GoldenGuts/voice-bridge-claude-code-oss (MIT),
+    // [Claude] bridge/agent/cli.ts, `CliProcess` constructor.
     fs.mkdirSync(path.dirname(o.eventsFile), { recursive: true });
     if (!fs.existsSync(o.eventsFile)) fs.writeFileSync(o.eventsFile, '');
     this.offset = fs.statSync(o.eventsFile).size;
@@ -386,6 +396,7 @@ export class PtySession implements SessionHandle {
     if (this.screenBytes >= SCREEN_FILE_MAX_BYTES) fs.writeSync(this.screenFd, `\r\n=== screen file full (${SCREEN_FILE_MAX_BYTES} bytes): nothing more is written ===\r\n`);
   }
 
+  // [Claude] Adapted from GoldenGuts/voice-bridge-claude-code-oss (MIT), bridge/agent/cli.ts, `CliProcess.poll`.
   private poll() {
     const file = this.eventsFile;
     let size: number;
@@ -424,6 +435,7 @@ export class PtySession implements SessionHandle {
   }
 
   /** The terminal's text, escape codes removed, lines kept (for error messages). */
+  // [Claude] From GoldenGuts/voice-bridge-claude-code-oss (MIT), bridge/agent/cli.ts, `CliProcess.screenText`.
   screenText(): string {
     return this.screen
       .replace(/\x1b\][^\x07]*\x07/g, '')

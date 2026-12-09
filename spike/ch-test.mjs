@@ -2,6 +2,8 @@
 // loaded via --dangerously-load-development-channels. No PermissionRequest hook: approvals must come
 // through the channel. Usage: node ch-test.mjs <dir>
 // Env: DISCOVER=1 dumps the start-up screen and exits; DEV_KEY = keys that accept the dev-channels warning.
+// [Claude] The events hook and the filter of the environment variables are from
+// [Claude] GoldenGuts/voice-bridge-claude-code-oss (MIT), bridge/agent/cli.ts (see THIRD-PARTY-NOTICES.md).
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';

@@ -1,5 +1,7 @@
 // Interactive `claude --remote-control` in a pty (GoldenGuts' approach), with hooks for progress
 // and a PermissionRequest hook (hook-approver.sh) for approvals. Usage: node rc-test.mjs <dir>
+// [Claude] The events hook and the filter of the environment variables are from
+// [Claude] GoldenGuts/voice-bridge-claude-code-oss (MIT), bridge/agent/cli.ts (see THIRD-PARTY-NOTICES.md).
 // Turn 1 asks for rc1.txt, turn 2 (typed after the first Stop) asks for rc2.txt, then /exit.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
