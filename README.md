@@ -523,8 +523,6 @@ Same code, with these differences (`process.platform === 'win32'`):
   - It writes its own lines (`tray: ...`) and the error output of the daemon (`daemon: ...`) to `daemon.log` too, so
     one file tells everything.
   - It runs from its build folder in the repository, so a change to `tray/` needs a rebuild, after "Quit".
-- `console/cli.ts` only runs `daemon/cli.ts`, for tray applications built before the folder `console/` was renamed to
-  `daemon/`; it goes away once every tray application has been rebuilt.
 
 ### A machine without GitHub credentials
 
