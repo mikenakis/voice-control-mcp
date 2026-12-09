@@ -10,4 +10,7 @@
 		<RootNamespace>ClaudeBridgeTray</RootNamespace>
 		<ApplicationIcon>VoiceMcp.ico</ApplicationIcon>
 	</PropertyGroup>
+	<ItemGroup>
+		<EmbeddedResource Include="VoiceMcp.ico" LogicalName="VoiceMcp.ico" />
+	</ItemGroup>
 </Project>
