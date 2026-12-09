@@ -98,8 +98,8 @@ In GitHub, open Settings → Developer settings → OAuth Apps → New OAuth App
 - Authorization callback URL: `https://voice-control-mcp.example.com/callback`
 
 Keep its client ID, and generate a client secret and keep it too. Then find the numeric id of each GitHub account
-that may sign in, with `gh api users/<username> --jq .id` or at `https://api.github.com/users/<username>`. The
-bridge checks ids, not usernames, because a username can be renamed and then taken by someone else.
+that may sign in, with `gh api users/<username> --jq .id` or at `https://api.github.com/users/<username>`.
+Voice Control MCP checks ids, not usernames, because a username can be renamed and then taken by someone else.
 
 ### 3. Deploy the Worker to Cloudflare
 
@@ -192,7 +192,7 @@ If your home folder is a git repository (see "Home config repository" below), Vo
 that the repository doesn't track yet, before a job changes the file, so that you can restore the original. If it is not
 a git repository, Voice Control MCP leaves it alone.
 
-## Bridge daemon
+## The daemon
 
 Needs Node.js 26+ (it runs the TypeScript directly) and Claude Code logged in with a claude.ai account.
 
@@ -236,8 +236,8 @@ bin/voice-control-mcp status [job] [-w] | list | answer yes|no [job] | stop [job
   notification type, an unreadable event line) fails the running job with the reason; for a job that
   isn't running, the user is told at the next call of voice Claude.
 - Voice Control MCP sends no push notifications. A job that finishes, fails, asks something or looks stuck after the
-  call has ended is found out only when voice Claude asks (`anything_waiting`, `get_status`). A turn cut off by a bridge
-  restart fails the job when the daemon starts again.
+  call has ended is found out only when voice Claude asks (`anything_waiting`, `get_status`). A turn cut off by a restart
+  fails the job when the daemon starts again.
 - A job in a project repository (any git repository other than the home config repository) runs in that folder. A
   job anywhere else, home included, starts in `~/jobs` with its folder added (`--add-dir`): Claude Code never saves
   trust for the home folder itself.
