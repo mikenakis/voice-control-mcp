@@ -556,3 +556,9 @@ finished. Fixes:
 Not done: a faster model or lower effort for voice jobs; an SSD.
 
 `npm test` runs the tests (a fake Claude Code); `npm run typecheck` checks both halves.
+
+## Credits
+
+Voice Control MCP builds on [Voice Bridge for Claude Code](https://github.com/GoldenGuts/voice-bridge-claude-code-oss)
+by GoldenGuts (MIT License): its approach to running Claude Code under Remote Control, its relay through Cloudflare,
+and parts of its code. `THIRD-PARTY-NOTICES.md` lists what was taken, where it went, and the license.
