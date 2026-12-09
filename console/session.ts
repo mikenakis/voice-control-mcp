@@ -222,13 +222,35 @@ export interface Terminal {
 /** [Claude] Starts a program in a pseudo-terminal through pty.py (Linux). */
 export function pythonTerminal(file: string, args: string[], cwd: string, env: NodeJS.ProcessEnv): Terminal {
   const proc = spawn('python3', ['-I', PTY, file, ...args], { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
+  const dataCallbacks: ((data: Buffer | string) => void)[] = [];
+  const exitCallbacks: ((code: number | null) => void)[] = [];
+  let exited = false;
+  const exit = (code: number | null) => {
+    if (exited) return;
+    exited = true;
+    for (const cb of exitCallbacks) cb(code);
+  };
+  // [Claude] Report a failed start as output followed by an exit, so that only the job of this terminal fails.
+  // [Claude] Without an 'error' listener, Node throws the error and the whole daemon exits.
+  // [Claude] Node may or may not emit 'exit' after 'error', so `exit` reports the exit only once.
+  // [Claude] PEARL: When the working folder does not exist, Node reports `spawn python3 ENOENT`, as if python3 were
+  // [Claude] missing, so the message names the folder instead.
+  proc.on('error', (e) => {
+    const reason = fs.existsSync(cwd) ? e.message : `the working folder ${cwd} does not exist`;
+    for (const cb of dataCallbacks) cb(`\r\nCould not start ${file}: ${reason}\r\n`);
+    exit(null);
+  });
+  proc.on('exit', (code) => exit(code));
   return {
-    write: (data) => void proc.stdin.write(data),
+    write: (data) => {
+      if (!exited) proc.stdin.write(data);
+    },
     onData: (cb) => {
+      dataCallbacks.push(cb);
       proc.stdout.on('data', cb);
       proc.stderr.on('data', cb);
     },
-    onExit: (cb) => void proc.on('exit', (code) => cb(code)),
+    onExit: (cb) => void exitCallbacks.push(cb),
     kill: () => void proc.kill('SIGTERM'),
   };
 }

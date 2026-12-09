@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { test } from 'node:test';
-import { claudeArgs, claudeSettings, eventHook, type HookEvent, platformTerminal, PtySession, type SessionOptions, withPathFirst } from '../console/session.ts';
+import { claudeArgs, claudeSettings, eventHook, type HookEvent, platformTerminal, PtySession, pythonTerminal, type SessionOptions, withPathFirst } from '../console/session.ts';
 import { tempDir } from './helpers.ts';
 
 const FAKE = path.join(import.meta.dirname, 'fake-claude.ts');
@@ -41,6 +41,16 @@ test('on Linux the event hook stays a shell command', () => {
 test('with a settings file, --settings names the file', () => {
   const a = claudeArgs(options('/d'), 'win32', 'C:\\state\\m1.settings.json');
   assert.equal(a[a.indexOf('--settings') + 1], 'C:\\state\\m1.settings.json');
+});
+
+test('on Linux a missing working folder fails the terminal instead of throwing', { skip: process.platform === 'win32' }, async () => {
+  const missing = path.join(tempDir(), 'missing');
+  const terminal = pythonTerminal('claude', [], missing, process.env);
+  let output = '';
+  terminal.onData((d) => void (output += d.toString()));
+  const code = await new Promise<number | null>((resolve) => terminal.onExit(resolve));
+  assert.equal(code, null);
+  assert.match(output, new RegExp(`the working folder ${missing} does not exist`));
 });
 
 test('withPathFirst keeps the name the PATH variable has', () => {
