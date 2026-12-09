@@ -31,10 +31,18 @@ function turn(prompt: string) {
   fire('Stop', { last_assistant_message: `echo: ${prompt}` });
 }
 
-fire('SessionStart', { source: 'startup' });
-process.stdout.write('fake claude ready\r\n');
 const given = args.indexOf('--');
-if (given >= 0) turn(args[given + 1]);
+// [Claude] Given the prompt "ask whether to trust", ask that question and start no session, as Claude Code does in a
+// [Claude] folder that is not trusted.
+if (given >= 0 && args[given + 1] === 'ask whether to trust') {
+  process.stdout.write('Do you trust this folder?\r\n');
+} else {
+  fire('SessionStart', { source: 'startup' });
+  // [Claude] Show the words "trust this folder" right after SessionStart, as Claude Code does when it shows again a
+  // [Claude] resumed conversation that contains them.
+  process.stdout.write('Yes, I trust this folder.\r\nfake claude ready\r\n');
+  if (given >= 0) turn(args[given + 1]);
+}
 
 if (process.stdin.isTTY) process.stdin.setRawMode(true);
 let line = '';

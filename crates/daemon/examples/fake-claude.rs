@@ -100,11 +100,21 @@ fn main() {
     let settings: Value = serde_json::from_str(&text).unwrap_or_default();
     let fake = Fake { hooks: settings["hooks"].clone(), session_id: after("--session-id") };
 
-    fake.fire("SessionStart", json!({ "source": "startup" }), None);
-    print!("fake claude ready\r\n");
-    let _ = std::io::stdout().flush();
-    if args.iter().any(|a| a == "--") {
-        fake.turn(&after("--"));
+    let prompt = args.iter().any(|a| a == "--").then(|| after("--"));
+    // [Claude] Given the prompt "ask whether to trust", ask that question and start no session, as Claude Code does in a
+    // [Claude] folder that is not trusted.
+    if prompt.as_deref() == Some("ask whether to trust") {
+        print!("Do you trust this folder?\r\n");
+        let _ = std::io::stdout().flush();
+    } else {
+        fake.fire("SessionStart", json!({ "source": "startup" }), None);
+        // [Claude] Show the words "trust this folder" right after SessionStart, as Claude Code does when it shows again a
+        // [Claude] resumed conversation that contains them.
+        print!("Yes, I trust this folder.\r\nfake claude ready\r\n");
+        let _ = std::io::stdout().flush();
+        if let Some(prompt) = prompt {
+            fake.turn(&prompt);
+        }
     }
     raw_mode();
     let mut line = String::new();

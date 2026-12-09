@@ -98,3 +98,20 @@ for (const way of ways) test(`a real pseudo-terminal, hooks the ${way} way: the 
   assert.equal(await exit, 0);
   assert.deepEqual(unexpected, []);
 });
+
+test('a real pseudo-terminal: the question whether to trust the folder is reported', async () => {
+  const dir = tempDir();
+  const terminal = (_file: string, args: string[], cwd: string, env: NodeJS.ProcessEnv) => platformTerminal(process.execPath, [FAKE, ...args], cwd, env);
+  let trusted: () => void;
+  const asked = new Promise<void>((r) => (trusted = r));
+  let exited: () => void;
+  const exit = new Promise<void>((r) => (exited = r));
+  const session = new PtySession(
+    options(dir, { prompt: 'ask whether to trust' }),
+    { onEvent: () => {}, onUnreadable: () => {}, onTrustPrompt: () => trusted(), onUndelivered: () => {}, onNoStart: () => {}, onExit: () => exited() },
+    terminal,
+  );
+  await asked;
+  session.close();
+  await exit;
+});
