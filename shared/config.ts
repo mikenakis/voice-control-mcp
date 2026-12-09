@@ -1,12 +1,12 @@
-// [Claude] The settings of one owner of the bridge: who the owner is and which machines run a daemon.
-// [Claude] They are kept out of the repository, in the file config.json of the state folder (~/.claude-bridge), so that
-// [Claude] the repository names nobody; the same file goes to every machine.
+// [Claude] The settings of one owner of Voice Control MCP: who the owner is and which machines run a daemon.
+// [Claude] They are kept out of the repository, in the file config.json of the state folder (~/.voice-control-mcp), so
+// [Claude] that the repository names nobody; the same file goes to every machine.
 // [Claude] The daemons read the file when they start (console/config.ts); the Worker gets its content when it is
-// [Claude] deployed (console/deploy-worker.ts), as the variable BRIDGE_CONFIG.
+// [Claude] deployed (console/deploy-worker.ts), as the variable VOICE_CONTROL_CONFIG.
 // [Claude] Pure TypeScript, no imports: the Worker and Node both load it.
 
 /**
- * [Claude] Names a machine that runs a bridge daemon: a lowercase word, like "desktop" or "laptop".
+ * [Claude] Names a machine that runs a Voice Control MCP daemon: a lowercase word, like "desktop" or "laptop".
  * [Claude] The relay has no list of machines: it learns each one from the headers its daemon connects with.
  */
 export type Machine = string;
@@ -19,7 +19,7 @@ export interface MachineConfig {
   prefix: string;
   /**
    * [Claude] What voice Claude is told about the machine, such as "a Windows PC, connected only while its owner runs
-   * [Claude] the bridge there".
+   * [Claude] Voice Control MCP there".
    */
   description?: string;
   /**
@@ -29,8 +29,8 @@ export interface MachineConfig {
   skipPermissions?: boolean;
 }
 
-export interface BridgeConfig {
-  /** [Claude] How the texts of the bridge name its owner, the person who talks to voice Claude: "Alex". */
+export interface VoiceControlConfig {
+  /** [Claude] How the texts of Voice Control MCP name its owner, the person who talks to voice Claude: "Alex". */
   user: string;
   /** [Claude] The machine that gets new work unless the owner names another. */
   defaultMachine: Machine;
@@ -45,13 +45,14 @@ export interface BridgeConfig {
   extraAllow: string[];
   /**
    * [Claude] Whether jobs run with Remote Control, which shows them in the Claude app and on claude.ai/code.
-   * [Claude] The Claude app notifies the phone each time a job with Remote Control ends a turn, so it is off by default.
+   * [Claude] The Claude app notifies the phone each time a job with Remote Control ends a turn, so it is off by
+   * [Claude] default.
    */
   remoteControl: boolean;
 }
 
 /** [Claude] Is the configuration of an owner who has written no config.json: one machine, called "main". */
-export const DEFAULT_CONFIG: BridgeConfig = {
+export const DEFAULT_CONFIG: VoiceControlConfig = {
   user: 'the user',
   defaultMachine: 'main',
   machines: { main: { name: 'the main machine', prefix: 'j' } },
@@ -71,10 +72,10 @@ export function machineNamed(raw: unknown): Machine | undefined {
  * [Claude] names `source` and what is wrong.
  * [Claude] An empty or missing text gives DEFAULT_CONFIG.
  */
-export function parseConfig(text: string | undefined, source: string): BridgeConfig {
+export function parseConfig(text: string | undefined, source: string): VoiceControlConfig {
   if (!text?.trim()) return DEFAULT_CONFIG;
   const fail = (problem: string): never => {
-    throw new Error(`The bridge configuration in ${source} ${problem}`);
+    throw new Error(`Voice Control MCP configuration in ${source} ${problem}`);
   };
   let raw: Record<string, unknown>;
   try {
@@ -121,15 +122,15 @@ export function parseConfig(text: string | undefined, source: string): BridgeCon
   return { user, defaultMachine, machines, serverSubject: textOf('serverSubject', `Claude Code on the machines of ${user}`), extraAllow: extraAllow as string[], remoteControl: remoteControl as boolean };
 }
 
-let current: BridgeConfig = DEFAULT_CONFIG;
+let current: VoiceControlConfig = DEFAULT_CONFIG;
 
 /** [Claude] Returns the configuration in use. */
-export function config(): BridgeConfig {
+export function config(): VoiceControlConfig {
   return current;
 }
 
-/** [Claude] Puts `c` in use; the texts of the bridge read it each time they are made. */
-export function useConfig(c: BridgeConfig): void {
+/** [Claude] Puts `c` in use; the texts of Voice Control MCP read it each time they are made. */
+export function useConfig(c: VoiceControlConfig): void {
   current = c;
 }
 

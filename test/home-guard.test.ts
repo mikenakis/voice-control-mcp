@@ -11,7 +11,7 @@ const GUARD = path.join(import.meta.dirname, '../console/home-guard.ts');
 
 /** A home folder like Alex's: a git repository that ignores everything but listed config files. */
 function homeRepo(): string {
-  const home = tempDir('bridge-home-');
+  const home = tempDir('voice-control-home-');
   const g = (...a: string[]) => execFileSync('git', ['-C', home, ...a], { encoding: 'utf8' }).trim();
   g('init', '-q', '-b', 'main');
   g('config', 'user.name', 't');

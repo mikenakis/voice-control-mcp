@@ -4,7 +4,7 @@
   "defaultMachine": "orion",
   "machines": {
     "orion": { "name": "Orion", "prefix": "j", "description": "Alex's always-on Linux machine" },
-    "vega": { "name": "Vega", "prefix": "m", "description": "Alex's Windows machine, where Alex starts the bridge when he wants it" },
+    "vega": { "name": "Vega", "prefix": "m", "description": "Alex's Windows machine, where Alex starts Voice Control MCP when he wants it" },
     "lyra": { "name": "Lyra", "prefix": "p", "description": "Alex's Linux PC, connected whenever it is switched on" }
   },
   "extraAllow": ["mcp__github"],

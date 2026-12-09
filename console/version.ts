@@ -1,4 +1,4 @@
-// Notices when Claude Code's version changes (build step 7). The bridge relies on Claude Code's screen
+// Notices when Claude Code's version changes (build step 7). Voice Control MCP relies on Claude Code's screen
 // text, hooks and flags, so an update can break it; after a change, voice Claude hears about it once.
 
 import { execFileSync } from 'node:child_process';
@@ -29,5 +29,5 @@ export function checkVersion(file: string, current: string | undefined): string 
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, current + '\n');
   if (!last) return undefined;
-  return `Claude Code was updated from ${last} to ${current}. The bridge depends on how Claude Code behaves, so if a job acts oddly, that's the first thing to suspect.`;
+  return `Claude Code was updated from ${last} to ${current}. Voice Control MCP depends on how Claude Code behaves, so if a job acts oddly, that's the first thing to suspect.`;
 }

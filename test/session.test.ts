@@ -44,7 +44,7 @@ test('with a settings file, --settings names the file', () => {
 });
 
 test('withPathFirst keeps the name the PATH variable has', () => {
-  assert.deepEqual(withPathFirst({ Path: 'C:\\Windows', X: '1' }, 'C:\\bridge\\bin', ';'), { Path: 'C:\\bridge\\bin;C:\\Windows', X: '1' });
+  assert.deepEqual(withPathFirst({ Path: 'C:\\Windows', X: '1' }, 'C:\\voice-control-mcp\\bin', ';'), { Path: 'C:\\voice-control-mcp\\bin;C:\\Windows', X: '1' });
   assert.deepEqual(withPathFirst({ PATH: '/usr/bin' }, '/b', ':'), { PATH: '/b:/usr/bin' });
   assert.deepEqual(withPathFirst({}, '/b', ':'), { PATH: '/b:' });
 });

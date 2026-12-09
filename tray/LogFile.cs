@@ -1,4 +1,4 @@
-namespace ClaudeBridgeTray;
+namespace VoiceControlMcpTray;
 
 using System;
 using System.Globalization;
@@ -27,8 +27,9 @@ sealed class LogFile
 		string line = $"{timestamp} {message}\n";
 		lock( @lock )
 		{
-			// [Claude] Try again a few times when the file is busy, because the daemon may be appending to it or renaming
-			// [Claude] it at the same moment; drop the line after that, because the log must not stop the application.
+			// [Claude] Try again a few times when the file is busy, because the daemon may be appending to it or
+			// [Claude] renaming it at the same moment; drop the line after that, because the log must not stop the
+			// [Claude] application.
 			for( int attempt = 1; attempt <= attemptCount; attempt++ )
 			{
 				try

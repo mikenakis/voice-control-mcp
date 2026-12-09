@@ -1,7 +1,7 @@
 # From GoldenGuts/voice-bridge-claude-code-oss (MIT), bridge/agent/pty.py, commit 277ffe6.
 """Run a command in a pseudo-terminal and relay it over plain pipes (stdin -> pty, pty -> stdout).
 
-The bridge runs interactive `claude --remote-control` sessions this way: Remote Control only works in
+Voice Control MCP runs interactive `claude --remote-control` sessions this way: Remote Control only works in
 an interactive session, and Node has no built-in pty. Usage: python3 -I agent/pty.py claude [args...]
 """
 

@@ -1,4 +1,4 @@
-namespace ClaudeBridgeTray;
+namespace VoiceControlMcpTray;
 
 using System;
 using System.Diagnostics;
@@ -7,8 +7,8 @@ using System.Threading;
 using System.Windows.Forms;
 
 /// <summary>
-/// [Claude] Shows the icon of the bridge in the notification area, with the state of the daemon in its picture and its
-/// [Claude] tooltip, and the menu items "Open log", "Restart" and "Quit".
+/// [Claude] Shows the icon of Voice Control MCP in the notification area, with the state of the daemon in its picture
+/// [Claude] and its tooltip, and the menu items "Open log", "Restart" and "Quit".
 /// </summary>
 sealed class TrayApplicationContext : ApplicationContext
 {
@@ -29,14 +29,14 @@ sealed class TrayApplicationContext : ApplicationContext
 		// [Claude] later, and the supervisor needs it to report on the thread of the user interface.
 		SynchronizationContext.SetSynchronizationContext( new WindowsFormsSynchronizationContext() );
 		synchronizationContext = SynchronizationContext.Current!;
-		title = machine == null ? "Claude Bridge" : $"Claude Bridge ({machine})";
+		title = machine == null ? "Voice Control MCP" : $"Voice Control MCP ({machine})";
 		this.logFile = logFile;
 
 		ContextMenuStrip menu = new();
 		ToolStripMenuItem openLogItem = new( "Open log", null, ( _, _ ) => OpenLog() );
 		openLogItem.Font = new System.Drawing.Font( openLogItem.Font, System.Drawing.FontStyle.Bold );
 		restartItem = new ToolStripMenuItem( "Restart", null, ( _, _ ) => supervisor!.Restart() );
-		restartItem.ToolTipText = "Restarts the daemon as soon as no job is busy (claude-bridge restart).";
+		restartItem.ToolTipText = "Restarts the daemon as soon as no job is busy (voice-control-mcp restart).";
 		menu.Items.Add( openLogItem );
 		menu.Items.Add( restartItem );
 		menu.Items.Add( new ToolStripSeparator() );

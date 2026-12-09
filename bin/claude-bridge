@@ -1,3 +1,0 @@
-#!/bin/sh
-# Runs the bridge daemon with Node (26+ runs TypeScript directly).
-exec node "$(dirname "$(readlink -f "$0")")/../console/bridge.ts" "$@"

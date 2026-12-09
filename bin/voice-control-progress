@@ -1,0 +1,4 @@
+#!/bin/sh
+# [Claude] Records a progress note for the Voice Control MCP job this runs in (VOICE_CONTROL_JOB), e.g.
+# [Claude] voice-control-progress "Read the spec".
+exec node "$(dirname "$(readlink -f "$0")")/../console/cli.ts" progress "$@"

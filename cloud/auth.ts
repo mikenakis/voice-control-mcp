@@ -1,6 +1,6 @@
 // Sign-in rules for the MCP endpoint (build step 4). Pure: no Worker APIs, so tests run in Node.
 //
-// Who may use the bridge: GitHub accounts whose numeric user id is in ALLOWED_GITHUB_IDS. Ids, not
+// Who may use Voice Control MCP: GitHub accounts whose numeric user id is in ALLOWED_GITHUB_IDS. Ids, not
 // usernames, because a username can be renamed and then registered by someone else.
 // Where tokens may go: redirect URIs on ALLOWED_REDIRECT_HOSTS (claude.ai and claude.com by default),
 // so a lured click can't send a code to someone else's client.
@@ -76,6 +76,6 @@ export function messagePage(title: string, message: string): string {
 export function refusedPage(login: string, id: number): string {
   return messagePage(
     'This GitHub account isn’t allowed',
-    `GitHub account ${login} (id ${id}) is not on Claude Bridge's allowlist, so it can't use the bridge. If this is your account, add ${id} to ALLOWED_GITHUB_IDS.`,
+    `GitHub account ${login} (id ${id}) is not on Voice Control MCP's allowlist, so it can't use Voice Control MCP. If this is your account, add ${id} to ALLOWED_GITHUB_IDS.`,
   );
 }

@@ -4,8 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import type { SessionCallbacks, SessionFactory, SessionHandle, SessionOptions } from '../console/session.ts';
 
-export function tempDir(prefix = 'bridge-test-'): string {
-  // [Claude] Use the native realpath, as the bridge does, so that on Windows the folder has its full long name.
+export function tempDir(prefix = 'voice-control-test-'): string {
+  // [Claude] Use the native realpath, as Voice Control MCP does, so that on Windows the folder has its full long name.
   return fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
 }
 

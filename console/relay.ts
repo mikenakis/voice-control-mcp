@@ -1,4 +1,5 @@
-// The link of the bridge daemon to the cloud relay: one outbound WebSocket, kept open. It reconnects on its own
+// The link of the Voice Control MCP daemon to the cloud relay: one outbound WebSocket, kept open. It reconnects on its
+// own
 // (1 s, doubling to 60 s) and pings every 30 s; no pong within 10 s means the link is dead.
 // The relay sends tool calls; each is run against the job runner and its result sent back.
 
@@ -144,7 +145,8 @@ export class Relay {
 
   /**
    * [Claude] Logs a failed attempt to connect, with the HTTP status that the relay answers.
-   * PEARL: [Claude] The WebSocket of Node reports a refused upgrade only as an error event, without the HTTP status, so a
+   * PEARL: [Claude] The WebSocket of Node reports a refused upgrade only as an error event, without the HTTP status, so
+   * a
    * [Claude] refused agent token (401) looks the same as an unreachable relay.
    * [Claude] The status is learned from a plain HTTP request to the same address with the same headers, which the relay
    * [Claude] answers with 426 when the token and the headers are good.

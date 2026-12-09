@@ -1,5 +1,5 @@
 {
-  "name": "claude-bridge",
+  "name": "voice-control-mcp",
   "version": "0.1.0",
   "private": true,
   "description": "Voice Claude driving Claude Code on your machines through a Cloudflare relay",

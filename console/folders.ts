@@ -4,7 +4,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { BridgeError } from './errors.ts';
+import { VoiceControlError } from './errors.ts';
 
 /**
  * [Claude] Returns the real path of `p`, with every folder name in full.
@@ -22,11 +22,11 @@ export function resolveFolder(input: string | undefined, home: string, outsideHo
   try {
     real = realPath(abs);
   } catch {
-    throw new BridgeError(`There is no folder ${abs}.`);
+    throw new VoiceControlError(`There is no folder ${abs}.`);
   }
-  if (!fs.statSync(real).isDirectory()) throw new BridgeError(`${abs} is not a folder.`);
+  if (!fs.statSync(real).isDirectory()) throw new VoiceControlError(`${abs} is not a folder.`);
   if (!outsideHome && !isInside(real, realPath(home))) {
-    throw new BridgeError(`${real} is outside the home folder, which needs the approval of the user (--outside-home).`);
+    throw new VoiceControlError(`${real} is outside the home folder, which needs the approval of the user (--outside-home).`);
   }
   return real;
 }
