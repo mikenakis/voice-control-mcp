@@ -1,8 +1,6 @@
 //! [Claude] The local connection between the daemon and the commands that talk to it (the command-line tool, the
 //! [Claude] permission hook, voice-control-progress): a Unix socket on Linux, a named pipe on Windows.
-//! [Claude] Each connection carries one HTTP/1.1 request with a JSON body and one reply, the way the daemon of the
-//! [Claude] TypeScript version spoke, so that commands and daemons of either version understand each other while
-//! [Claude] machines change over.
+//! [Claude] Each connection carries one HTTP/1.1 request with a JSON body and one reply.
 
 use interprocess::local_socket::traits::{ListenerExt as _, Stream as _};
 use interprocess::local_socket::{GenericFilePath, ListenerOptions, Stream, ToFsName};
@@ -52,13 +50,13 @@ fn name(socket: &str) -> io::Result<interprocess::local_socket::Name<'_>> {
 }
 
 /// [Claude] Reads the head of an HTTP message (up to its blank line) and returns its first line and the value of
-/// [Claude] Content-Length, if any, and whether the body is chunked.
-fn read_head(reader: &mut impl BufRead) -> io::Result<(String, Option<usize>, bool)> {
+/// [Claude] Content-Length, if any.
+fn read_head(reader: &mut impl BufRead) -> io::Result<(String, Option<usize>)> {
     let mut first = String::new();
     if reader.read_line(&mut first)? == 0 {
         return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "the connection closed before a request"));
     }
-    let (mut length, mut chunked) = (None, false);
+    let mut length = None;
     loop {
         let mut line = String::new();
         if reader.read_line(&mut line)? == 0 || line.trim().is_empty() {
@@ -68,40 +66,13 @@ fn read_head(reader: &mut impl BufRead) -> io::Result<(String, Option<usize>, bo
             let (key, value) = (key.trim().to_ascii_lowercase(), value.trim());
             if key == "content-length" {
                 length = value.parse().ok();
-            } else if key == "transfer-encoding" && value.eq_ignore_ascii_case("chunked") {
-                chunked = true;
             }
         }
     }
-    Ok((first.trim_end().to_string(), length, chunked))
+    Ok((first.trim_end().to_string(), length))
 }
 
-/// [Claude] Reads a body sent in chunks (Transfer-Encoding: chunked), as Node sends one without a length.
-fn read_chunked(reader: &mut impl BufRead) -> io::Result<Vec<u8>> {
-    let mut body = Vec::new();
-    loop {
-        let mut size = String::new();
-        reader.read_line(&mut size)?;
-        let size = usize::from_str_radix(size.trim().split(';').next().unwrap_or(""), 16)
-            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "a bad chunk size"))?;
-        if size == 0 {
-            let mut end = String::new();
-            reader.read_line(&mut end)?;
-            return Ok(body);
-        }
-        if body.len() + size > MAX_BODY_BYTES {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "Request too large."));
-        }
-        let mut chunk = vec![0; size + 2];
-        reader.read_exact(&mut chunk)?;
-        body.extend_from_slice(&chunk[..size]);
-    }
-}
-
-fn read_body(reader: &mut impl BufRead, length: Option<usize>, chunked: bool, to_end: bool) -> io::Result<Vec<u8>> {
-    if chunked {
-        return read_chunked(reader);
-    }
+fn read_body(reader: &mut impl BufRead, length: Option<usize>, to_end: bool) -> io::Result<Vec<u8>> {
     match length {
         Some(n) if n > MAX_BODY_BYTES => Err(io::Error::new(io::ErrorKind::InvalidData, "Request too large.")),
         Some(n) => {
@@ -184,11 +155,11 @@ fn serve_one(conn: Stream, handler: &Handler) -> io::Result<()> {
     let conn = Arc::new(conn);
     let mut send = &*conn;
     let mut reader = BufReader::new(Shared(conn.clone()));
-    let (first, length, chunked) = read_head(&mut reader)?;
+    let (first, length) = read_head(&mut reader)?;
     let mut parts = first.split_whitespace();
     let method = parts.next().unwrap_or("").to_string();
     let path = parts.next().unwrap_or("/").to_string();
-    let reply = match read_body(&mut reader, length, chunked, false) {
+    let reply = match read_body(&mut reader, length, false) {
         Err(e) if e.to_string() == "Request too large." => Reply::new(413, serde_json::json!({ "error": "Request too large." })),
         Err(e) => return Err(e),
         Ok(bytes) => {
@@ -245,9 +216,9 @@ pub fn call(socket: &str, method: &str, path: &str, body: Option<&Value>) -> Res
     );
     conn.write_all(head.as_bytes()).and_then(|_| conn.write_all(text.as_bytes())).and_then(|_| conn.flush()).map_err(CallError::Io)?;
     let mut reader = BufReader::new(conn);
-    let (first, length, chunked) = read_head(&mut reader).map_err(CallError::Io)?;
+    let (first, length) = read_head(&mut reader).map_err(CallError::Io)?;
     let status: u16 = first.split_whitespace().nth(1).and_then(|s| s.parse().ok()).unwrap_or(500);
-    let bytes = read_body(&mut reader, length, chunked, true).map_err(CallError::Io)?;
+    let bytes = read_body(&mut reader, length, true).map_err(CallError::Io)?;
     let parsed: Value = if bytes.is_empty() { Value::Object(Default::default()) } else { serde_json::from_slice(&bytes).unwrap_or(Value::Null) };
     if status >= 400 {
         let message = parsed.get("error").and_then(Value::as_str).map_or(format!("HTTP {status}"), str::to_string);
