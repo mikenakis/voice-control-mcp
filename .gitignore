@@ -1,14 +1,7 @@
-node_modules/
 spike/out/
 spike/long/
 spike/sandbox/
 .claude/settings.local.json
-mcp-server/.dev.vars
-mcp-server/.wrangler/
-.wrangler/
-.vs/
-tray/bin/
-tray/obj/
 
 # [Claude] What cargo builds.
 /target/

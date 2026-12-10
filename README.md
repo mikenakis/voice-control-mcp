@@ -20,10 +20,6 @@ Voice Control MCP has two parts:
 - **The shared crate** (`crates/shared/`): the configuration and the protocol between the two, with every text that
   voice Claude sees.
 
-The TypeScript version (`daemon/`, `mcp-server/`, `shared/`, `tray/`, `package.json`) is still in the repository,
-because machines that have not been switched to the Rust version yet run it; `bin/voice-control-mcp` runs the Rust
-program where it is built and the TypeScript version elsewhere. It goes once every machine runs the Rust version.
-
 Everything that is particular to one owner of Voice Control MCP (their name, their machines, their domain, their
 secrets) is kept out of this repository, in the state folder `~/.voice-control-mcp` of each machine; the configuration
 file `~/.voice-control-mcp/config.json` holds the names (see step 1 below).
@@ -528,7 +524,7 @@ Same code, with these differences (`cfg!(windows)` in the code):
 ### A machine without GitHub credentials
 
 A Linux machine that has no GitHub credentials can get the repository from another machine instead of cloning it:
-`rsync -a --delete --exclude node_modules --exclude target ~/projects/voice-control-mcp/
+`rsync -a --delete --exclude target ~/projects/voice-control-mcp/
 <host>:projects/voice-control-mcp/`, then `ssh <host> projects/voice-control-mcp/bin/voice-control-mcp restart`, which
 builds it there. Copy the agent token, the ntfy topic and the configuration from `~/.voice-control-mcp/` too.
 

@@ -1,7 +1,3 @@
 #!/bin/sh
 # [Claude] Runs voice-control-mcp, built by cargo build --release in this repository.
-# [Claude] A machine that has not been switched to the Rust version yet has no such build, so there the TypeScript
-# [Claude] version runs, with Node.
-dir="$(dirname "$(readlink -f "$0")")/.."
-[ -x "$dir/target/release/voice-control-mcp" ] && exec "$dir/target/release/voice-control-mcp" "$@"
-exec node "$dir/daemon/cli.ts" "$@"
+exec "$(dirname "$(readlink -f "$0")")/../target/release/voice-control-mcp" "$@"
