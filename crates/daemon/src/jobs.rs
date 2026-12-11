@@ -59,8 +59,6 @@ pub struct RunnerOptions {
     pub session_events: Sender<(u64, SessionEvent)>,
     /// [Claude] The command that the PermissionRequest hook of a job runs.
     pub permission_hook: HookCommandOf,
-    /// [Claude] The command that the PreToolUse hook of a job runs to save untracked home files before edits.
-    pub home_guard: Option<HookCommandOf>,
     /// [Claude] The allow / ask / deny rules of a job, read at each start (an error if they can't be read: no job
     /// [Claude] without them).
     pub permissions: Option<Box<dyn Fn() -> Result<PermissionRules> + Send>>,
@@ -91,7 +89,6 @@ impl RunnerOptions {
             jobs_dir: None,
             session_events: events,
             permission_hook: Box::new(|id| HookCommand::Shell(format!("hook {id}"))),
-            home_guard: None,
             permissions: None,
             has_transcript: None,
             warm: false,
@@ -396,7 +393,6 @@ pub fn system_prompt(job: &Job) -> String {
         format!("Your working folder is {place}. Use absolute paths under it for every file you create or change; don't guess paths from session or folder names."),
         git,
         format!("Whenever you are about to work in a git repository (this one or any other), first run git status there; if it shows uncommitted changes that you did not make, report them to {u} before doing anything else: name them in a voice-control-progress note, and again in your final reply."),
-        "Change files in the home folder only with the Write, Edit, MultiEdit or NotebookEdit tools, never with shell commands (sed -i, mv, cp, redirections): before such a tool changes a home file the home config repository doesn't track yet, Voice Control MCP commits that file so its original is saved, and it can't see shell commands.".to_string(),
         "Keep your final reply short and plain: it is read aloud.".to_string(),
         format!("If you need a decision or information from {u} before you can go on, end your reply with a last line that starts with \"QUESTION:\" followed by the question."),
         format!("The same goes for anything else you need from {u}, such as unlocking something or plugging something in: end your turn with a QUESTION: line saying what to do and to tell you when it is done. Never ask {u} for anything in a progress note (voice-control-progress) or in the middle of a turn: nobody is told about those, so the job would wait unnoticed."),
@@ -1053,7 +1049,6 @@ impl JobRunner {
             screen_file: self.o.screens_dir.join(format!("{}.log", job.id)),
             start_timeout_ms: START_TIMEOUT_MS,
             permission_hook: (self.o.permission_hook)(&job.id),
-            home_guard: self.o.home_guard.as_ref().map(|g| g(&job.id)),
             permissions,
             append_system_prompt: system_prompt(job),
             permission_mode: None,

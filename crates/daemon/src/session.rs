@@ -129,8 +129,6 @@ pub struct SessionOptions {
     /// [Claude] How long to wait for the SessionStart hook.
     pub start_timeout_ms: u64,
     pub permission_hook: HookCommand,
-    /// [Claude] The PreToolUse hook that saves home files before edits.
-    pub home_guard: Option<HookCommand>,
     /// Allow / ask / deny rules for the job (deploy/job-permissions.json).
     pub permissions: Option<PermissionRules>,
     pub append_system_prompt: String,
@@ -224,12 +222,7 @@ pub fn event_hook(events_file: &Path, windows: bool) -> HookCommand {
 pub fn claude_settings(o: &SessionOptions, windows: bool) -> Value {
     let log_hooks = json!([hook(&event_hook(&o.events_file, windows), None)]);
     let log = json!([{ "hooks": log_hooks }]);
-    let mut pre_tool_use = vec![json!({ "matcher": "*", "hooks": log_hooks })];
-    if let Some(guard) = &o.home_guard {
-        // [Claude] Guard the PowerShell tool too on Windows, because jobs there can change files with it as well.
-        let matcher = format!("Write|Edit|MultiEdit|NotebookEdit|Bash{}", if windows { "|PowerShell" } else { "" });
-        pre_tool_use.push(json!({ "matcher": matcher, "hooks": [hook(guard, Some(("timeout", json!(60))))] }));
-    }
+    let pre_tool_use = json!([{ "matcher": "*", "hooks": log_hooks }]);
     let permission_hook = hook(&o.permission_hook, Some(("timeout", json!(PERMISSION_HOOK_TIMEOUT_S))));
     let mut settings = json!({
         "hooks": {
@@ -796,7 +789,6 @@ mod tests {
             screen_file: PathBuf::from("/s/j1.log"),
             start_timeout_ms: START_TIMEOUT_MS,
             permission_hook: HookCommand::Shell("hook".into()),
-            home_guard: None,
             permissions: None,
             append_system_prompt: "sys".into(),
             permission_mode: None,
@@ -848,14 +840,8 @@ mod tests {
     }
 
     #[test]
-    fn the_home_guard_is_a_pre_tool_use_hook_for_the_tools_that_change_files() {
-        let guard = HookCommand::Exec { command: "vcm".into(), args: vec!["home-guard".into(), "/home/m".into(), "j1".into()] };
-        let o = SessionOptions { home_guard: Some(guard), ..options() };
-        let linux = claude_settings(&o, false);
-        assert_eq!(linux["hooks"]["PreToolUse"][1]["matcher"], "Write|Edit|MultiEdit|NotebookEdit|Bash");
-        assert_eq!(linux["hooks"]["PreToolUse"][1]["hooks"][0], json!({ "type": "command", "command": "vcm", "args": ["home-guard", "/home/m", "j1"], "timeout": 60 }));
-        let windows = claude_settings(&o, true);
-        assert_eq!(windows["hooks"]["PreToolUse"][1]["matcher"], "Write|Edit|MultiEdit|NotebookEdit|Bash|PowerShell");
+    fn on_windows_the_events_go_through_append_event() {
+        let windows = claude_settings(&options(), true);
         assert_eq!(windows["hooks"]["Stop"][0]["hooks"][0]["args"][0], "append-event");
     }
 

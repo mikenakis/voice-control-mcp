@@ -74,18 +74,6 @@ pub fn permission_hook_command(exe: &Path, socket: &str, job_id: &str, windows: 
     HookCommand::Shell(format!("exec {} permission-hook {} {}", shell_quote(&exe), shell_quote(socket), shell_quote(job_id)))
 }
 
-/// [Claude] Returns the command of the PreToolUse hook that saves home files before a job changes them, in the same
-/// [Claude] form as the PermissionRequest hook (permission_hook_command).
-/// [Claude] No shell sorts out first the Bash commands that can't change a home file, because voice-control-mcp starts
-/// [Claude] in a few milliseconds.
-pub fn home_guard_command(exe: &Path, home: &Path, job_id: &str, windows: bool) -> HookCommand {
-    let (exe, home) = (exe.to_string_lossy().into_owned(), home.to_string_lossy().into_owned());
-    if windows {
-        return HookCommand::Exec { command: exe, args: vec!["home-guard".into(), home, job_id.into()] };
-    }
-    HookCommand::Shell(format!("exec {} home-guard {} {}", shell_quote(&exe), shell_quote(&home), shell_quote(job_id)))
-}
-
 /// The job permission rules (build step 6). A missing or broken file stops jobs from starting.
 /// [Claude] The allow rules of the file are followed by `extra_allow`, the allow rules of the configuration of the
 /// [Claude] owner.
@@ -180,10 +168,6 @@ pub fn start_daemon(o: DaemonOptions) -> Result<Daemon> {
     // exec: when Claude Code cancels the hook, the signal reaches the hook itself, not just a shell around it.
     let (exe, socket) = (o.exe.clone(), o.socket.clone());
     options.permission_hook = Box::new(move |id| permission_hook_command(&exe, &socket, id, cfg!(windows)));
-    // [Claude] Save an untracked home file in the home repository before a job changes it, so that its original can be
-    // [Claude] restored.
-    let (exe, home) = (o.exe.clone(), o.home.clone());
-    options.home_guard = Some(Box::new(move |id| home_guard_command(&exe, &home, id, cfg!(windows))));
     let runner = Arc::new(Mutex::new(JobRunner::new(options)));
 
     // [Claude] Hand what the sessions report to the runner, one report at a time.
