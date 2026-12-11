@@ -345,11 +345,11 @@ Voice Claude calls the MCP endpoint `/mcp`; the MCP server forwards each call ov
 The server offers two tools, `multitool` and `wait`, whose names, descriptions, parameters and server
 instructions never change, because the Claude app resets the "always allow" permission of a tool whenever its
 definition changes. The server instructions name the user and `serverSubject` of the configuration, so those must stay
-as they were when the connector was added. Both definitions are the same except for the name. Each tool takes `action`
-and `parameters`. The actions of `multitool` are `send_to_claude_code`, `get_status`, `anything_waiting`, `answer`
-and `stop`; the only action of `wait` is `wait_for_machine`, the long wait (`actions` in `crates/shared/src/protocol.rs`). The
-wait has a tool of its own because claude.ai runs one call of a tool at a time: while `wait_for_machine` waits,
-voice Claude can still call `multitool`.
+as they were when the connector was added. `multitool` takes `action` and `parameters`; its actions are
+`send_to_claude_code`, `get_status`, `anything_waiting`, `answer` and `stop` (`actions` in
+`crates/shared/src/protocol.rs`). `wait` has no actions: it is the long wait, and takes only `machine`. The wait has a
+tool of its own because claude.ai runs one call of a tool at a time: while `wait` waits, voice Claude can still call
+`multitool`.
 
 Voice Claude never hears of jobs: it sends things to a machine and hears back from it, and every reply speaks of
 the machine ("Orion finished. ..."). Each machine keeps only its current work, plus a warm session for a fast
@@ -357,12 +357,12 @@ start. Voice Claude decides whether a message goes on with the current work or i
 the user when unsure; new work replaces the current work, and a message for another folder than that of the
 current work is always new work.
 
-Both tools also take `list_actions`, which returns the guidance for voice Claude
-(`listing_preamble`) and every action with its tool and the JSON schema of its parameters. The MCP server answers
-`list_actions` itself, and checks the parameters of every other call against the schema of its action
-(unknown ones are refused, and the error repeats the schema; an action called on the wrong tool is refused
-with the name of its tool) before forwarding the call to a machine. Actions can be added, changed or moved
-between the tools freely; the tool definitions (`tools`, `server_instructions`) must stay as they are.
+`multitool` also takes `list_actions`, which returns the guidance for voice Claude
+(`listing_preamble`), every action with the JSON schema of its parameters, and the tool `wait`. The MCP server answers
+`list_actions` itself, and checks the parameters of every other call against the schema of its action, or of `wait`
+(unknown ones are refused, and the error repeats the schema; an attempt to wait through `multitool` is pointed to
+`wait`) before forwarding the call to a machine. Actions of `multitool` can be added or changed freely; the tool
+definitions (`tools`, `server_instructions`) must stay as they are.
 `crates/shared/tests/texts.rs` pins every text that voice Claude sees, for the sample configuration, so that none of
 them changes by accident.
 
@@ -520,9 +520,9 @@ read-only job took 16 s, of which about 5 s was Claude Code starting, 2 s prepar
 8.5 s two model calls (Opus 5.5, medium effort). Voice Claude also heard late, up to 28 s after a job
 finished. Fixes:
 
-- `wait_for_machine` waits up to 3.5 minutes (210 s) for the machine to finish, fail, stop or need the user
+- The tool `wait` waits up to 3.5 minutes (210 s) for the machine to finish, fail, stop or need the user
   (`MAX_WAIT_SECONDS` in `crates/shared/src/protocol.rs`), and voice Claude keeps one such wait going while a machine works.
-  It is the only action that waits: `get_status` answers at once. A call that takes more than about 10 s goes on
+  It is the only call that waits: `get_status` answers at once. A call that takes more than about 10 s goes on
   in the background while voice Claude talks. claude.ai hangs up on a call of this connector after 240 s without a
   byte of the reply ("The connector's server isn't responding"), so a 240 s wait always failed; 210 s leaves a
   margin. Progress steps don't end the wait, because a result arriving in the background can cut voice Claude off
