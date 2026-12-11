@@ -64,8 +64,39 @@ function oauthProvider(env) {
   return provider;
 }
 
+// [Claude] Request logging is temporary diagnostics, to find out whether anything in a request (such as the header
+// [Claude] Mcp-Session-Id) identifies the claude.ai voice session that made it; it is read with `wrangler tail` or
+// [Claude] Workers Logs.
+// [Claude] Credentials would otherwise end up in the logs, so the values of these headers are replaced with a
+// [Claude] fingerprint, which still tells whether two requests carry the same credential.
+const SECRET_HEADERS = new Set(["authorization", "cookie"]);
+
+async function fingerprint(text) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return "sha256:" + [...new Uint8Array(digest).slice(0, 8)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function logRequest(request) {
+  const url = new URL(request.url);
+  const headers = {};
+  for (const [name, value] of request.headers) {
+    headers[name] = SECRET_HEADERS.has(name) ? `[redacted ${await fingerprint(value)}]` : value;
+  }
+  let body;
+  // [Claude] The body of the token endpoint carries authorization codes and refresh tokens, so it is left out.
+  if (url.pathname === "/token") body = "[omitted: token endpoint]";
+  else if (request.body === null) body = null;
+  else body = await request.clone().text();
+  console.log(JSON.stringify({ request: { method: request.method, url: request.url, headers, body } }));
+}
+
 export default {
-  fetch(request, env, ctx) {
+  async fetch(request, env, ctx) {
+    try {
+      await logRequest(request);
+    } catch (error) {
+      console.log(`Request logging failed: ${error}`);
+    }
     if (!env.PUBLIC_URL || !env.GITHUB_CLIENT_ID || !env.GITHUB_CLIENT_SECRET || !env.ALLOWED_GITHUB_IDS) {
       const url = new URL(request.url);
       // [Claude] The links of the machines and health keep working; sign-in and MCP are refused until configured.
