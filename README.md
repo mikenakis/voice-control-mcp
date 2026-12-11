@@ -361,7 +361,8 @@ current work is always new work.
 (`listing_preamble`), every action with the JSON schema of its parameters, and the tool `wait`. The MCP server answers
 `list_actions` itself, and checks the parameters of every other call against the schema of its action, or of `wait`
 (unknown ones are refused, and the error repeats the schema; an attempt to wait through `multitool` is pointed to
-`wait`) before forwarding the call to a machine. Actions of `multitool` can be added or changed freely; the tool
+`wait`) before forwarding the call to a machine. `wait` also takes the old form of its calls (`action`
+`wait_for_machine` with `parameters`), because claude.ai keeps the tool definitions that a conversation started with. Actions of `multitool` can be added or changed freely; the tool
 definitions (`tools`, `server_instructions`) must stay as they are.
 `crates/shared/tests/texts.rs` pins every text that voice Claude sees, for the sample configuration, so that none of
 them changes by accident.

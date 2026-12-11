@@ -22,7 +22,18 @@ where
     R: AsyncFn(&'static str, Map<String, Value>) -> ToolResult,
 {
     if tool == WAIT_TOOL {
-        return match check_parameters(&wait_tool(), Some(args)) {
+        // [Claude] Take the old form of a call of `wait` too (`action` "wait_for_machine" or "list_actions", with
+        // [Claude] `parameters`), because claude.ai keeps the tool definitions that a conversation started with, so a
+        // [Claude] conversation that started before the definition of `wait` changed still calls it that way.
+        let mut given = Some(args);
+        if let Some(old_action) = args.get("action") {
+            match js::text(Some(old_action)).trim() {
+                LISTING_ACTION => return ToolResult::ok(action_listing(config)),
+                WAIT_ACTION | WAIT_TOOL => given = args.get("parameters"),
+                _ => {}
+            }
+        }
+        return match check_parameters(&wait_tool(), given) {
             Ok(parameters) => run_tool(WAIT_ACTION, parameters).await,
             Err(error) => ToolResult::error(error),
         };
@@ -232,6 +243,12 @@ mod tests {
         assert_eq!(call(json!({"action": "stop", "parameters": "{\"machine\":\"orion\"}"}), "multitool")["content"][0]["text"], "ran stop {\"machine\":\"orion\"}");
         assert_eq!(call(json!({}), "wait")["content"][0]["text"], "ran wait_for_machine {}");
         assert_eq!(call(json!({"machine": "vega"}), "wait")["content"][0]["text"], "ran wait_for_machine {\"machine\":\"vega\"}");
+        assert_eq!(
+            call(json!({"action": "wait_for_machine", "parameters": {"machine": "nuc"}}), "wait")["content"][0]["text"],
+            "ran wait_for_machine {\"machine\":\"nuc\"}"
+        );
+        assert_eq!(call(json!({"action": "wait_for_machine"}), "wait")["content"][0]["text"], "ran wait_for_machine {}");
+        assert!(call(json!({"action": "list_actions"}), "wait")["content"][0]["text"].as_str().unwrap().contains("## The tool wait"));
         let action_on_wait = call(json!({"action": "get_status"}), "wait");
         assert_eq!(action_on_wait["isError"], true);
         assert!(action_on_wait["content"][0]["text"].as_str().unwrap().contains("There is no parameter \"action\""));
