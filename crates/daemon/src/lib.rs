@@ -7,7 +7,6 @@ pub mod deploy;
 pub mod errors;
 pub mod files;
 pub mod folders;
-pub mod home_guard;
 pub mod hooks;
 pub mod http;
 pub mod identity;

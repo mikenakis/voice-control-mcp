@@ -47,7 +47,6 @@ fn options(dir: &Path) -> SessionOptions {
         screen_file: dir.join("m1.log"),
         start_timeout_ms: 30_000,
         permission_hook: HookCommand::Shell("true".into()),
-        home_guard: None,
         permissions: None,
         append_system_prompt: "x".into(),
         permission_mode: None,

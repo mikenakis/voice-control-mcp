@@ -3,7 +3,6 @@
 
 use std::path::Path;
 use voice_control::daemon::{agent_token, set_agent_token};
-use voice_control::home_guard::writes;
 use voice_control::session::with_path_first;
 use voice_control::store::Store;
 use voice_control::test_support::temp_dir;
@@ -35,15 +34,6 @@ fn with_path_first_keeps_the_name_the_path_variable_has() {
     assert_eq!(with_path_first(vec![], Path::new("/b"), ':'), pairs(&[("PATH", "/b:")]));
 }
 
-#[test]
-fn powershell_and_cmd_commands_that_write_count_as_writing_on_windows_and_not_on_linux() {
-    assert!(writes("Set-Content -Path ~/x.txt -Value 1", true));
-    assert!(writes(r"Remove-Item C:\Users\m\x", true));
-    assert!(!writes("Get-Content ~/x.txt", true));
-    assert!(!writes("git commit -m \"move on\"", false));
-    assert!(writes("rm ~/x", false));
-}
-
 #[cfg(windows)]
 #[test]
 fn on_windows_the_daemon_listens_on_a_named_pipe_made_from_the_state_folder() {
@@ -52,16 +42,6 @@ fn on_windows_the_daemon_listens_on_a_named_pipe_made_from_the_state_folder() {
     assert!(regex::Regex::new(r"^\\\\\.\\pipe\\voice-control-mcp-[0-9a-f]{16}$").unwrap().is_match(&a), "{a}");
     assert_eq!(socket_path(Path::new(r"c:\users\M\.voice-control-mcp")), a);
     assert_ne!(socket_path(Path::new(r"C:\Temp\state")), a);
-}
-
-#[cfg(windows)]
-#[test]
-fn on_windows_the_home_guard_finds_the_home_folder_in_all_its_forms() {
-    let command = r"cp C:\Users\m\a.txt C:/Users/m/b.txt /c/Users/m/c.txt ~/d.txt $env:USERPROFILE\e.txt %USERPROFILE%\f.txt $HOME/g.txt c:\users\m\h.txt D:\x.txt";
-    let mut found = voice_control::home_guard::home_paths_in(command, Path::new(r"C:\Users\m"), true);
-    found.sort();
-    let expected: Vec<_> = "abcdefgh".chars().map(|n| std::path::PathBuf::from(format!(r"C:\Users\m\{n}.txt"))).collect();
-    assert_eq!(found, expected);
 }
 
 #[cfg(windows)]

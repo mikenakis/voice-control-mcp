@@ -245,12 +245,6 @@ address and sends a test notification. Subscribe to that address in the ntfy app
 `bin/voice-control-mcp restart`. On your other machines, copy `~/.voice-control-mcp/ntfy-topic` from the main machine
 and restart their daemons.
 
-### Optional: the home config repository
-
-If your home folder is a git repository (see "Home config repository" below), Voice Control MCP commits each home file
-that the repository doesn't track yet, before a job changes the file, so that you can restore the original. If it is not
-a git repository, Voice Control MCP leaves it alone.
-
 ## The daemon
 
 Needs the release build (`cargo build --release`) and Claude Code logged in with a claude.ai account.
@@ -334,19 +328,10 @@ and git is the undo.
 ## Home config repository
 
 If `~` is a git repository for config files only (its `.gitignore` ignores everything with `/*`, and a config
-file is tracked only when listed there with `!`), Voice Control MCP protects it. Project repositories under `~/projects`
-stay separate (ignored by the home repository).
-
-Before a job changes a home file the home repository doesn't track yet, Voice Control MCP commits that file
-first ("Save ~/<file> before job jN changes it"), so its original can be restored
-(`crates/daemon/src/home_guard.rs`, a PreToolUse hook on Write, Edit, MultiEdit and NotebookEdit). It runs
-before the permission check, so allowed edits are covered too. It doesn't copy secrets (`~/.ssh`,
-`~/.gnupg`, Voice Control MCP's token and the like) or files over 1 MB into git: those edits are asked about
-instead. Claude Code's own state (`~/.claude/history.jsonl`, session transcripts, todos and the like) isn't
-config, so it is neither saved nor asked about; memory notes are saved. For shell commands that write (`sed -i`,
-`mv`, `cp`, `rm`, `tee`, `>`, and the like) it saves the untracked home files the command names by absolute path.
-The hook costs a few milliseconds per tool call, because `voice-control-mcp` starts that fast. Jobs are still told to
-change home files with the edit tools.
+file is tracked only when listed there with `!`), jobs in the home folder are told that they work in that repository,
+so that git is how their changes to tracked files are undone. Voice Control MCP itself never commits anything there:
+a change to a file the repository doesn't track can't be undone. Project repositories under `~/projects` stay separate
+(ignored by the home repository).
 
 - State: `~/.voice-control-mcp/` (config.json, jobs.json, events, the owner-only socket);
   `VOICE_CONTROL_STATE_DIR` overrides it.
@@ -490,10 +475,8 @@ Same code, with these differences (`cfg!(windows)` in the code):
 - The daemon listens on a named pipe (`socket_path` in `crates/daemon/src/paths.rs`) instead of a Unix socket.
 - Every hook runs in exec form (`command` plus `args`, no shell), because Claude Code on Windows runs a hook
   command line through Git Bash or PowerShell, whichever it finds: the events go through
-  `voice-control-mcp append-event` instead of `cat >>`, and the permission hook and home guard run as
-  `voice-control-mcp` directly. The home guard also covers the PowerShell tool and the Windows forms of the home
-  folder; a home folder that isn't a git repository is left alone. `deploy/job-permissions.json` allows `Bash` but not
-  `PowerShell`, whose calls auto mode decides.
+  `voice-control-mcp append-event` instead of `cat >>`, and the permission hook runs as `voice-control-mcp` directly.
+  `deploy/job-permissions.json` allows `Bash` but not `PowerShell`, whose calls auto mode decides.
 - The settings go to Claude Code in a file next to the events file, because a Windows command line holds at most
   32,767 characters.
 - `claude` is `claude.exe` from `~/.local/bin` (the native installer) or the PATH.

@@ -155,25 +155,3 @@ fn the_daemon_end_to_end() {
     daemon.close(false);
 }
 
-#[cfg(unix)]
-#[test]
-fn the_home_guard_hook_command_saves_an_untracked_home_file_through_sh() {
-    let home = temp_dir();
-    let git = |args: &[&str]| {
-        let out = Command::new("git").arg("-C").arg(&home).args(args).output().unwrap();
-        assert!(out.status.success(), "git {args:?}");
-        String::from_utf8_lossy(&out.stdout).trim().to_string()
-    };
-    git(&["init", "-q", "-b", "main"]);
-    git(&["config", "user.name", "t"]);
-    git(&["config", "user.email", "t@example.com"]);
-    std::fs::write(home.join(".gitignore"), "/*\n!/.gitignore\n").unwrap();
-    git(&["add", "."]);
-    git(&["commit", "-q", "-m", "first"]);
-    std::fs::write(home.join("todo.txt"), "buy milk\n").unwrap();
-    let command = voice_control::daemon::home_guard_command(Path::new(EXE), &home, "j3", false);
-    let input = json!({ "tool_name": "Edit", "tool_input": { "file_path": home.join("todo.txt") } });
-    let out = run_hook(&command, input).wait_with_output().unwrap();
-    assert!(out.status.success());
-    assert_eq!(git(&["log", "-1", "--format=%s"]), "Save ~/todo.txt before job j3 changes it");
-}

@@ -355,15 +355,6 @@ fn run(raw: Vec<String>) -> Result<(), String> {
             }
             return Ok(());
         }
-        Some("home-guard") => {
-            let (home, job) = (PathBuf::from(raw.get(1).cloned().unwrap_or_default()), raw.get(2).cloned().unwrap_or_default());
-            let mut input = String::new();
-            let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut input);
-            let (out, err) = crate::home_guard::run_hook(&home, &job, &input);
-            print!("{out}");
-            eprint!("{err}");
-            return Ok(());
-        }
         Some("append-event") => {
             let file = PathBuf::from(raw.get(1).cloned().unwrap_or_default());
             let mut input = String::new();
