@@ -12,7 +12,9 @@ Wants=network-online.target
 [Service]
 Type=simple
 WorkingDirectory=%h/projects/voice-control-mcp
-Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+# [Claude] Jobs inherit this PATH, and the service reads no shell profile, so the cargo of rustup is listed here for the
+# [Claude] jobs that build Rust code.
+Environment=PATH=%h/.local/bin:%h/.cargo/bin:/usr/local/bin:/usr/bin:/bin
 # [Claude] The program is built by cargo build --release, which voice-control-mcp restart runs first.
 ExecStart=%h/projects/voice-control-mcp/target/release/voice-control-mcp daemon
 # The daemon closes job sessions on SIGTERM (/exit, then SIGTERM after 5 s).
