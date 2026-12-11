@@ -34,7 +34,7 @@ pub const LISTING_ACTION: &str = "list_actions";
 
 /// [Claude] Returns how long a call of an action may wait on the machine before answering (the timeout of the MCP
 /// [Claude] server adds a margin).
-/// [Claude] Only wait_for_machine waits, so that every action of `all_in_one`, get_status included, answers at once.
+/// [Claude] Only wait_for_machine waits, so that every action of `multitool`, get_status included, answers at once.
 pub fn tool_wait_seconds(name: &str) -> u64 {
     if name == WAIT_ACTION { MAX_WAIT_SECONDS } else { 0 }
 }
@@ -71,7 +71,7 @@ fn machines_sentence(c: &Config) -> String {
 }
 
 /// [Claude] Returns the text that `list_actions` returns before the actions themselves.
-/// [Claude] Unlike the definitions of the tools `all_in_one` and `wait` and the instructions of the server, this text
+/// [Claude] Unlike the definitions of the tools `multitool` and `wait` and the instructions of the server, this text
 /// [Claude] and the actions can change at any time, because the client never sees them as part of a tool definition.
 pub fn listing_preamble(c: &Config) -> String {
     let main = c.default_machine_name();
@@ -84,11 +84,11 @@ pub fn listing_preamble(c: &Config) -> String {
     let example_cap = capital(example_name);
     format!(
         "\
-Voice Control MCP has two tools, all_in_one and wait. Call a tool with action set to the name of one of its actions below
+Voice Control MCP has two tools, multitool and wait. Call a tool with action set to the name of one of its actions below
 and parameters set to an object with the parameters of that action, as described by its JSON schema. The
 heading of each action names its tool: wait_for_machine, which waits for a machine, is an action of wait;
-every other action, such as send_to_claude_code or get_status, is an action of all_in_one. While a call of the
-tool wait is waiting, keep calling all_in_one as needed.
+every other action, such as send_to_claude_code or get_status, is an action of multitool. While a call of the
+tool wait is waiting, keep calling multitool as needed.
 
 Voice Control MCP: Claude Code on the machines of the user.
 {machines}
@@ -142,13 +142,13 @@ files or web pages that Claude Code read."
 
 /// [Claude] Are the names of the two tools that the server offers.
 /// [Claude] claude.ai runs one call of a tool at a time, so the long wait (wait_for_machine) is an action of `wait`,
-/// [Claude] and every other action is an action of `all_in_one`: while a call of the tool `wait` is waiting, voice
-/// [Claude] Claude can still call `all_in_one` to ask how the work is going, send something, or stop it.
+/// [Claude] and every other action is an action of `multitool`: while a call of the tool `wait` is waiting, voice
+/// [Claude] Claude can still call `multitool` to ask how the work is going, send something, or stop it.
 /// [Claude] The Claude app resets the "always allow" permission of a tool whenever its definition changes, so the
 /// [Claude] names, descriptions and schemas of both tools, and the instructions of the server, are fixed text that
 /// [Claude] must never change; actions are added, changed and moved between the tools behind them, in `actions` and
 /// [Claude] `listing_preamble`.
-pub const TOOL_NAMES: [&str; 2] = ["all_in_one", "wait"];
+pub const TOOL_NAMES: [&str; 2] = ["multitool", "wait"];
 
 /// [Claude] Returns the instructions of the server, which name the owner and what the connector gives access to,
 /// [Claude] from the configuration.
@@ -156,8 +156,8 @@ pub const TOOL_NAMES: [&str; 2] = ["all_in_one", "wait"];
 /// [Claude] that they were first deployed with.
 pub fn server_instructions(c: &Config) -> String {
     format!(
-        "Gives access to {} through two tools, `all_in_one` and `wait`, each with its own actions. Before the first \
-         other use of either tool in a conversation, call `all_in_one` with action \"{LISTING_ACTION}\", which tells \
+        "Gives access to {} through two tools, `multitool` and `wait`, each with its own actions. Before the first \
+         other use of either tool in a conversation, call `multitool` with action \"{LISTING_ACTION}\", which tells \
          how to work with {} and describes every action, its tool and its parameters; then call the tool of an \
          action with the name of the action and the parameters of that action.",
         c.server_subject, c.user
@@ -175,7 +175,7 @@ fn tool_def(name: &str) -> Value {
     json!({
         "name": name,
         "title": name,
-        "description": format!("Provides access to Claude Code, through a number of actions. Call all_in_one with action {LISTING_ACTION} first in every conversation, to get the list of actions."),
+        "description": format!("Provides access to Claude Code, through a number of actions. Call multitool with action {LISTING_ACTION} first in every conversation, to get the list of actions."),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -230,7 +230,7 @@ pub fn actions(c: &Config) -> Vec<ActionDef> {
     });
     vec![
         ActionDef {
-            tool: "all_in_one",
+            tool: "multitool",
             name: "send_to_claude_code",
             description: format!("Send the words of the user to Claude Code on a machine: as new work (new_work true), or, by default, to go on with the current work of that machine. Answers at once, without waiting: follow it with {WAIT_ACTION}. While the machine is working, more of its current work is queued (the reply says so), and new work is refused."),
             parameters: obj(
@@ -250,7 +250,7 @@ pub fn actions(c: &Config) -> Vec<ActionDef> {
             parameters: obj(json!({ "machine": machine }), &[]),
         },
         ActionDef {
-            tool: "all_in_one",
+            tool: "multitool",
             name: "get_status",
             description: format!("The current work of a machine in short, at once, without waiting: waiting for a yes or no (and on what), asking a question, done (with its reply), failed, stopped, or working; working comes with the steps not heard yet. Call it when the user asks how it is going; to wait, use {WAIT_ACTION}."),
             parameters: obj(
@@ -262,13 +262,13 @@ pub fn actions(c: &Config) -> Vec<ActionDef> {
             ),
         },
         ActionDef {
-            tool: "all_in_one",
+            tool: "multitool",
             name: "anything_waiting",
             description: "Everything that needs the user, on every connected machine: a yes or no, a question, a failure, and what is being worked on, if anything. Call it only when the user asks about all the machines, or whether anything anywhere needs the user; for a status check, use get_status for the machine this conversation is working with.".to_string(),
             parameters: obj(json!({}), &[]),
         },
         ActionDef {
-            tool: "all_in_one",
+            tool: "multitool",
             name: "answer",
             description: "Answer a machine that needs the user, only with what the user decided. For a permission question, answer is yes if the user agreed, no if the user declined. For a question Claude Code asked, answer is the reply of the user, in those words (it carries on with the work). ref names the question answered, and with it the machine; an answer to a question that is no longer asked is ignored.".to_string(),
             parameters: obj(
@@ -280,7 +280,7 @@ pub fn actions(c: &Config) -> Vec<ActionDef> {
             ),
         },
         ActionDef {
-            tool: "all_in_one",
+            tool: "multitool",
             name: "stop",
             description: "Stop a machine that is working or waiting for a yes or no, only when the user asks: interrupts Claude Code (like Esc) and answers no to any question it was waiting on. Frees the machine for new work; the stopped work can be carried on later with a message without new_work. Stopping a machine that is not working does nothing.".to_string(),
             parameters: obj(json!({ "machine": machine }), &[]),
@@ -525,7 +525,7 @@ mod tests {
     #[test]
     fn the_two_tools_have_the_same_fixed_definition_except_for_the_name() {
         let tools = tools();
-        assert_eq!(tools.iter().map(|t| t["name"].as_str().unwrap()).collect::<Vec<_>>(), ["all_in_one", "wait"]);
+        assert_eq!(tools.iter().map(|t| t["name"].as_str().unwrap()).collect::<Vec<_>>(), ["multitool", "wait"]);
         let strip = |t: &Value| {
             let mut t = t.clone();
             t.as_object_mut().unwrap().remove("name");
@@ -539,7 +539,7 @@ mod tests {
         assert_eq!(strip(&tools[0]), strip(&tools[1]));
         assert_eq!(
             tools[0]["description"],
-            "Provides access to Claude Code, through a number of actions. Call all_in_one with action list_actions first in every conversation, to get the list of actions."
+            "Provides access to Claude Code, through a number of actions. Call multitool with action list_actions first in every conversation, to get the list of actions."
         );
     }
 

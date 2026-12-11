@@ -357,14 +357,14 @@ A Cloudflare Worker (`crates/mcp-server/`, Rust compiled to WebAssembly, on the 
 Voice Claude calls the MCP endpoint `/mcp`; the MCP server forwards each call over the outbound WebSocket of the daemon
 (`/agent`) and answers well before claude.ai gives up on a tool call (about 270 s).
 
-The server offers two tools, `all_in_one` and `wait`, whose names, descriptions, parameters and server
+The server offers two tools, `multitool` and `wait`, whose names, descriptions, parameters and server
 instructions never change, because the Claude app resets the "always allow" permission of a tool whenever its
 definition changes. The server instructions name the user and `serverSubject` of the configuration, so those must stay
 as they were when the connector was added. Both definitions are the same except for the name. Each tool takes `action`
-and `parameters`. The actions of `all_in_one` are `send_to_claude_code`, `get_status`, `anything_waiting`, `answer`
+and `parameters`. The actions of `multitool` are `send_to_claude_code`, `get_status`, `anything_waiting`, `answer`
 and `stop`; the only action of `wait` is `wait_for_machine`, the long wait (`actions` in `crates/shared/src/protocol.rs`). The
 wait has a tool of its own because claude.ai runs one call of a tool at a time: while `wait_for_machine` waits,
-voice Claude can still call `all_in_one`.
+voice Claude can still call `multitool`.
 
 Voice Claude never hears of jobs: it sends things to a machine and hears back from it, and every reply speaks of
 the machine ("Orion finished. ..."). Each machine keeps only its current work, plus a warm session for a fast
