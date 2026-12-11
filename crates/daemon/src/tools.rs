@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 use voice_control_shared::js;
-use voice_control_shared::protocol::{ToolResult, WAIT_ACTION};
+use voice_control_shared::protocol::{ToolResult, WAIT_ACTION, WAIT_TOOL};
 
 /// [Claude] Returns a folder as the user hears it: "your home folder", a path under home starting with "~/", or the
 /// [Claude] full path.
@@ -257,7 +257,7 @@ fn run(runner: &Mutex<JobRunner>, name: &str, args: &Map<String, Value>, waits: 
             // [Claude] for.
             if job.status == Status::Working {
                 return Ok(ToolResult::ok(format!(
-                    "Nothing yet: {machine_name} is still working. Call {WAIT_ACTION} again to keep waiting."
+                    "Nothing yet: {machine_name} is still working. Call the tool {WAIT_TOOL} again to keep waiting."
                 )));
             }
             Ok(ToolResult::ok(describe(&job, now_ms(), None)))

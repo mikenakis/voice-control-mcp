@@ -270,7 +270,7 @@ fn steps_do_not_end_a_wait_and_a_wait_that_runs_out_tells_no_steps() {
         runner.lock().unwrap().on_session_event(serial, SessionEvent::Event(HookEvent::from_json(tool)));
     });
     let t0 = Instant::now();
-    assert_eq!(t.text("wait_for_machine", json!({})), "Nothing yet: Orion is still working. Call wait_for_machine again to keep waiting.");
+    assert_eq!(t.text("wait_for_machine", json!({})), "Nothing yet: Orion is still working. Call the tool wait again to keep waiting.");
     assert!(t0.elapsed() >= Duration::from_secs(1));
     assert_eq!(t.text("get_status", json!({ "after": 1 })), "Orion is working on: slow one. New steps: Wrote the parser. Run the tests. Last activity less than a minute ago. (Heard up to step 3.)");
     assert_eq!(t.text("get_status", json!({ "after": 3 })), "Orion is working on: slow one. Last activity less than a minute ago. (Heard up to step 3.)");

@@ -249,7 +249,7 @@ fn is_timeout(e: &std::io::Error) -> bool {
     matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut)
 }
 
-/// [Claude] Runs a call on a thread of its own, because wait_for_machine takes minutes while other calls go on.
+/// [Claude] Runs a call on a thread of its own, because a wait for the machine takes minutes while other calls go on.
 fn call(o: &ServerLinkOptions, id: String, tool: String, args: Map<String, Value>, outbox: Sender<Command>) {
     let (run_tool, log) = (o.run_tool.clone(), o.log.clone());
     std::thread::spawn(move || {
