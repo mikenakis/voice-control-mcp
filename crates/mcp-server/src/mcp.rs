@@ -210,27 +210,27 @@ mod tests {
         let init = rpc(json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}})).unwrap();
         assert_eq!(init["result"]["protocolVersion"], "2025-06-18");
         let instructions = init["result"]["instructions"].as_str().unwrap();
-        assert!(instructions.contains("call `all_in_one` with action \"list_actions\""));
+        assert!(instructions.contains("call `multitool` with action \"list_actions\""));
         assert!(!regex::Regex::new(r"\bjobs?\b").unwrap().is_match(instructions));
         let old = rpc(json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "1999"}})).unwrap();
         assert_eq!(old["result"]["protocolVersion"], "2025-11-25");
         let list = rpc(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})).unwrap();
         let names: Vec<&str> = list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["all_in_one", "wait"]);
+        assert_eq!(names, ["multitool", "wait"]);
         let call = |args: Value, tool: &str| {
             rpc(json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": tool, "arguments": args}})).unwrap()["result"].clone()
         };
-        assert_eq!(call(json!({"action": "anything_waiting"}), "all_in_one")["content"], json!([{"type": "text", "text": "ran anything_waiting {}"}]));
+        assert_eq!(call(json!({"action": "anything_waiting"}), "multitool")["content"], json!([{"type": "text", "text": "ran anything_waiting {}"}]));
         assert_eq!(
-            call(json!({"action": "get_status", "parameters": {"machine": "orion", "after": 0}}), "all_in_one")["content"][0]["text"],
+            call(json!({"action": "get_status", "parameters": {"machine": "orion", "after": 0}}), "multitool")["content"][0]["text"],
             "ran get_status {\"machine\":\"orion\",\"after\":0}"
         );
-        assert_eq!(call(json!({"action": "stop", "parameters": "{\"machine\":\"orion\"}"}), "all_in_one")["content"][0]["text"], "ran stop {\"machine\":\"orion\"}");
+        assert_eq!(call(json!({"action": "stop", "parameters": "{\"machine\":\"orion\"}"}), "multitool")["content"][0]["text"], "ran stop {\"machine\":\"orion\"}");
         assert_eq!(call(json!({"action": "wait_for_machine", "parameters": {}}), "wait")["content"][0]["text"], "ran wait_for_machine {}");
         assert!(call(json!({"action": "list_actions"}), "wait")["content"][0]["text"].as_str().unwrap().contains("## wait_for_machine (tool wait)"));
-        let wrong_tool = call(json!({"action": "wait_for_machine"}), "all_in_one");
+        let wrong_tool = call(json!({"action": "wait_for_machine"}), "multitool");
         assert_eq!(wrong_tool["isError"], true);
-        assert_eq!(wrong_tool["content"][0]["text"], "\"wait_for_machine\" is an action of wait, not of all_in_one: call wait.");
+        assert_eq!(wrong_tool["content"][0]["text"], "\"wait_for_machine\" is an action of wait, not of multitool: call wait.");
         assert_eq!(call(json!({"action": "get_status"}), "wait")["isError"], true);
         let old_name = rpc(json!({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "claude_code", "arguments": {}}})).unwrap();
         assert_eq!(old_name["error"]["code"], -32602);
@@ -251,7 +251,7 @@ mod tests {
     #[test]
     fn list_actions_answers_without_asking_a_machine() {
         let c = sample();
-        let listing = block_on(dispatch(&c, "all_in_one", &json!({"action": "list_actions"}), &never)).text;
+        let listing = block_on(dispatch(&c, "multitool", &json!({"action": "list_actions"}), &never)).text;
         assert!(listing.contains("Only answer what the user decided"));
         assert!(listing.contains("If the user agrees (\"yes\", \"okay\", \"go ahead\"), send yes"));
     }
@@ -260,7 +260,7 @@ mod tests {
     fn parameters_are_checked_against_the_schema_of_the_action() {
         let c = sample();
         let refused = |args: Value| {
-            let r = block_on(dispatch(&c, "all_in_one", &args, &never));
+            let r = block_on(dispatch(&c, "multitool", &args, &never));
             assert!(r.is_error);
             r.text
         };
@@ -270,11 +270,11 @@ mod tests {
         ));
         assert!(refused(json!({"action": "stop", "parameters": "{machine"})).contains("not a string that is not JSON"));
         assert!(refused(json!({"action": "get_job_status"})).starts_with(
-            "There is no action \"get_job_status\". The actions of all_in_one are: list_actions, send_to_claude_code, get_status, "
+            "There is no action \"get_job_status\". The actions of multitool are: list_actions, send_to_claude_code, get_status, "
         ));
         let passed = block_on(dispatch(
             &c,
-            "all_in_one",
+            "multitool",
             &json!({"action": "send_to_claude_code", "parameters": {"message": "x", "new_work": "true"}}),
             &async |_: &'static str, a: Map<String, Value>| ToolResult::ok(a["new_work"].to_string()),
         ));
