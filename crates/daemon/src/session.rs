@@ -290,15 +290,13 @@ pub fn claude_args(o: &SessionOptions, windows: bool, settings_file: Option<&Pat
     args
 }
 
-/// The environment for a job: without the markers of a Claude Code session the daemon may run under.
-// [Claude] The filter of the variables is from GoldenGuts/voice-bridge-claude-code-oss (MIT), bridge/agent/cli.ts,
-// [Claude] `CliProcess` constructor.
+/// [Claude] Returns the environment for a job: `base` with TERM set to xterm-256color.
+/// [Claude] Variables such as `CLAUDECODE` and `CLAUDE_CODE_*` are passed on, because the daemon runs as a service, so
+/// [Claude] any of them in `base` were set on purpose; whatever starts the daemon from inside a Claude Code session
+/// [Claude] is expected to clear them.
 pub fn job_env(base: impl IntoIterator<Item = (String, String)>) -> Vec<(String, String)> {
-    static MARKER: LazyLock<regex::Regex> =
-        LazyLock::new(|| regex::Regex::new(r"^CLAUDE(CODE$|_CODE_|_AGENT_SDK|_PID$|_EFFORT$|_PREVIEW)").unwrap());
     let mut env: Vec<(String, String)> = base.into_iter().filter(|(k, _)| k != "TERM").collect();
     env.push(("TERM".into(), "xterm-256color".into()));
-    env.retain(|(k, _)| !MARKER.is_match(k));
     env
 }
 
@@ -855,8 +853,8 @@ mod tests {
             ("Path".into(), r"C:\Windows".into()),
         ];
         let env = env_map(&with_path_first(job_env(base), Path::new(r"C:\vcm\bin"), ';'));
-        assert_eq!(env.get("CLAUDECODE"), None);
-        assert_eq!(env.get("CLAUDE_CODE_ENTRYPOINT"), None);
+        assert_eq!(env["CLAUDECODE"], "1");
+        assert_eq!(env["CLAUDE_CODE_ENTRYPOINT"], "cli");
         assert_eq!(env["CLAUDE_CONFIG_DIR"], "/c");
         assert_eq!(env["TERM"], "xterm-256color");
         assert_eq!(env["Path"], r"C:\vcm\bin;C:\Windows");

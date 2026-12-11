@@ -22,7 +22,7 @@ by GoldenGuts, released under the MIT License (reproduced below), as of its comm
 | `crates/mcp-server/src/mcp.rs` | `bridge/worker/mcp.ts` | `handleRpc`, `handleMcpHttp` and `json`, adapted |
 | `crates/mcp-server/src/relay.rs`, `crates/mcp-server/src/relay_object.rs` | `bridge/worker/index.ts` | The relay in the Durable Object (`Relay`, from their `Hub`) and its timeouts, adapted to several machines |
 | `crates/shared/src/protocol.rs` | `bridge/shared/tools.ts` | The shape of the tool definitions |
-| `crates/daemon/src/session.rs` | `bridge/agent/cli.ts` | The events hook (`event_hook`), the filter of the environment variables (`job_env`), reading the events file (`PtySession::start` and the polling of the events file), and the patterns that remove escape codes (`flat_text`, `screen_text`) |
+| `crates/daemon/src/session.rs` | `bridge/agent/cli.ts` | The events hook (`event_hook`), reading the events file (`PtySession::start` and the polling of the events file), and the patterns that remove escape codes (`flat_text`, `screen_text`) |
 | `spike/pty.py` | `bridge/agent/pty.py` | The whole file, with one word of its comment changed |
 | `spike/rc-test.mjs`, `spike/ch-test.mjs` | `bridge/agent/cli.ts` | The events hook and the filter of the environment variables |
 
