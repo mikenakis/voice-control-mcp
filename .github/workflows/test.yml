@@ -1,5 +1,5 @@
 # [Claude] Runs the tests on Linux and on Windows, because the daemon runs on both and the Windows parts (ConPTY, named
-# [Claude] pipes, hooks in exec form, the tray application) can't be tried on Linux.
+# [Claude] pipes, hooks in exec form, the icon in the notification area) can't be tried on Linux.
 # [Claude] Clippy runs with warnings as errors, because the build must not warn.
 name: test
 on:

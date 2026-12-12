@@ -4,7 +4,7 @@ use std::path::Path;
 use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE};
 use windows_sys::Win32::System::Threading::{CreateMutexW, ReleaseMutex};
 
-/// [Claude] Holds the named mutex that tells that a tray application runs for a state folder; dropping it releases the
+/// [Claude] Holds the named mutex that tells that a daemon runs for a state folder; dropping it releases the
 /// [Claude] mutex, so that a new instance can start while this one exits.
 pub struct InstanceLock(HANDLE);
 
@@ -13,7 +13,7 @@ impl InstanceLock {
     pub fn acquire(state_folder: &Path) -> io::Result<Option<Self>> {
         // [Claude] Mutex names may not contain backslashes, and the same folder may be spelled in different cases.
         let name = format!(
-            "VoiceControlMcpTray-{}",
+            "VoiceControlMcp-{}",
             state_folder
                 .to_string_lossy()
                 .to_lowercase()
