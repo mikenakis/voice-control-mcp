@@ -7,10 +7,12 @@
 use std::env;
 use std::fs;
 use std::path::Path;
+use std::process::Command;
 
 fn main() {
     println!("cargo::rerun-if-changed=assets/VoiceMcp.svg");
     println!("cargo::rerun-if-changed=assets/voice-control-mcp.manifest");
+    record_commit();
     // [Claude] Make the icon only when building for Windows, because only Windows programs carry icon resources and
     // [Claude] only the notification area icon of Windows uses the ICO.
     // [Claude] The target is read from CARGO_CFG_TARGET_OS rather than from `cfg(windows)`, because the build script
@@ -20,6 +22,25 @@ fn main() {
         let ico_path = Path::new(&out_dir).join("VoiceMcp.ico");
         make_program_icon(&ico_path);
         embed_resources(Path::new(&out_dir), &ico_path);
+    }
+}
+
+/// [Claude] Sets VOICE_CONTROL_COMMIT, for the About window, to the short hash of the commit that the program is built
+/// [Claude] from, or to "unknown" when git can't tell.
+fn record_commit() {
+    let git = |arguments: &[&str]| {
+        Command::new("git")
+            .args(arguments)
+            .output()
+            .ok()
+            .filter(|output| output.status.success())
+            .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+    };
+    let commit = git(&["rev-parse", "--short", "HEAD"]).unwrap_or_else(|| "unknown".to_owned());
+    println!("cargo::rustc-env=VOICE_CONTROL_COMMIT={commit}");
+    // [Claude] Run this script again when HEAD moves, which git records in logs/HEAD at every commit, pull and checkout.
+    if let Some(head_log) = git(&["rev-parse", "--git-path", "logs/HEAD"]) {
+        println!("cargo::rerun-if-changed={head_log}");
     }
 }
 

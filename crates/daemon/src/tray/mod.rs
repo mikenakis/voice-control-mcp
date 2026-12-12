@@ -3,6 +3,7 @@
 //! [Claude] The program runs from a copy in the `bin` folder of the state folder, so that `cargo build --release` can
 //! [Claude] replace the program in `target\release` while it runs.
 
+mod about;
 mod folders;
 mod host;
 mod icons;
