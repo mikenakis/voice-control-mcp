@@ -519,7 +519,7 @@ Same code, with these differences (`cfg!(windows)` in the code):
   - At start and at each restart it runs `git pull --ff-only` and `cargo build --release`, then copies the new daemon
     over; when the pull or the build fails, the daemon starts as it was. A new build of the tray application itself
     replaces the running one.
-  - Its program icon is a gray speech bubble with a terminal prompt in it, drawn as an SVG
+  - Its program icon is a green speech bubble with a terminal prompt in it, drawn as an SVG
     (`crates/daemon/assets/VoiceMcp.svg`), which the build turns into an ICO with
     [svg_to_ico](https://github.com/Ortham/svg_to_ico) (`crates/daemon/build.rs`) and links into both programs as their
     icon resource with [embed-resource](https://github.com/nabijaczleweli/rust-embed-resource), so that File Explorer
