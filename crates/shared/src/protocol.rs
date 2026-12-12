@@ -217,7 +217,7 @@ fn wait_def() -> Value {
         "title": WAIT_TOOL,
         "description": wait_description(),
         "inputSchema": wait_parameters(),
-        "annotations": { "readOnlyHint": true, "openWorldHint": false },
+        "annotations": { "readOnlyHint": true, "destructiveHint": false, "openWorldHint": false },
     })
 }
 

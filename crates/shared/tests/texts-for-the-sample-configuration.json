@@ -51,6 +51,7 @@
       },
       "annotations": {
         "readOnlyHint": true,
+        "destructiveHint": false,
         "openWorldHint": false
       }
     }
