@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- [Claude] The program icon of Voice Control MCP: a speech bubble with a terminal prompt in it.
+[Claude] The build of the daemon crate turns this file into VoiceMcp.ico (see build.rs).
+[Claude] The bubble is gray, because the tray application recolors it to show the state of the daemon; it must stay
+[Claude] the most frequent opaque color of the icon, and the prompt must stay white. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <rect x="8" y="16" width="240" height="176" rx="40" fill="#606060"/>
+  <path d="M48 176 L48 248 L120 176 Z" fill="#606060"/>
+  <g fill="none" stroke="#FFFFFF" stroke-width="24" stroke-linecap="round" stroke-linejoin="round">
+    <polyline points="64,64 104,100 64,136"/>
+    <line x1="136" y1="140" x2="192" y2="140"/>
+  </g>
+</svg>
