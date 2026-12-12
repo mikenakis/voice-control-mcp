@@ -14,7 +14,7 @@
 //! -w / --wait follows the job until its turn ends, asking permission questions here in the terminal.
 //! --json prints raw JSON instead.
 
-use crate::daemon::{DaemonOptions, RESTART_EXIT_CODE, load_permissions, start_daemon};
+use crate::daemon::{DaemonOptions, load_permissions, start_daemon};
 use crate::identity::identity;
 use crate::ipc::{self, CallError};
 use crate::paths;
@@ -31,20 +31,19 @@ use voice_control_shared::protocol::encode_uri_component;
 /// [Claude] --help`.
 fn help(command: &str) -> Option<&'static str> {
     Some(match command {
-        "daemon" => "voice-control-mcp daemon [--server <URL>] [--stop-on-stdin-close]
+        "daemon" => "voice-control-mcp daemon [--server <URL>] [<machine>]
 
 Runs Voice Control MCP on this machine and keeps running until stopped. The daemon owns the jobs: it starts the
 Claude Code session of each job, follows it through hooks, and answers the other commands through an
 owner-only socket in the state folder. Normally systemd runs it (deploy/voice-control-mcp.service); on Windows
-the tray application does (voice-control-mcp-tray). It writes its log to the console and to daemon.log in the state
-folder.
+it starts at logon and runs in the background, with an icon in the notification area. It writes its log to the
+console and to daemon.log in the state folder.
 
   --server <URL>  The agent address of the MCP server, like wss://voice-control-mcp.example.com/agent, so that
                   voice Claude can reach this machine. Default: the environment variable VOICE_CONTROL_SERVER_URL, else
                   wss://<domain>/agent, where <domain> is \"domain\" in the configuration.
                   Without any of these, the daemon serves only this terminal.
-  --stop-on-stdin-close
-                  Stops the daemon when its standard input closes, as Ctrl+C does.
+  <machine>       The name of this machine, which sets VOICE_CONTROL_MACHINE.
 
 Environment:
   VOICE_CONTROL_MACHINE    The name of this machine, one of the machines of the configuration (default: its default
@@ -106,9 +105,9 @@ starts with \"QUESTION:\".
                     job).",
         "restart" => "voice-control-mcp restart
 
-Builds Voice Control MCP from its repository (cargo build --release, on Linux; the tray application builds it on
-Windows), then restarts the daemon as soon as no job is busy, including the turn of the job that runs the command,
-and holds new jobs until the restart is done. systemd (or the tray application on Windows) starts the daemon again.
+Builds Voice Control MCP from its repository (cargo build --release; on Windows the daemon builds it as it starts
+again), then restarts the daemon as soon as no job is busy, including the turn of the job that runs the command,
+and holds new jobs until the restart is done. systemd (or the daemon itself on Windows) starts the daemon again.
 A failed build leaves the daemon running. Use this rather than systemctl, which cuts off the running job.",
         "deploy" => "voice-control-mcp deploy [--script <name>] [--domain <domain>] [--dry-run]
 voice-control-mcp deploy --secret <name> [--script <name>]
@@ -375,7 +374,7 @@ fn run(raw: Vec<String>) -> Result<(), String> {
         return Ok(());
     }
     match command {
-        "daemon" => run_daemon(&opt),
+        "daemon" => run_daemon(&opt, &rest),
         "ntfy" => {
             // [Claude] Create the topic if needed and send a test notification straight to ntfy, not through the daemon.
             let topic = crate::notify::ensure_topic(&paths::state_dir().join("ntfy-topic"))?;
@@ -467,7 +466,7 @@ fn run(raw: Vec<String>) -> Result<(), String> {
             // [Claude] Build first on Linux, so that the daemon restarts into the new build, and a build that fails
             // [Claude] leaves the running daemon alone.
             // [Claude] On Windows the program that runs this command is in target\release, where the build could not
-            // [Claude] replace it, so the tray application builds after the daemon has exited.
+            // [Claude] replace it, so the daemon builds as it starts again.
             if !cfg!(windows) {
                 build()?;
             }
@@ -502,77 +501,83 @@ fn build() -> Result<(), String> {
     Ok(())
 }
 
-fn run_daemon(opt: &Args) -> Result<(), String> {
+fn run_daemon(opt: &Args, rest: &[String]) -> Result<(), String> {
+    if rest.len() > 1 {
+        return Err(format!("Too many arguments.\n{}", help("daemon").expect("the daemon has a help")));
+    }
+    let machine = rest.first().cloned();
+    if let Some(machine) = &machine {
+        // SAFETY: [Claude] No other thread runs yet, so none reads the environment while it changes.
+        unsafe { std::env::set_var("VOICE_CONTROL_MACHINE", machine) };
+    }
+    let server = opt.server.clone();
+    #[cfg(windows)]
+    {
+        crate::tray::run_daemon(
+            machine,
+            opt.stop_on_stdin_close,
+            Box::new(move |log, exit| start(server, log, exit)),
+        )
+    }
+    #[cfg(unix)]
+    {
+        let _ = machine;
+        let log = crate::log_file::console_and_file(&paths::state_dir().join("daemon.log"));
+        // [Claude] Let the daemon exit only once, through the stop that closes the link and the sessions.
+        let daemon_slot: Arc<Mutex<Option<Arc<crate::daemon::Daemon>>>> = Arc::default();
+        let slot = daemon_slot.clone();
+        let stop = Arc::new(move |code: i32| {
+            if let Some(d) = slot.lock().unwrap().take() {
+                d.close(code == crate::daemon::RESTART_EXIT_CODE);
+            }
+            std::process::exit(code);
+        });
+        // [Claude] Block SIGINT and SIGTERM before any thread starts, so that only the thread that waits for them gets
+        // [Claude] them.
+        let signals = unix_signals::block();
+        *daemon_slot.lock().unwrap() = Some(Arc::new(start(server, log, stop.clone())?));
+        std::thread::spawn(move || {
+            unix_signals::wait(signals);
+            stop(0);
+        });
+        loop {
+            std::thread::park();
+        }
+    }
+}
+
+/// [Claude] Starts the daemon with `log` and `exit`, through which the daemon ends the program.
+/// [Claude] A failed start is reported in the error only, which systemd logs on Linux, and the program logs on Windows.
+fn start(server: Option<String>, log: crate::log_file::Log, exit: Arc<dyn Fn(i32) + Send + Sync>) -> Result<crate::daemon::Daemon, String> {
     let me = identity();
-    let server_url = opt
-        .server
-        .clone()
+    let server_url = server
         .or_else(|| std::env::var("VOICE_CONTROL_SERVER_URL").ok().filter(|u| !u.is_empty()))
         .or_else(|| me.config.domain.as_ref().map(|d| format!("wss://{d}/agent")));
     let state_dir = paths::state_dir();
     crate::files::create_private_dir(&state_dir).map_err(|e| e.to_string())?;
-    let log = crate::log_file::console_and_file(&state_dir.join("daemon.log"));
     let home = paths::home();
     // [Claude] Turn on push notifications when `voice-control-mcp ntfy` has created a topic.
     let notify = crate::notify::read_topic(&state_dir.join("ntfy-topic"))?.map(|t| crate::notify::ntfy_notifier(t, log.clone()));
     let claude = crate::session::find_claude(&home);
     let extra_allow = me.config.extra_allow.clone();
     let permissions_file = paths::permissions_file();
-
-    // [Claude] Let the daemon exit only once, through the stop that closes the link and the sessions.
-    let daemon_slot: Arc<Mutex<Option<Arc<crate::daemon::Daemon>>>> = Arc::default();
-    let slot = daemon_slot.clone();
-    let stop = Arc::new(move |code: i32| {
-        if let Some(d) = slot.lock().unwrap().take() {
-            d.close(code == RESTART_EXIT_CODE);
-        }
-        std::process::exit(code);
-    });
-    // [Claude] Block SIGINT and SIGTERM before any thread starts, so that only the thread that waits for them gets
-    // [Claude] them.
-    #[cfg(unix)]
-    let signals = unix_signals::block();
-
-    // [Claude] Report a failed start on the standard error only, where systemd and the tray application on Windows log
-    // [Claude] it.
-    let daemon = start_daemon(DaemonOptions {
+    start_daemon(DaemonOptions {
         state_dir,
         socket: socket(),
         home: home.clone(),
         exe: paths::exe().to_path_buf(),
         factory: crate::session::pty_session_factory(&home),
-        log: log.clone(),
+        log,
         server_url,
         warm: std::env::var("VOICE_CONTROL_WARM").as_deref() != Ok("0"),
         claude_version: Box::new(move || crate::version::claude_version(&claude)),
         permissions: Box::new(move || load_permissions(&permissions_file, &extra_allow)),
         notify,
-        exit: stop.clone(),
+        exit,
     })
-    .map_err(|e| e.message)?;
-    *daemon_slot.lock().unwrap() = Some(Arc::new(daemon));
-
-    #[cfg(unix)]
-    {
-        let stop = stop.clone();
-        std::thread::spawn(move || {
-            unix_signals::wait(signals);
-            stop(0);
-        });
-    }
-    // [Claude] Stop when the standard input closes, because the tray application on Windows runs the daemon without a
-    // [Claude] console, to which it could send Ctrl+C, and closes the standard input of the daemon instead.
-    // [Claude] This also stops the daemon when the tray application dies.
-    if opt.stop_on_stdin_close {
-        let mut sink = Vec::new();
-        let _ = std::io::Read::read_to_end(&mut std::io::stdin(), &mut sink);
-        log("the standard input closed: stopping");
-        stop(0);
-    }
-    loop {
-        std::thread::park();
-    }
+    .map_err(|e| e.message)
 }
+
 
 /// [Claude] Waiting for SIGINT and SIGTERM on a thread of its own, without a handler that runs in the middle of
 /// [Claude] whatever another thread does.

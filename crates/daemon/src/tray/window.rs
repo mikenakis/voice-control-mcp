@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::sync::Arc;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver};
 
@@ -10,29 +10,31 @@ use windows_sys::Win32::UI::Shell::{
     Shell_NotifyIconW, ShellExecuteW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
+    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
     DispatchMessageW, GetCursorPos, GetMessageW, GetSystemMetrics, MF_GRAYED, MF_SEPARATOR,
-    MF_STRING, MSG, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
+    MF_STRING, MSG, PostMessageW, RegisterClassW, RegisterWindowMessageW,
     SM_MENUDROPALIGNMENT, SW_SHOWNORMAL, SetForegroundWindow, SetMenuDefaultItem, TPM_LEFTALIGN,
     TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTALIGN, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage,
     WM_APP, WM_LBUTTONDBLCLK, WM_NULL, WM_RBUTTONUP, WNDCLASSW, WS_OVERLAPPED,
 };
 
+use crate::log_file::Log;
+
 use super::folders::Folders;
+use super::host::{DaemonState, DaemonStatus, Host, StartDaemon};
 use super::icons::StatusIconSet;
-use super::log_file::LogFile;
-use super::supervisor::{DaemonState, DaemonStatus, Supervisor};
 use super::wide;
 
 // [Claude] Windows cuts the tooltip of a notification icon at 127 characters, the size of `szTip` without its null.
 const MAXIMUM_TOOLTIP_LENGTH: usize = 127;
-// [Claude] The supervisor posts STATUS_CHANGED to the window after it sends a status to the channel of the window.
+// [Claude] The host posts STATUS_CHANGED to the window after it sends a status to the channel of the window.
 const STATUS_CHANGED: u32 = WM_APP;
 const NOTIFY_ICON_EVENT: u32 = WM_APP + 1;
-const ICON_ID: u32 = 1;
+pub const ICON_ID: u32 = 1;
 const OPEN_LOG_COMMAND: usize = 1;
 const RESTART_COMMAND: usize = 2;
 const QUIT_COMMAND: usize = 3;
+pub const WINDOW_CLASS: &str = "VoiceControlMcp";
 
 // [Claude] Explorer broadcasts this message when it starts again after a crash, with a notification area that has
 // [Claude] forgotten every icon.
@@ -47,9 +49,9 @@ thread_local! {
 }
 
 /// [Claude] Shows the icon of Voice Control MCP in the notification area, with the state of the daemon in its picture
-/// [Claude] and its tooltip, and the menu items "Open log", "Restart" and "Quit", until the supervisor stops.
-/// [Claude] Returns whether it stopped because a build changed the tray application.
-pub fn run(folders: &Folders, machine: Option<String>, log_file: Arc<LogFile>) -> bool {
+/// [Claude] and its tooltip, and the menu items "Open log", "Restart" and "Quit", and runs the daemon.
+/// [Claude] Never returns, because the host ends the program.
+pub fn run(folders: &Folders, machine: Option<String>, file_log: Log, start_daemon: StartDaemon) -> ! {
     let window = create_window();
     let title = match &machine {
         Some(machine) => format!("Voice Control MCP ({machine})"),
@@ -59,55 +61,59 @@ pub fn run(folders: &Folders, machine: Option<String>, log_file: Arc<LogFile>) -
     // [Claude] Carry the window across threads as an address, because raw pointers are not `Send`; window handles are
     // [Claude] valid in every thread.
     let window_address = window as usize;
-    let supervisor = Supervisor::new(
+    let host = Host::new(
         folders.clone(),
-        machine,
-        Arc::clone(&log_file),
+        file_log,
         Box::new(move |status| {
             if sender.send(status).is_ok() {
                 // SAFETY: [Claude] PostMessageW takes any window handle and fails harmlessly once the window is gone.
                 unsafe { PostMessageW(window_address as HWND, STATUS_CHANGED, 0, 0) };
             }
         }),
+        Box::new(move || delete_icon(window_address as HWND)),
     );
+    let log = host.log();
     let tray = Tray {
         window,
         title,
         icons: StatusIconSet::new().expect("the icons of the notification area can't be made"),
-        log_file: Arc::clone(&log_file),
-        supervisor,
+        log_path: folders.log_file(),
+        log: host.log(),
+        host,
         statuses,
-        status: DaemonStatus {
-            state: DaemonState::Updating,
-            text: "starting".to_owned(),
-        },
+        status: DaemonStatus { state: DaemonState::Updating, text: "starting".to_owned() },
     };
     tray.add_icon();
     TRAY.with_borrow_mut(|cell| *cell = Some(tray));
 
-    log_file.append(&format!(
-        "tray: started, running the daemon from {}",
-        folders.repository.display()
-    ));
-    with_tray(|tray| tray.supervisor.start());
+    log(&format!("started, running Voice Control MCP from {}", folders.repository.display()));
+    with_tray(|tray| tray.host.start(start_daemon));
     run_message_loop();
+    // [Claude] Wait for the host to end the program, because the message loop ends only when Windows ends the session.
+    loop {
+        std::thread::park();
+    }
+}
 
-    let tray = TRAY
-        .with_borrow_mut(Option::take)
-        .expect("the tray is set until here");
-    let replacement_due = tray.supervisor.tray_replacement_due();
-    drop(tray);
-    // SAFETY: [Claude] The window belongs to this thread, and nothing uses it any more.
-    unsafe { DestroyWindow(window) };
-    replacement_due
+/// [Claude] Removes the icon of `window` from the notification area; Shell_NotifyIconW may be called from any thread.
+pub fn delete_icon(window: HWND) {
+    let data = NOTIFYICONDATAW {
+        cbSize: size_of::<NOTIFYICONDATAW>() as u32,
+        hWnd: window,
+        uID: ICON_ID,
+        ..Default::default()
+    };
+    // SAFETY: [Claude] `data` is fully initialized and outlives the call.
+    unsafe { Shell_NotifyIconW(NIM_DELETE, &data) };
 }
 
 struct Tray {
     window: HWND,
     title: String,
     icons: StatusIconSet,
-    log_file: Arc<LogFile>,
-    supervisor: Supervisor,
+    log_path: PathBuf,
+    log: Log,
+    host: Host,
     statuses: Receiver<DaemonStatus>,
     status: DaemonStatus,
 }
@@ -122,15 +128,6 @@ impl Tray {
     fn show_statuses(&mut self) {
         while let Ok(status) = self.statuses.try_recv() {
             self.status = status;
-            if self.status.state == DaemonState::Stopped {
-                let data = self.notify_icon_data();
-                // SAFETY: [Claude] `data` is fully initialized and outlives the call.
-                unsafe {
-                    Shell_NotifyIconW(NIM_DELETE, &data);
-                    PostQuitMessage(0);
-                }
-                return;
-            }
         }
         let data = self.notify_icon_data();
         // SAFETY: [Claude] `data` is fully initialized and outlives the call.
@@ -161,23 +158,23 @@ impl Tray {
     fn restart_enabled(&self) -> bool {
         matches!(
             self.status.state,
-            DaemonState::Running | DaemonState::Connected
+            DaemonState::Running | DaemonState::Connected | DaemonState::Failed
         )
     }
 
     fn execute(&self, command: usize) {
         match command {
             OPEN_LOG_COMMAND => self.open_log(),
-            RESTART_COMMAND => self.supervisor.restart(),
-            QUIT_COMMAND => self.supervisor.quit(),
+            RESTART_COMMAND => self.host.restart(),
+            QUIT_COMMAND => self.host.quit(),
             _ => {}
         }
     }
 
     fn open_log(&self) {
-        let path = self.log_file.path();
+        let path = &self.log_path;
         if !path.exists() {
-            self.log_file.append("tray: Open log");
+            (self.log)("Open log");
         }
         let operation = wide("open");
         let file = wide(path);
@@ -195,8 +192,8 @@ impl Tray {
         // PEARL: [Claude] ShellExecuteW returns an HINSTANCE that is no instance but a number, which is greater than 32
         // [Claude] on success.
         if result as usize <= 32 {
-            self.log_file.append(&format!(
-                "tray: Open log: {} can't be opened (error {})",
+            (self.log)(&format!(
+                "Open log: {} can't be opened (error {})",
                 path.display(),
                 result as usize
             ));
@@ -209,7 +206,7 @@ fn with_tray<R>(action: impl FnOnce(&mut Tray) -> R) -> Option<R> {
 }
 
 fn create_window() -> HWND {
-    let class_name = wide("VoiceControlMcpTray");
+    let class_name = wide(WINDOW_CLASS);
     // SAFETY: [Claude] A null module name asks for the module of the executable.
     let instance = unsafe { GetModuleHandleW(std::ptr::null()) };
     let class = WNDCLASSW {

@@ -1,5 +1,5 @@
-//! [Claude] Voice Control MCP on a machine: the daemon that runs the jobs, its command-line tool, and the hooks of the
-//! [Claude] jobs, all in the one program voice-control-mcp.
+//! [Claude] Voice Control MCP on a machine: the daemon that runs the jobs (on Windows with its icon in the notification
+//! [Claude] area), its command-line tool, and the hooks of the jobs, all in the one program voice-control-mcp.
 
 pub mod cli;
 pub mod daemon;
@@ -22,6 +22,8 @@ pub mod store;
 #[doc(hidden)]
 pub mod test_support;
 pub mod tools;
+#[cfg(windows)]
+pub mod tray;
 pub mod typist;
 pub mod version;
 

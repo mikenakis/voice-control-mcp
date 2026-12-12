@@ -13,9 +13,8 @@ Voice Control MCP has two parts:
 - **The daemon** (`crates/daemon/`), one on each machine: the Rust program `voice-control-mcp`, which runs next to
   Claude Code, keeps an outbound WebSocket open to the MCP server, and runs the work of voice Claude as Claude Code
   sessions (jobs). It is called the daemon because on Linux it runs as one, a systemd user service. On Windows it is
-  the same program, but it does not run as a service: a tray application (`voice-control-mcp-tray`, from the same
-  crate) starts it at logon and keeps it running (see "The daemon on Windows" for why). Either way, the daemon is the
-  same code, and the tray application only supervises it. The same program is also the command-line tool, the hooks
+  the same program, but it does not run as a service: it starts at logon and shows its state with an icon in the
+  notification area (see "The daemon on Windows" for why). The same program is also the command-line tool, the hooks
   of the jobs, `voice-control-progress`, and the tool that deploys the MCP server.
 - **The shared crate** (`crates/shared/`): the configuration and the protocol between the two, with every text that
   voice Claude sees.
@@ -187,7 +186,7 @@ On every machine, set the environment variable `VOICE_CONTROL_AGENT_TOKEN_COMMAN
 prints the agent token from the password manager; the daemon runs it (through `sh -c` on Linux, `cmd /c` on Windows)
 each time it starts, and refuses to start without it. No copy of the token is kept in a file. On Linux the service file
 sets it (`get-keeshare-secret 'Voice Control MCP agent token'`); on Windows it goes in the user environment, which the
-tray application reads each time it starts the daemon:
+daemon reads each time it starts:
 
 ```powershell
 [Environment]::SetEnvironmentVariable('VOICE_CONTROL_AGENT_TOKEN_COMMAND', 'dotnet run --file C:\Users\Michael\Documents\Dev\Dotnet\Main\trinkets\cloudflare-api\cloudflare-api.cs -- get-secret voice-control-mcp AGENT_TOKEN', 'User')
@@ -219,20 +218,20 @@ journalctl --user -u voice-control-mcp -f      # its log
 
 #### On Windows
 
-The daemon runs under the tray application, which starts at logon. From the repository folder:
+The daemon starts at logon. From the repository folder:
 
 1. Build with `cargo build --release` (step 1).
-2. Make the tray application start at logon, with the name of the machine as its argument, by adding a value to the
-   Run key of the user (in PowerShell, from the repository folder):
+2. Make the daemon start at logon, with the name of the machine as its argument, by adding a value to the Run key of
+   the user (in PowerShell, from the repository folder):
 
    ```powershell
-   Set-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Run 'Voice Control MCP' "`"$PWD\target\release\voice-control-mcp-tray.exe`" vega"
+   Set-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Run 'Voice Control MCP' "`"$PWD\target\release\voice-control-mcp.exe`" daemon vega"
    ```
 
    If Claude Code does this from the Claude desktop app, the write lands in the private registry of the app, so it
    must run the command outside the app.
-3. Start `target\release\voice-control-mcp-tray.exe vega` (or log on again). It copies itself and the daemon to
-   `~\.voice-control-mcp\bin` and runs from there, so that a build can replace the programs in `target\release`.
+3. Start `target\release\voice-control-mcp.exe daemon vega` (or log on again). It copies itself to
+   `~\.voice-control-mcp\bin` and runs from there, so that a build can replace the program in `target\release`.
 
 Claude Code on the Windows machine can do these steps.
 
@@ -507,31 +506,39 @@ Same code, with these differences (`cfg!(windows)` in the code):
 - `claude` is `claude.exe` from `~/.local/bin` (the native installer) or the PATH.
 - `bin/voice-control-progress` serves Git Bash; `bin/voice-control-progress.cmd` serves PowerShell and cmd.
 - It is not a service, because a service runs in session 0, which has no desktop, so jobs that need the desktop
-  (computer use, starting a browser, the clipboard) would fail there. Instead, a tray application
-  (`voice-control-mcp-tray`, `crates/daemon/src/tray/`, plain Win32) starts at logon from the Run key of the user,
-  and runs the daemon without a console window (setup in step 5 above):
-  - It sets `VOICE_CONTROL_MACHINE` from its argument (`voice-control-mcp-tray.exe vega`).
-  - It runs from a copy of itself in `~\.voice-control-mcp\bin`, and starts the daemon from a copy there too, so
-    that `cargo build` can replace the programs in `target\release`, which Windows locks while they run.
-  - It starts the daemon again after a restart (`voice-control-mcp restart` exits with code 75) or a crash, waiting 1 s
-    after a crash, doubling up to 10 s while the crashes go on. Of a row of failed starts, only the first one is
-    logged, and then the start that ends the row.
-  - At start and at each restart it runs `git pull --ff-only` and `cargo build --release`, then copies the new daemon
-    over; when the pull or the build fails, the daemon starts as it was. A new build of the tray application itself
-    replaces the running one.
+  (computer use, starting a browser, the clipboard) would fail there. Instead, `voice-control-mcp daemon <machine>`
+  starts at logon from the Run key of the user (setup in step 5 above), and shows an icon in the notification area
+  (`crates/daemon/src/tray/`, plain Win32), in the same process as the daemon:
+  - The argument sets `VOICE_CONTROL_MACHINE` (`voice-control-mcp.exe daemon vega`), on Linux too.
+  - The program is a console program, so that a shell waits for it and shows its output. Its application manifest
+    (`crates/daemon/assets/voice-control-mcp.manifest`) sets the console allocation policy "detached", so that it gets
+    no console window when it starts at logon (Windows 11 24H2 and later).
+  - It runs from a copy of itself in `~\.voice-control-mcp\bin`, so that `cargo build` can replace the program in
+    `target\release`, which Windows locks while it runs.
+  - Before the daemon starts, it runs `git pull --ff-only` and `cargo build --release`; when the build changes the
+    program, the new program takes over. When the pull or the build fails, the daemon starts as it was.
+  - At a restart (`voice-control-mcp restart`), it stops the daemon and starts the program again, which updates and
+    builds the code again.
+  - When the program crashes or hangs, Windows starts it again, with the same arguments but without the environment of
+    the crashed program, because the program registers itself with `RegisterApplicationRestart` once the daemon has
+    started; Windows does so only for a program that has run for at least 60 s. A panic in any thread aborts the
+    program, which Windows counts as a crash, rather than ending only its thread (tested on 2026-12-12: Windows started
+    the program again 6 s after the abort).
+  - A daemon that can't start (such as when the agent token command fails) stays down, with a gray icon that tells why,
+    until "Restart".
   - Its program icon is a green speech bubble with a terminal prompt in it, drawn as an SVG
     (`crates/daemon/assets/VoiceMcp.svg`), which the build turns into an ICO with
-    [svg_to_ico](https://github.com/Ortham/svg_to_ico) (`crates/daemon/build.rs`) and links into both programs as their
+    [svg_to_ico](https://github.com/Ortham/svg_to_ico) (`crates/daemon/build.rs`) and links into the program as its
     icon resource with [embed-resource](https://github.com/nabijaczleweli/rust-embed-resource), so that File Explorer
     shows it. Its icon in the notification area is the same icon with the bubble recolored to show the state of the
-    daemon: green while
-    it is connected to the MCP server, amber while it runs but is not connected, gray while it doesn't run. The tooltip
-    says the same in words.
+    daemon: green while it is connected to the MCP server, amber while it runs but is not connected, gray while it
+    doesn't run. The tooltip says the same in words.
   - Its menu has "Open log" (also a double-click on the icon), "Restart" (`voice-control-mcp restart`) and "Quit",
-    which stops the daemon by closing its standard input (`voice-control-mcp daemon --stop-on-stdin-close`), as Ctrl+C
-    would. The daemon also stops when the tray application dies.
-  - It writes its own lines (`tray: ...`) and the error output of the daemon (`daemon: ...`) to `daemon.log` too, so
-    one file tells everything.
+    which stops the daemon as Ctrl+C would.
+  - Until 2026-12-12, a separate tray application, `voice-control-mcp-tray.exe`, ran the daemon as a program of its
+    own. At a restart, that tray application starts the new program as `voice-control-mcp daemon
+    --stop-on-stdin-close`, and the new program then takes the place of the tray application
+    (`crates/daemon/src/tray/legacy.rs`).
 
 ### A machine without GitHub credentials
 

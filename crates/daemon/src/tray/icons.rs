@@ -6,7 +6,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateIconFromResourceEx, DestroyIcon, GetSystemMetrics, HICON, LR_DEFAULTCOLOR, SM_CXSMICON,
 };
 
-use super::supervisor::DaemonState;
+use super::host::DaemonState;
 
 const PROGRAM_ICON: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/VoiceMcp.ico"));
 const IDLE_GRAY: [u8; 3] = [0x80, 0x80, 0x80];

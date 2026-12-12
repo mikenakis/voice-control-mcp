@@ -1,5 +1,5 @@
 # [Claude] The Rust version of Voice Control MCP: the shared configuration and protocol, the program that runs on each
-# [Claude] machine (daemon, command-line tool, hooks, tray, deploy tool), and the MCP server on Cloudflare.
+# [Claude] machine (daemon, command-line tool, hooks, deploy tool), and the MCP server on Cloudflare.
 [workspace]
 resolver = "3"
 members = ["crates/shared", "crates/daemon", "crates/mcp-server"]

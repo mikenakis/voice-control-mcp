@@ -65,7 +65,8 @@ pub fn repo_root() -> PathBuf {
         }
         dir = d.parent();
     }
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..")
+    let package = Path::new(env!("CARGO_MANIFEST_DIR"));
+    package.ancestors().nth(2).unwrap_or(package).to_path_buf()
 }
 
 /// [Claude] Returns the folder of the commands that jobs run (voice-control-progress), which comes first on their PATH.

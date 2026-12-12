@@ -30,8 +30,8 @@ use voice_control_shared::protocol::{RESTART_CLOSE_CODE, decode_uri_component, t
 /// [Claude] How long a requested restart waits, once no job is busy, before the daemon exits.
 pub const RESTART_DELAY_MS: u64 = 3000;
 /// [Claude] The exit code of the daemon when it ends for a restart.
-/// [Claude] systemd starts the daemon again after any exit; the tray application on Windows does so after any exit but
-/// [Claude] 0, which its menu item "Quit" gives, and after this code it first updates the code of Voice Control MCP.
+/// [Claude] systemd starts the daemon again after any exit; on Windows the program starts itself again for this code,
+/// [Claude] and then updates the code of Voice Control MCP.
 pub const RESTART_EXIT_CODE: i32 = 75;
 
 /// [Claude] The environment variable that holds the command which prints the agent token.
@@ -250,8 +250,8 @@ pub fn start_daemon(o: DaemonOptions) -> Result<Daemon> {
         }));
     }
 
-    // [Claude] Log the configuration only once the start has succeeded, so that a daemon that the tray application on
-    // [Claude] Windows tries again and again to start, such as while another daemon runs, does not fill the log file.
+    // [Claude] Log the configuration only once the start has succeeded, so that a daemon that systemd tries again and
+    // [Claude] again to start, such as while another daemon runs, does not fill the log file.
     // [Claude] The reason for a failed start is in the error that the daemon prints.
     let file = crate::paths::config_file();
     let source = if file.exists() { file.display().to_string() } else { format!("none (no {}), so the defaults", file.display()) };

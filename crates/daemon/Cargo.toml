@@ -1,6 +1,6 @@
 [package]
 name = "voice-control-mcp"
-description = "Voice Control MCP on a machine: the daemon that runs the jobs, the command-line tool, the hooks of the jobs, the tray on Windows, and the deploy tool of the MCP server"
+description = "Voice Control MCP on a machine: the daemon that runs the jobs (with its icon in the notification area on Windows), the command-line tool, the hooks of the jobs, and the deploy tool of the MCP server"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -13,12 +13,6 @@ path = "src/lib.rs"
 [[bin]]
 name = "voice-control-mcp"
 path = "src/main.rs"
-
-# [Claude] The tray is a windowed program on Windows; see src/bin/voice-control-mcp-tray.rs for why it is a program of
-# [Claude] its own.
-[[bin]]
-name = "voice-control-mcp-tray"
-path = "src/bin/voice-control-mcp-tray.rs"
 
 [dependencies]
 voice-control-shared.workspace = true
@@ -49,6 +43,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Console",
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_LibraryLoader",
+    "Win32_System_Recovery",
     "Win32_System_Registry",
     "Win32_System_Threading",
     "Win32_UI_HiDpi",

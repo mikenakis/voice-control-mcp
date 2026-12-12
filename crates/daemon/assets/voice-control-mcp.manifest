@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!-- [Claude] The application manifest of voice-control-mcp.exe, which build.rs links into it.
+[Claude] voice-control-mcp.exe is a console program, so that a shell waits for it and shows its output, but at logon it
+[Claude] starts from the Run key of the user, where a console program would get a console window of its own.
+[Claude] The policy "detached" makes Windows give it no console in that case, while it still uses the console of the
+[Claude] shell that starts it (Windows 11 24H2 and later; older Windows ignores the setting and shows the window). -->
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <application xmlns="urn:schemas-microsoft-com:asm.v3">
+    <windowsSettings>
+      <consoleAllocationPolicy xmlns="http://schemas.microsoft.com/SMI/2024/WindowsSettings">detached</consoleAllocationPolicy>
+    </windowsSettings>
+  </application>
+</assembly>

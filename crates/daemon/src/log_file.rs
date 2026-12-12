@@ -1,6 +1,6 @@
 //! [Claude] The log of the daemon: each line goes to the console and to `daemon.log` in the state folder, which keeps
-//! [Claude] the log where no console or journal does, such as on Windows, where the tray application runs the daemon
-//! [Claude] without a console window.
+//! [Claude] the log where no console or journal does, such as on Windows, where the daemon runs without a console
+//! [Claude] window.
 
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -14,8 +14,8 @@ pub const LOG_FILE_MAX_BYTES: u64 = 10 * 1024 * 1024;
 pub type Log = Arc<dyn Fn(&str) + Send + Sync>;
 
 /// [Claude] Represents a log file that rotates once it grows past its limit.
-/// [Claude] Each line is appended with its own open and close, because the tray application on Windows appends its own
-/// [Claude] lines to the same file.
+/// [Claude] Each line is appended with its own open and close, so that the file is never held open, and other programs
+/// [Claude] can rename or delete it while the daemon runs.
 /// [Claude] A line that can't be written is dropped, because a full disk or a locked file must not stop the daemon.
 pub struct LogFile {
     file: PathBuf,
