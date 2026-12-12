@@ -8,14 +8,15 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use super::supervisor::DaemonState;
 
-const PROGRAM_ICON: &[u8] = include_bytes!("../../assets/VoiceMcp.ico");
+const PROGRAM_ICON: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/VoiceMcp.ico"));
 const IDLE_GRAY: [u8; 3] = [0x80, 0x80, 0x80];
 const CONNECTED_GREEN: [u8; 3] = [0x1E, 0x9E, 0x3E];
 const DISCONNECTED_AMBER: [u8; 3] = [0xE0, 0x8A, 0x00];
 // [Claude] The version of the icon format that CreateIconFromResourceEx expects, as its documentation prescribes.
 const ICON_FORMAT_VERSION: u32 = 0x0003_0000;
 
-/// [Claude] The icons of the notification area, made from the program icon (`VoiceMcp.ico`, embedded in the program),
+/// [Claude] The icons of the notification area, made from the program icon (`VoiceMcp.ico`, which build.rs makes from
+/// [Claude] `assets/VoiceMcp.svg` and which is embedded in the program),
 /// [Claude] with its bubble recolored green while the daemon is connected to the MCP server, amber while it runs but is
 /// [Claude] not connected, and gray while it doesn't run; the white of the icon stays white.
 /// [Claude] The whole bubble changes color, because a small mark in a 16-pixel icon is hard to see.

@@ -519,8 +519,9 @@ Same code, with these differences (`cfg!(windows)` in the code):
   - At start and at each restart it runs `git pull --ff-only` and `cargo build --release`, then copies the new daemon
     over; when the pull or the build fails, the daemon starts as it was. A new build of the tray application itself
     replaces the running one.
-  - Its program icon (`crates/daemon/assets/VoiceMcp.ico`) is a speech bubble with a terminal prompt in it. Its icon
-    in the notification area is the same icon with the bubble recolored to show the state of the daemon: green while
+  - Its program icon is a gray speech bubble with a terminal prompt in it, drawn as an SVG
+    (`crates/daemon/assets/VoiceMcp.svg`), which the build turns into an ICO with
+    [svg_to_ico](https://github.com/Ortham/svg_to_ico) (`crates/daemon/build.rs`). Its icon in the notification area is the same icon with the bubble recolored to show the state of the daemon: green while
     it is connected to the MCP server, amber while it runs but is not connected, gray while it doesn't run. The tooltip
     says the same in words.
   - Its menu has "Open log" (also a double-click on the icon), "Restart" (`voice-control-mcp restart`) and "Quit",
