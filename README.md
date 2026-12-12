@@ -125,18 +125,21 @@ Voice Control MCP checks ids, not usernames, because a username can be renamed a
 ### 3. Deploy the MCP server to Cloudflare
 
 Make a Cloudflare API token that may edit Workers scripts, Workers KV storage and the DNS and Workers routes of your
-domain, and put it in `~/.voice-control-mcp/cloudflare-token` (or the environment variable `CLOUDFLARE_API_TOKEN`), and
-the id of your Cloudflare account in `~/.voice-control-mcp/cloudflare-account-id` (or `CLOUDFLARE_ACCOUNT_ID`), both
-owner-only. The config file names no account, and no id of the store that the MCP server keeps sign-ins in: the first
-deploy creates that store, and later deploys keep it.
+domain, and keep it in your password manager. The deploy takes it from the environment variable `CLOUDFLARE_API_TOKEN`
+only, never from a file, so give it to the deploy command alone, straight from the password manager (on the NUC:
+`CLOUDFLARE_API_TOKEN=$(get-keeshare-secret "cloudflare.com API token") bin/voice-control-mcp deploy`; on Mistletoe:
+`cloudflare-api run bin/voice-control-mcp.cmd deploy`). Put the id of your Cloudflare account in
+`~/.voice-control-mcp/cloudflare-account-id` (or `CLOUDFLARE_ACCOUNT_ID`). The config file names no account, and no id
+of the store that the MCP server keeps sign-ins in: the first deploy creates that store, and later deploys keep it.
 
-Make the agent token, with which the daemons of your machines sign in to the MCP server, and deploy:
+Make the agent token, with which the daemons of your machines sign in to the MCP server: a random single word of at
+least 20 characters, kept in your password manager (KeePass, in the entry "Voice Control MCP agent token", with the URL
+`https://agent-token.voice-control-mcp.worker-secret`). Then deploy (with `CLOUDFLARE_API_TOKEN` given as above):
 
 ```sh
 rustup target add wasm32-unknown-unknown   # once
-bin/voice-control-mcp token                # prints the agent token, making it first; keep a copy in a password manager
 bin/voice-control-mcp deploy               # builds the MCP server and deploys it on "domain" of config.json
-bin/voice-control-mcp token | bin/voice-control-mcp deploy --secret AGENT_TOKEN
+<command that prints the agent token> | bin/voice-control-mcp deploy --secret AGENT_TOKEN
 bin/voice-control-mcp deploy --secret GITHUB_CLIENT_ID       # paste the client ID
 bin/voice-control-mcp deploy --secret GITHUB_CLIENT_SECRET   # paste the client secret
 bin/voice-control-mcp deploy --secret ALLOWED_GITHUB_IDS     # the numeric ids, comma-separated
@@ -178,8 +181,20 @@ On every machine:
 ### 5. Run the daemon on each machine
 
 On every machine other than the main one, clone the repository and build it as in step 1, copy
-`~/.voice-control-mcp/config.json` from the main machine to the same place, and store the same agent token with
-`bin/voice-control-mcp token set`, which asks for it.
+`~/.voice-control-mcp/config.json` from the main machine to the same place.
+
+On every machine, set the environment variable `VOICE_CONTROL_AGENT_TOKEN_COMMAND` of the daemon to a command that
+prints the agent token from the password manager; the daemon runs it (through `sh -c` on Linux, `cmd /c` on Windows)
+each time it starts, and refuses to start without it. No copy of the token is kept in a file. On Linux the service file
+sets it (`get-keeshare-secret 'Voice Control MCP agent token'`); on Windows it goes in the user environment, which the
+tray application reads each time it starts the daemon:
+
+```powershell
+[Environment]::SetEnvironmentVariable('VOICE_CONTROL_AGENT_TOKEN_COMMAND', 'dotnet run --file C:\Users\Michael\Documents\Dev\Dotnet\Main\trinkets\cloudflare-api\cloudflare-api.cs -- get-secret voice-control-mcp AGENT_TOKEN', 'User')
+```
+
+When KeePassXC is locked as the daemon starts on Windows, KeePassXC shows its unlock dialog, and the daemon waits
+until it is unlocked.
 
 The daemon connects to `wss://<domain>/agent` (`--server` or the environment variable `VOICE_CONTROL_SERVER_URL`
 override it). It writes its log to `~/.voice-control-mcp/daemon.log` as well as to its standard output, and renames
@@ -392,18 +407,28 @@ the secrets with `--secret` and `--script`, and point a daemon at it with `--ser
 The MCP server runs on a subdomain of the owner's domain (Cloudflare custom domain, no workers.dev address), connected
 in Claude as the custom connector `https://<the domain>/mcp`, with its own GitHub OAuth app (callback
 `https://<the domain>/callback`). The repository names no domain: it is `domain` in `~/.voice-control-mcp/config.json`
-on every machine, which the daemon and `bin/voice-control-mcp deploy` read. Settings and secrets can live in
-`~/.voice-control-mcp/` (owner-only): `config.json`, `agent-token`, and, for deploying, `cloudflare-token` (deploy
-token), `cloudflare-account-id` and `github-client-secret`. The repository names neither the account nor the id of
-the sign-in store (`OAUTH_KV`): each deploy binds the store that the deployed Worker already has.
+on every machine, which the daemon and `bin/voice-control-mcp deploy` read. `~/.voice-control-mcp/` (owner-only) holds
+`config.json` and, for deploying, `cloudflare-account-id`; no secret lives in a file. The secrets live in KeePass, in
+the group `KeeShare-for-Claude`, which reaches the NUC as `KeeShare-for-Claude.kdbx`: "Voice Control MCP agent token"
+(URL `https://agent-token.voice-control-mcp.worker-secret`), "Voice Control MCP GitHub client secret" (URL
+`https://github-client-secret.voice-control-mcp.worker-secret`) and "cloudflare.com API token". The repository names
+neither the account nor the id of the sign-in store (`OAUTH_KV`): each deploy binds the store that the deployed Worker
+already has.
 
 ```sh
-bin/voice-control-mcp deploy
-bin/voice-control-mcp deploy --secret GITHUB_CLIENT_SECRET < ~/.voice-control-mcp/github-client-secret
+# On the NUC:
+CLOUDFLARE_API_TOKEN=$(get-keeshare-secret "cloudflare.com API token") bin/voice-control-mcp deploy
+get-keeshare-secret "Voice Control MCP GitHub client secret" | CLOUDFLARE_API_TOKEN=$(get-keeshare-secret "cloudflare.com API token") bin/voice-control-mcp deploy --secret GITHUB_CLIENT_SECRET
 ```
 
-Secrets on the MCP server: `AGENT_TOKEN` (shared by all the machines; keep a copy in a password manager),
-`GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `ALLOWED_GITHUB_IDS`.
+```powershell
+# On Mistletoe (the cloudflare-api trinket, which reads KeePassXC through its browser integration):
+cloudflare-api run bin/voice-control-mcp.cmd deploy
+cloudflare-api put-secret <account-id> voice-control-mcp GITHUB_CLIENT_SECRET
+```
+
+Secrets on the MCP server: `AGENT_TOKEN` (shared by all the machines), `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`,
+`ALLOWED_GITHUB_IDS`.
 
 ## Running unattended
 
@@ -463,10 +488,9 @@ describes the machines.
   every connected machine; with only the default machine connected, its answer is passed on as it is.
 - A machine other than the default one may be offline most of the time, such as a Windows PC that is often off.
 
-The token is made once, on the main machine, with `bin/voice-control-mcp token`, and given to the MCP server with
-`bin/voice-control-mcp token | bin/voice-control-mcp deploy --secret AGENT_TOKEN`. Every other machine stores it with
-`voice-control-mcp token set`, which asks for it. To replace the token, delete `~/.voice-control-mcp/agent-token` on the
-main machine and do all of that again, then `token set` and restart on every machine.
+The token lives in KeePass, and every daemon reads it from there as it starts, through the command in
+`VOICE_CONTROL_AGENT_TOKEN_COMMAND`. To replace the token, put a new value in the KeePass entry, give it to the MCP
+server (`cloudflare-api put-secret <account-id> voice-control-mcp AGENT_TOKEN` on Mistletoe), and restart every daemon.
 
 ### The daemon on Windows
 
@@ -510,7 +534,7 @@ Same code, with these differences (`cfg!(windows)` in the code):
 A Linux machine that has no GitHub credentials can get the repository from another machine instead of cloning it:
 `rsync -a --delete --exclude target ~/projects/voice-control-mcp/
 <host>:projects/voice-control-mcp/`, then `ssh <host> projects/voice-control-mcp/bin/voice-control-mcp restart`, which
-builds it there. Copy the agent token, the ntfy topic and the configuration from `~/.voice-control-mcp/` too.
+builds it there. Copy the ntfy topic and the configuration from `~/.voice-control-mcp/` too, and set `VOICE_CONTROL_AGENT_TOKEN_COMMAND` there.
 
 The tests run on Linux and Windows in GitHub Actions on every push (`.github/workflows/test.yml`).
 

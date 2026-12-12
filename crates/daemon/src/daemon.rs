@@ -19,7 +19,6 @@ use crate::notify::Notifier;
 use crate::server_link::{RunTool, ServerLink, ServerLinkOptions};
 use crate::session::{HookCommand, PermissionRules, SessionFactory, shell_quote};
 use crate::store::Store;
-use base64::Engine;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -35,32 +34,59 @@ pub const RESTART_DELAY_MS: u64 = 3000;
 /// [Claude] 0, which its menu item "Quit" gives, and after this code it first updates the code of Voice Control MCP.
 pub const RESTART_EXIT_CODE: i32 = 75;
 
-/// [Claude] Returns the secret the daemon shows the MCP server (AGENT_TOKEN there), which is the same on every machine.
-/// [Claude] With `create`, a missing one is made, owner-only; that is done on one machine, and the others get the
-/// [Claude] token with `set_agent_token`.
-pub fn agent_token(state_dir: &Path, create: bool) -> Result<Option<String>> {
-    let file = state_dir.join("agent-token");
-    if let Ok(text) = std::fs::read_to_string(&file) {
-        return Ok(Some(text.trim().to_string()));
+/// [Claude] The environment variable that holds the command which prints the agent token.
+pub const AGENT_TOKEN_COMMAND_VARIABLE: &str = "VOICE_CONTROL_AGENT_TOKEN_COMMAND";
+
+/// [Claude] Returns the secret the daemon shows the MCP server (AGENT_TOKEN there), which is the same on every machine,
+/// [Claude] by running the command in `AGENT_TOKEN_COMMAND_VARIABLE`.
+/// [Claude] The token lives in KeePass, and the command fetches it from there (get-keeshare-secret on Linux,
+/// [Claude] cloudflare-api get-secret on Windows), so that no copy of it is kept in a file.
+pub fn agent_token() -> Result<String> {
+    let command = std::env::var(AGENT_TOKEN_COMMAND_VARIABLE).unwrap_or_default();
+    if command.trim().is_empty() {
+        return Err(VoiceControlError::new(format!(
+            "{AGENT_TOKEN_COMMAND_VARIABLE} is not set: set it to a command that prints the agent token from KeePass."
+        )));
     }
-    if !create {
-        return Ok(None);
-    }
-    let mut bytes = [0u8; 32];
-    getrandom::fill(&mut bytes).map_err(|e| VoiceControlError::new(e.to_string()))?;
-    let token = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
-    set_agent_token(state_dir, &token)?;
-    Ok(Some(token))
+    agent_token_from_command(&command)
 }
 
-/// [Claude] Stores the agent token that another machine made, owner-only, in place of any token stored before.
-pub fn set_agent_token(state_dir: &Path, token: &str) -> Result<()> {
-    if token.chars().count() < 20 || token.chars().any(char::is_whitespace) {
-        return Err(VoiceControlError::new("That is not an agent token: it is a single word of at least 20 characters."));
+/// [Claude] Runs `command` through the shell of the system and returns what it prints, which must be an agent token.
+pub fn agent_token_from_command(command: &str) -> Result<String> {
+    #[cfg(windows)]
+    let mut process = {
+        use std::os::windows::process::CommandExt;
+        // [Claude] Pass the command to cmd as it is written, because the quoting of Rust for one argument is not the
+        // [Claude] quoting that cmd expects.
+        let mut process = std::process::Command::new("cmd");
+        process.arg("/c").raw_arg(command);
+        process
+    };
+    #[cfg(not(windows))]
+    let mut process = {
+        let mut process = std::process::Command::new("sh");
+        process.args(["-c", command]);
+        process
+    };
+    let output = process
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|e| VoiceControlError::new(format!("The agent token command can't be started ({command}): {e}")))?;
+    if !output.status.success() {
+        return Err(VoiceControlError::new(format!(
+            "The agent token command failed ({command}, {}): {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim()
+        )));
     }
-    let io = |e: std::io::Error| VoiceControlError::new(e.to_string());
-    crate::files::create_private_dir(state_dir).map_err(io)?;
-    crate::files::write_private(&state_dir.join("agent-token"), format!("{token}\n").as_bytes()).map_err(io)
+    let token = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    // [Claude] Check the form of the token without showing it, because the message goes to the log.
+    if token.chars().count() < 20 || token.chars().any(char::is_whitespace) {
+        return Err(VoiceControlError::new(format!(
+            "The agent token command ({command}) printed no agent token: an agent token is a single word of at least 20 characters."
+        )));
+    }
+    Ok(token)
 }
 
 /// [Claude] Returns the command of the PermissionRequest hook of a job.
@@ -211,11 +237,7 @@ pub fn start_daemon(o: DaemonOptions) -> Result<Daemon> {
     // [Claude] Open the link to the MCP server (build step 3), when a server URL is given.
     let mut link = None;
     if let Some(url) = &o.server_url {
-        let Some(token) = agent_token(&o.state_dir, false)? else {
-            return Err(VoiceControlError::new(
-                "No agent token yet: run voice-control-mcp token set, and paste the agent token from where you keep it.",
-            ));
-        };
+        let token = agent_token()?;
         let tools = runner.clone();
         let run_tool: RunTool = Arc::new(move |name, args| crate::tools::run_tool(&tools, name, args, &|n| tool_wait_seconds(n)));
         link = Some(ServerLink::start(ServerLinkOptions {

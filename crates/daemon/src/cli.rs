@@ -1,8 +1,6 @@
 //! voice-control-mcp: the command-line tool of Voice Control MCP.
 //!
 //!   voice-control-mcp daemon [--server wss://.../agent]        run Voice Control MCP (keeps jobs' sessions alive)
-//!   voice-control-mcp token                                     print the agent token for the MCP server
-//!   voice-control-mcp token set                                 [Claude] store the agent token made on another machine
 //!   voice-control-mcp send [-f folder] [--outside-home] [-w] message...   start a job
 //!   voice-control-mcp send -j <job> [-w] message...             continue a job
 //!   voice-control-mcp status [job] [-w]                         show a job (default: the latest)
@@ -16,7 +14,7 @@
 //! -w / --wait follows the job until its turn ends, asking permission questions here in the terminal.
 //! --json prints raw JSON instead.
 
-use crate::daemon::{DaemonOptions, RESTART_EXIT_CODE, agent_token, load_permissions, set_agent_token, start_daemon};
+use crate::daemon::{DaemonOptions, RESTART_EXIT_CODE, load_permissions, start_daemon};
 use crate::identity::identity;
 use crate::ipc::{self, CallError};
 use crate::paths;
@@ -53,15 +51,9 @@ Environment:
                     machine). It decides the letter of the job names.
   VOICE_CONTROL_CONFIG_FILE  The configuration file (default: config.json in the state folder).
   VOICE_CONTROL_STATE_DIR  The state folder (default: ~/.voice-control-mcp).
-  VOICE_CONTROL_WARM=0     Turns off the warm session kept ready for the next job in the home folder.",
-        "token" => "voice-control-mcp token
-voice-control-mcp token set
-
-Without \"set\": prints the agent token, with which the daemon signs in to the MCP server, making the token
-first if there is none. The MCP server needs the same token as its secret AGENT_TOKEN.
-
-With \"set\": asks for a token made on another machine (all machines share one) and stores it in place of
-the old one. Restart the daemon afterwards (voice-control-mcp restart).",
+  VOICE_CONTROL_WARM=0     Turns off the warm session kept ready for the next job in the home folder.
+  VOICE_CONTROL_AGENT_TOKEN_COMMAND  A command that prints the agent token, with which the daemon signs in to the MCP
+                    server (its secret AGENT_TOKEN), from KeePass. Needed when there is an MCP server.",
         "ntfy" => "voice-control-mcp ntfy
 
 Prints the ntfy topic to which the daemon sends push notifications (a failed job, a job that looks stuck),
@@ -122,8 +114,9 @@ A failed build leaves the daemon running. Use this rather than systemctl, which 
 voice-control-mcp deploy --secret <name> [--script <name>]
 
 Deploys the MCP server (crates/mcp-server) to Cloudflare, on the domain named by \"domain\" in the configuration,
-through the API of Cloudflare. It needs an API token (CLOUDFLARE_API_TOKEN, else the file cloudflare-token in the
-state folder) and the account id (CLOUDFLARE_ACCOUNT_ID, else the file cloudflare-account-id).
+through the API of Cloudflare. It needs an API token in CLOUDFLARE_API_TOKEN, which is never read from a file
+(CLOUDFLARE_API_TOKEN=$(get-keeshare-secret \"cloudflare.com API token\") on the NUC; cloudflare-api run on Windows),
+and the account id (CLOUDFLARE_ACCOUNT_ID, else the file cloudflare-account-id in the state folder).
 
   --script <name>     The name of the Worker (default: voice-control-mcp).
   --domain <domain>   The domain to serve it on (default: \"domain\" in the configuration).
@@ -145,7 +138,6 @@ Commands:
   stop       Interrupts a job.
   progress   Records a progress note of a running job (also: voice-control-progress).
   restart    Builds Voice Control MCP and restarts the daemon once no job is busy.
-  token      Prints or stores the agent token.
   ntfy       Shows the push notification topic and sends a test notification.
   deploy     Deploys the MCP server to Cloudflare.
   help       Shows this list, or the help of a command.
@@ -384,22 +376,6 @@ fn run(raw: Vec<String>) -> Result<(), String> {
     }
     match command {
         "daemon" => run_daemon(&opt),
-        "token" => {
-            let state = paths::state_dir();
-            if rest.first().map(String::as_str) != Some("set") {
-                println!("{}", agent_token(&state, true).map_err(|e| e.message)?.unwrap_or_default());
-                return Ok(());
-            }
-            // [Claude] Read the token from the terminal rather than from the command line, which shells keep in their
-            // [Claude] history.
-            print!("Paste the agent token: ");
-            let _ = std::io::stdout().flush();
-            let mut token = String::new();
-            std::io::stdin().read_line(&mut token).map_err(|e| e.to_string())?;
-            set_agent_token(&state, token.trim()).map_err(|e| e.message)?;
-            println!("Saved. Restart the daemon (voice-control-mcp restart) to connect with it.");
-            Ok(())
-        }
         "ntfy" => {
             // [Claude] Create the topic if needed and send a test notification straight to ntfy, not through the daemon.
             let topic = crate::notify::ensure_topic(&paths::state_dir().join("ntfy-topic"))?;
@@ -641,7 +617,7 @@ mod tests {
 
     #[test]
     fn every_command_has_help() {
-        for command in ["daemon", "token", "ntfy", "send", "status", "list", "answer", "stop", "progress", "restart", "deploy"] {
+        for command in ["daemon", "ntfy", "send", "status", "list", "answer", "stop", "progress", "restart", "deploy"] {
             assert!(help(command).is_some_and(|h| h.starts_with(&format!("voice-control-mcp {command}"))), "{command}");
             assert!(USAGE.contains(&format!("  {command} ")), "{command}");
         }

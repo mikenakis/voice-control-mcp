@@ -9,7 +9,10 @@ use std::time::{Duration, Instant};
 use std::{env, fs, thread};
 
 use windows_sys::Win32::Foundation::WAIT_TIMEOUT;
+use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ, RegGetValueW};
 use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, WaitForSingleObject};
+
+use voice_control::daemon::AGENT_TOKEN_COMMAND_VARIABLE;
 
 use super::folders::{DAEMON_EXECUTABLE, Folders, TRAY_EXECUTABLE};
 use super::log_file::LogFile;
@@ -283,6 +286,12 @@ impl Shared {
         command
             .args(["daemon", "--stop-on-stdin-close"])
             .stdin(Stdio::piped());
+        // [Claude] Read the agent token command from the user environment at each start, rather than take it from the
+        // [Claude] environment of the tray application, because that environment is fixed when the tray application
+        // [Claude] starts, and a tray application that replaces itself after a build passes the old one on.
+        if let Some(value) = user_environment_variable(AGENT_TOKEN_COMMAND_VARIABLE) {
+            command.env(AGENT_TOKEN_COMMAND_VARIABLE, value);
+        }
         let mut child = match command.spawn() {
             Ok(child) => child,
             Err(error) => {
@@ -435,6 +444,28 @@ impl Shared {
             command.env("VOICE_CONTROL_MACHINE", machine);
         }
         command
+    }
+}
+
+/// [Claude] Returns a variable of the user environment (`HKCU\Environment`) as it is stored now, with the variables in
+/// [Claude] it expanded, or `None` when it is missing.
+fn user_environment_variable(name: &str) -> Option<String> {
+    let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let (key, value) = (wide("Environment"), wide(name));
+    let flags = RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ;
+    let mut size = 0u32;
+    // SAFETY: [Claude] The strings are zero-terminated and outlive the calls; the second call writes at most `size`
+    // [Claude] bytes into `buffer`, which holds that many.
+    unsafe {
+        if RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), value.as_ptr(), flags, std::ptr::null_mut(), std::ptr::null_mut(), &mut size) != 0 {
+            return None;
+        }
+        let mut buffer = vec![0u16; (size as usize).div_ceil(2)];
+        if RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), value.as_ptr(), flags, std::ptr::null_mut(), buffer.as_mut_ptr().cast(), &mut size) != 0 {
+            return None;
+        }
+        let length = buffer.iter().position(|&unit| unit == 0).unwrap_or(buffer.len());
+        Some(String::from_utf16_lossy(&buffer[..length]))
     }
 }
 
