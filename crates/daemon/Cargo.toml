@@ -59,6 +59,7 @@ ico = "0.6"
 
 [build-dependencies]
 svg_to_ico = "1.3"
+embed-resource = "3"
 
 [lints]
 workspace = true

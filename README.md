@@ -521,7 +521,10 @@ Same code, with these differences (`cfg!(windows)` in the code):
     replaces the running one.
   - Its program icon is a gray speech bubble with a terminal prompt in it, drawn as an SVG
     (`crates/daemon/assets/VoiceMcp.svg`), which the build turns into an ICO with
-    [svg_to_ico](https://github.com/Ortham/svg_to_ico) (`crates/daemon/build.rs`). Its icon in the notification area is the same icon with the bubble recolored to show the state of the daemon: green while
+    [svg_to_ico](https://github.com/Ortham/svg_to_ico) (`crates/daemon/build.rs`) and links into both programs as their
+    icon resource with [embed-resource](https://github.com/nabijaczleweli/rust-embed-resource), so that File Explorer
+    shows it. Its icon in the notification area is the same icon with the bubble recolored to show the state of the
+    daemon: green while
     it is connected to the MCP server, amber while it runs but is not connected, gray while it doesn't run. The tooltip
     says the same in words.
   - Its menu has "Open log" (also a double-click on the icon), "Restart" (`voice-control-mcp restart`) and "Quit",
