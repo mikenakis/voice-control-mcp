@@ -182,6 +182,13 @@ pub fn start_daemon(o: DaemonOptions) -> Result<Daemon> {
         // [Claude] Remove a socket left behind by a crash; a named pipe goes away with the process that made it.
         let _ = std::fs::remove_file(&o.socket);
     }
+    // [Claude] Get the agent token and the socket before anything starts, because a start that fails must leave nothing
+    // [Claude] running, so that it can be tried again in the same process (as the program does on Windows).
+    let token = match &o.server_url {
+        Some(_) => Some(agent_token()?),
+        None => None,
+    };
+    let listener = ipc::listen(&o.socket).map_err(io)?;
 
     let (events_tx, events_rx) = channel();
     let me = identity();
@@ -195,6 +202,7 @@ pub fn start_daemon(o: DaemonOptions) -> Result<Daemon> {
     let (exe, socket) = (o.exe.clone(), o.socket.clone());
     options.permission_hook = Box::new(move |id| permission_hook_command(&exe, &socket, id, cfg!(windows)));
     let runner = Arc::new(Mutex::new(JobRunner::new(options)));
+    ipc::serve(listener, handler(runner.clone(), log.clone(), o.exit.clone()), log.clone());
 
     // [Claude] Hand what the sessions report to the runner, one report at a time.
     let dispatched = runner.clone();
@@ -231,13 +239,9 @@ pub fn start_daemon(o: DaemonOptions) -> Result<Daemon> {
         }
     });
 
-    let handler = handler(runner.clone(), log.clone(), o.exit.clone());
-    ipc::serve(&o.socket, handler, log.clone()).map_err(io)?;
-
     // [Claude] Open the link to the MCP server (build step 3), when a server URL is given.
     let mut link = None;
-    if let Some(url) = &o.server_url {
-        let token = agent_token()?;
+    if let (Some(url), Some(token)) = (&o.server_url, token) {
         let tools = runner.clone();
         let run_tool: RunTool = Arc::new(move |name, args| crate::tools::run_tool(&tools, name, args, &|n| tool_wait_seconds(n)));
         link = Some(ServerLink::start(ServerLinkOptions {

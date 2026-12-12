@@ -516,7 +516,7 @@ fn run_daemon(opt: &Args, rest: &[String]) -> Result<(), String> {
         crate::tray::run_daemon(
             machine,
             opt.stop_on_stdin_close,
-            Box::new(move |log, exit| start(server, log, exit)),
+            Box::new(move |log, exit| start(server.clone(), log, exit)),
         )
     }
     #[cfg(unix)]
@@ -549,6 +549,9 @@ fn run_daemon(opt: &Args, rest: &[String]) -> Result<(), String> {
 /// [Claude] Starts the daemon with `log` and `exit`, through which the daemon ends the program.
 /// [Claude] A failed start is reported in the error only, which systemd logs on Linux, and the program logs on Windows.
 fn start(server: Option<String>, log: crate::log_file::Log, exit: Arc<dyn Fn(i32) + Send + Sync>) -> Result<crate::daemon::Daemon, String> {
+    // [Claude] Check the configuration and the machine here, where an error can be reported, because `identity` panics on
+    // [Claude] them.
+    crate::identity::install(crate::identity::Identity::from_environment()?);
     let me = identity();
     let server_url = server
         .or_else(|| std::env::var("VOICE_CONTROL_SERVER_URL").ok().filter(|u| !u.is_empty()))

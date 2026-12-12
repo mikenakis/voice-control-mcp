@@ -6,7 +6,7 @@ use std::sync::mpsc::{self, Receiver};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Shell::{
-    NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
+    NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_ERROR, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
     Shell_NotifyIconW, ShellExecuteW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -71,6 +71,7 @@ pub fn run(folders: &Folders, machine: Option<String>, file_log: Log, start_daem
             }
         }),
         Box::new(move || delete_icon(window_address as HWND)),
+        Box::new(move |title, text| show_notification(window_address as HWND, title, text)),
     );
     let log = host.log();
     let tray = Tray {
@@ -105,6 +106,30 @@ pub fn delete_icon(window: HWND) {
     };
     // SAFETY: [Claude] `data` is fully initialized and outlives the call.
     unsafe { Shell_NotifyIconW(NIM_DELETE, &data) };
+}
+
+/// [Claude] Shows a notification with `title` and `text` from the icon of `window`, which Windows shows as a toast;
+/// [Claude] Shell_NotifyIconW may be called from any thread.
+fn show_notification(window: HWND, title: &str, text: &str) {
+    let mut data = NOTIFYICONDATAW {
+        cbSize: size_of::<NOTIFYICONDATAW>() as u32,
+        hWnd: window,
+        uID: ICON_ID,
+        uFlags: NIF_INFO,
+        dwInfoFlags: NIIF_ERROR,
+        ..Default::default()
+    };
+    // [Claude] Cut both texts to their fields, keeping the null at the end of each.
+    let fill = |field: &mut [u16], value: &str| {
+        let room = field.len() - 1;
+        for (slot, unit) in field.iter_mut().zip(value.encode_utf16().take(room)) {
+            *slot = unit;
+        }
+    };
+    fill(&mut data.szInfoTitle, title);
+    fill(&mut data.szInfo, text);
+    // SAFETY: [Claude] `data` is fully initialized and outlives the call.
+    unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) };
 }
 
 struct Tray {
