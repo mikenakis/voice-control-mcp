@@ -2,7 +2,7 @@
 //! [Claude] Windows forms of paths, pipes and executables.
 
 use std::path::Path;
-use voice_control::daemon::{agent_token, set_agent_token};
+use voice_control::daemon::agent_token_from_command;
 use voice_control::session::with_path_first;
 use voice_control::store::Store;
 use voice_control::test_support::temp_dir;
@@ -14,13 +14,11 @@ fn job_names_on_vega_used_only_inside_the_machine_start_with_m() {
 }
 
 #[test]
-fn the_agent_token_made_on_one_machine_is_stored_as_it_is_on_another() {
-    let state = temp_dir().join("state");
-    assert_eq!(agent_token(&state, false).unwrap(), None);
-    set_agent_token(&state, "abcdefghijklmnopqrstuvwxyz").unwrap();
-    assert_eq!(agent_token(&state, true).unwrap().as_deref(), Some("abcdefghijklmnopqrstuvwxyz"));
-    assert!(set_agent_token(&state, "short").is_err());
-    assert!(set_agent_token(&state, "two words two words two words").is_err());
+fn the_agent_token_is_what_the_agent_token_command_prints() {
+    assert_eq!(agent_token_from_command("echo abcdefghijklmnopqrstuvwxyz").unwrap(), "abcdefghijklmnopqrstuvwxyz");
+    assert!(agent_token_from_command("echo short").is_err());
+    assert!(agent_token_from_command("echo two words two words two words").is_err());
+    assert!(agent_token_from_command("exit 3").is_err());
 }
 
 #[test]
