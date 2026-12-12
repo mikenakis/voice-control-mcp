@@ -132,8 +132,9 @@ only, never from a file, so give it to the deploy command alone, straight from t
 of the store that the MCP server keeps sign-ins in: the first deploy creates that store, and later deploys keep it.
 
 Make the agent token, with which the daemons of your machines sign in to the MCP server: a random single word of at
-least 20 characters, kept in your password manager (in the entry "Agent token", with the URL
-`https://agent-token.example`). Then deploy (with `CLOUDFLARE_API_TOKEN` given as above):
+least 20 characters, kept in your password manager (in the entry "Agent token",
+with the URL `https://agent-token.example`). Then deploy (with `CLOUDFLARE_API_TOKEN` given as
+above):
 
 ```sh
 rustup target add wasm32-unknown-unknown   # once
@@ -185,8 +186,8 @@ On every machine other than the main one, clone the repository and build it as i
 On every machine, set the environment variable `VOICE_CONTROL_AGENT_TOKEN_COMMAND` of the daemon to a command that
 prints the agent token from the password manager; the daemon runs it (through `sh -c` on Linux, `cmd /c` on Windows)
 each time it starts, and refuses to start without it. No copy of the token is kept in a file. On Linux the service file
-sets it (`cat ~/.voice-control-mcp/agent-token`); on Windows it goes in the user environment, which the
-daemon reads each time it starts:
+sets it (`cat ~/.voice-control-mcp/agent-token`, which finds the entry by its title); on
+Windows it goes in the user environment, which the daemon reads each time it starts:
 
 ```powershell
 [Environment]::SetEnvironmentVariable('VOICE_CONTROL_AGENT_TOKEN_COMMAND', 'type %USERPROFILE%\.voice-control-mcp\agent-token', 'User')
@@ -408,9 +409,7 @@ in Claude as the custom connector `https://<the domain>/mcp`, with its own GitHu
 `https://<the domain>/callback`). The repository names no domain: it is `domain` in `~/.voice-control-mcp/config.json`
 on every machine, which the daemon and `bin/voice-control-mcp deploy` read. `~/.voice-control-mcp/` (owner-only) holds
 `config.json` and, for deploying, `cloudflare-account-id`; no secret lives in a file. The secrets live in the password manager, in
-a shared group, which reaches Orion as a database of its own: "Agent token"
-(URL `https://agent-token.example`), "GitHub client secret" (URL
-`https://github-client-secret.example`) and "Cloudflare API token". The repository names
+a shared group, which reaches Orion as a database of its own: "Agent token" (URL `https://agent-token.example`), "GitHub client secret" (URL `https://github-client-secret.example`) and "Cloudflare API token". The repository names
 neither the account nor the id of the sign-in store (`OAUTH_KV`): each deploy binds the store that the deployed Worker
 already has.
 
