@@ -3,7 +3,7 @@
 //! [Claude] Each connection carries one HTTP/1.1 request with a JSON body and one reply.
 
 use interprocess::local_socket::traits::{ListenerExt as _, Stream as _};
-use interprocess::local_socket::{GenericFilePath, ListenerOptions, Stream, ToFsName};
+use interprocess::local_socket::{GenericFilePath, Listener, ListenerOptions, Stream, ToFsName};
 use serde_json::Value;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::sync::Arc;
@@ -113,7 +113,10 @@ pub fn in_use(socket: &str) -> bool {
 
 /// [Claude] Starts listening on `socket` and serves each connection on a thread of its own with `handler`.
 /// [Claude] The socket on Linux is readable and writable by its owner only.
-pub fn serve(socket: &str, handler: Handler, log: crate::log_file::Log) -> io::Result<()> {
+/// [Claude] Creates the listener of the daemon on `socket`, which `serve` then serves.
+/// [Claude] It is separate from `serve`, so that the daemon takes its socket before it starts anything that would have to
+/// [Claude] be undone when the socket can't be taken.
+pub fn listen(socket: &str) -> io::Result<Listener> {
     let mut options = ListenerOptions::new().name(name(socket)?);
     #[cfg(unix)]
     {
@@ -123,7 +126,11 @@ pub fn serve(socket: &str, handler: Handler, log: crate::log_file::Log) -> io::R
     // [Claude] Leave the socket file of the listener in place when the listener is dropped, because the daemon removes
     // [Claude] a leftover socket itself before it listens.
     options = options.reclaim_name(false);
-    let listener = options.create_sync()?;
+    options.create_sync()
+}
+
+/// [Claude] Serves the connections of `listener` with `handler`, each on a thread of its own.
+pub fn serve(listener: Listener, handler: Handler, log: crate::log_file::Log) {
     std::thread::spawn(move || {
         for conn in listener.incoming() {
             match conn {
@@ -139,7 +146,6 @@ pub fn serve(socket: &str, handler: Handler, log: crate::log_file::Log) -> io::R
             }
         }
     });
-    Ok(())
 }
 
 /// [Claude] Represents a connection shared between the thread that reads it and the thread that answers on it.

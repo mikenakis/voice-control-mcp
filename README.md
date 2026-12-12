@@ -524,8 +524,9 @@ Same code, with these differences (`cfg!(windows)` in the code):
     started; Windows does so only for a program that has run for at least 60 s. A panic in any thread aborts the
     program, which Windows counts as a crash, rather than ending only its thread (tested on 2026-12-12: Windows started
     the program again 6 s after the abort).
-  - A daemon that can't start (such as when the agent token command fails) stays down, with a gray icon that tells why,
-    until "Restart".
+  - When the daemon can't start (such as when the agent token command fails, or the machine is not one of the
+    configuration), a notification says why, and the program tries again three times, 10 s apart. After that, it stays
+    running with a gray icon whose tooltip tells why, until "Restart" in its menu.
   - Its program icon is a green speech bubble with a terminal prompt in it, drawn as an SVG
     (`crates/daemon/assets/VoiceMcp.svg`), which the build turns into an ICO with
     [svg_to_ico](https://github.com/Ortham/svg_to_ico) (`crates/daemon/build.rs`) and links into the program as its

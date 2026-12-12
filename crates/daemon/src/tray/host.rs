@@ -21,6 +21,10 @@ use super::{PREDECESSOR_VARIABLE, is_same_file, wide};
 // [Claude] seconds.
 const STOP_TIMEOUT: Duration = Duration::from_secs(20);
 const NOT_CONNECTED: &str = "running, not connected to the MCP server";
+// [Claude] Michael chose these on 2026-12-12: after a failed start, three more tries, 10 s apart, then none until
+// [Claude] "Restart".
+const START_RETRY_COUNT: u32 = 3;
+const START_RETRY_DELAY: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DaemonState {
@@ -41,7 +45,11 @@ pub struct DaemonStatus {
 pub type StatusSink = Box<dyn Fn(DaemonStatus) + Send + Sync>;
 
 /// [Claude] Starts the daemon with the log and the function through which the daemon ends the program.
-pub type StartDaemon = Box<dyn FnOnce(Log, Arc<dyn Fn(i32) + Send + Sync>) -> Result<Daemon, String> + Send>;
+/// [Claude] Shows a notification with a title and a text.
+pub type NotificationSink = Box<dyn Fn(&str, &str) + Send + Sync>;
+
+/// [Claude] A start that fails leaves nothing running, so it can be called again.
+pub type StartDaemon = Box<dyn Fn(Log, Arc<dyn Fn(i32) + Send + Sync>) -> Result<Daemon, String> + Send>;
 
 /// [Claude] Runs the daemon in this process, the way systemd runs it on Linux: it updates and builds the code of Voice
 /// [Claude] Control MCP before the daemon starts, and at a restart it starts the program again, which updates and builds
@@ -57,6 +65,7 @@ struct Shared {
     log: Log,
     status_changed: StatusSink,
     remove_icon: Box<dyn Fn() + Send + Sync>,
+    show_notification: NotificationSink,
     daemon: Mutex<Option<Daemon>>,
     stopping: AtomicBool,
 }
@@ -69,6 +78,7 @@ impl Host {
         file_log: Log,
         status_changed: StatusSink,
         remove_icon: Box<dyn Fn() + Send + Sync>,
+        show_notification: NotificationSink,
     ) -> Self {
         let shared = Arc::new_cyclic(|weak: &std::sync::Weak<Shared>| {
             let weak = weak.clone();
@@ -83,6 +93,7 @@ impl Host {
                 log,
                 status_changed,
                 remove_icon,
+                show_notification,
                 daemon: Mutex::new(None),
                 stopping: AtomicBool::new(false),
             }
@@ -144,21 +155,38 @@ impl Shared {
         if self.stopping.load(Ordering::SeqCst) {
             return;
         }
-        let exit = {
-            let shared = Arc::clone(self);
-            Arc::new(move |code| shared.stop(code))
-        };
-        // [Claude] Report the state before the start, because the daemon reports its connection while it starts.
-        self.report(DaemonState::Running, NOT_CONNECTED);
-        match start_daemon(Arc::clone(&self.log), exit) {
-            Ok(daemon) => {
-                *self.lock_daemon() = Some(daemon);
-                self.register_restart();
+        // [Claude] Try a failed start again a few times, because its cause may pass, such as a network that is not up
+        // [Claude] yet at logon; tell the user at the first failure, because the daemon may stay down.
+        for retry in 0..=START_RETRY_COUNT {
+            if self.stopping.load(Ordering::SeqCst) {
+                return;
             }
-            Err(error) => {
-                (self.log)(&format!("the daemon can't start: {error}"));
+            let exit = {
+                let shared = Arc::clone(self);
+                Arc::new(move |code| shared.stop(code))
+            };
+            // [Claude] Report the state before the start, because the daemon reports its connection while it starts.
+            self.report(DaemonState::Running, NOT_CONNECTED);
+            let error = match start_daemon(Arc::clone(&self.log), exit) {
+                Ok(daemon) => {
+                    *self.lock_daemon() = Some(daemon);
+                    self.register_restart();
+                    return;
+                }
+                Err(error) => error,
+            };
+            if retry == 0 {
+                (self.show_notification)("The Voice Control MCP daemon can't start", &error);
+            }
+            if retry == START_RETRY_COUNT {
+                (self.log)(&format!("the daemon can't start: {error}; not trying again until Restart"));
                 self.report(DaemonState::Failed, format!("can't start: {error}"));
+                return;
             }
+            let seconds = START_RETRY_DELAY.as_secs();
+            (self.log)(&format!("the daemon can't start: {error}; trying again in {seconds} s"));
+            self.report(DaemonState::Failed, format!("can't start, trying again in {seconds} s: {error}"));
+            thread::sleep(START_RETRY_DELAY);
         }
     }
 
