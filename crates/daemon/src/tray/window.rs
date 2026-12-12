@@ -23,7 +23,7 @@ use crate::log_file::Log;
 use super::folders::Folders;
 use super::host::{DaemonState, DaemonStatus, Host, StartDaemon};
 use super::icons::StatusIconSet;
-use super::wide;
+use super::{about, wide};
 
 // [Claude] Windows cuts the tooltip of a notification icon at 127 characters, the size of `szTip` without its null.
 const MAXIMUM_TOOLTIP_LENGTH: usize = 127;
@@ -34,6 +34,7 @@ pub const ICON_ID: u32 = 1;
 const OPEN_LOG_COMMAND: usize = 1;
 const RESTART_COMMAND: usize = 2;
 const QUIT_COMMAND: usize = 3;
+const ABOUT_COMMAND: usize = 4;
 pub const WINDOW_CLASS: &str = "VoiceControlMcp";
 
 // [Claude] Explorer broadcasts this message when it starts again after a crash, with a notification area that has
@@ -49,7 +50,7 @@ thread_local! {
 }
 
 /// [Claude] Shows the icon of Voice Control MCP in the notification area, with the state of the daemon in its picture
-/// [Claude] and its tooltip, and the menu items "Open log", "Restart" and "Quit", and runs the daemon.
+/// [Claude] and its tooltip, and the menu items "Open log", "Restart", "About" and "Quit", and runs the daemon.
 /// [Claude] Never returns, because the host ends the program.
 pub fn run(folders: &Folders, machine: Option<String>, file_log: Log, start_daemon: StartDaemon) -> ! {
     let window = create_window();
@@ -301,8 +302,14 @@ unsafe extern "system" fn window_procedure(
             match lparam as u32 & 0xFFFF {
                 WM_RBUTTONUP => {
                     let restart_enabled = with_tray(|tray| tray.restart_enabled()).unwrap_or(false);
-                    if let Some(command) = show_menu(window, restart_enabled) {
-                        with_tray(|tray| tray.execute(command));
+                    match show_menu(window, restart_enabled) {
+                        // [Claude] Show the About window outside of `with_tray`, because the window runs a message
+                        // [Claude] loop, which calls this window procedure again.
+                        Some(ABOUT_COMMAND) => about::show(),
+                        Some(command) => {
+                            with_tray(|tray| tray.execute(command));
+                        }
+                        None => {}
                     }
                 }
                 WM_LBUTTONDBLCLK => {
@@ -325,6 +332,7 @@ unsafe extern "system" fn window_procedure(
 fn show_menu(window: HWND, restart_enabled: bool) -> Option<usize> {
     let open_log = wide("Open log");
     let restart = wide("Restart");
+    let about = wide("About");
     let quit = wide("Quit");
     let restart_flags = if restart_enabled {
         MF_STRING
@@ -347,6 +355,7 @@ fn show_menu(window: HWND, restart_enabled: bool) -> Option<usize> {
         }
         AppendMenuW(menu, MF_STRING, OPEN_LOG_COMMAND, open_log.as_ptr());
         AppendMenuW(menu, restart_flags, RESTART_COMMAND, restart.as_ptr());
+        AppendMenuW(menu, MF_STRING, ABOUT_COMMAND, about.as_ptr());
         AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
         AppendMenuW(menu, MF_STRING, QUIT_COMMAND, quit.as_ptr());
         // [Claude] Make "Open log" the default item, which shows in bold, because a double click on the icon does it.

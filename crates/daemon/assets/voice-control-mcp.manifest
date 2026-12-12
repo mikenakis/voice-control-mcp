@@ -3,8 +3,16 @@
 [Claude] voice-control-mcp.exe is a console program, so that a shell waits for it and shows its output, but at logon it
 [Claude] starts from the Run key of the user, where a console program would get a console window of its own.
 [Claude] The policy "detached" makes Windows give it no console in that case, while it still uses the console of the
-[Claude] shell that starts it (Windows 11 24H2 and later; older Windows ignores the setting and shows the window). -->
+[Claude] shell that starts it (Windows 11 24H2 and later; older Windows ignores the setting and shows the window).
+[Claude] The dependency on version 6 of the common controls gives the program TaskDialogIndirect, for its About window,
+[Claude] which the older common controls that Windows loads otherwise lack; the program does not start without it. -->
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <dependency>
+    <dependentAssembly>
+      <assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0"
+          processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/>
+    </dependentAssembly>
+  </dependency>
   <application xmlns="urn:schemas-microsoft-com:asm.v3">
     <windowsSettings>
       <consoleAllocationPolicy xmlns="http://schemas.microsoft.com/SMI/2024/WindowsSettings">detached</consoleAllocationPolicy>
