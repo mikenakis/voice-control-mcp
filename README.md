@@ -71,7 +71,7 @@ between machines, and a drop-in (`~/.config/systemd/user/voice-control-mcp.servi
 ```ini
 [Service]
 WorkingDirectory=<clone>
-Environment="VOICE_CONTROL_AGENT_TOKEN_COMMAND=<command that prints the agent token from your password manager>"
+Environment="VOICE_CONTROL_AGENT_TOKEN_COMMAND=<command that prints the agent token>"
 ExecStart=
 ExecStart=<clone>/target/release/voice-control-mcp daemon
 ```
@@ -105,9 +105,8 @@ and builds before each start.
   work that arrives meanwhile is held for the next daemon. It never cuts off a job. `systemctl --user restart
   voice-control-mcp` restarts at once, cutting off a running turn.
 - Logs: `~/.voice-control-mcp/daemon.log` on every machine; on Linux also `journalctl --user -u voice-control-mcp -f`.
-- Deploy on Orion with
-  `CLOUDFLARE_API_TOKEN=$(cat ~/.cloudflare-api-token) bin/voice-control-mcp deploy`, and on
-  Vega with `bin/voice-control-mcp.cmd deploy`.
+- Deploy with `CLOUDFLARE_API_TOKEN=$(<a command that prints the token>) bin/voice-control-mcp deploy` (on Windows,
+  `bin/voice-control-mcp.cmd deploy`, with `CLOUDFLARE_API_TOKEN` set the same way).
 - Tests: `cargo test`, and `cargo test -p voice-control-mcp-server` for the MCP server; `cargo clippy --all-targets`
   must give no warnings. GitHub Actions runs them on Linux and Windows on every push.
 

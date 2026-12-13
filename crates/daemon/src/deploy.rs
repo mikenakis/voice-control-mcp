@@ -463,11 +463,11 @@ struct Cloudflare {
 impl Cloudflare {
     /// [Claude] Returns the API with the token from CLOUDFLARE_API_TOKEN, and the account id from CLOUDFLARE_ACCOUNT_ID,
     /// [Claude] else from the file cloudflare-account-id of the state folder.
-    /// [Claude] The token is never read from a file, because it lives in the password manager, from which the caller passes it on.
+    /// [Claude] The token is never read from a file: the caller passes it on from a command that prints it.
     fn new(state: &Path) -> Result<Cloudflare, String> {
         let token = std::env::var("CLOUDFLARE_API_TOKEN").unwrap_or_default().trim().to_string();
         if token.is_empty() {
-            return Err("Set CLOUDFLARE_API_TOKEN from the password manager: CLOUDFLARE_API_TOKEN=$(cat ~/.cloudflare-api-token) on Orion, a similar command on Windows.".into());
+            return Err("Set CLOUDFLARE_API_TOKEN to the Cloudflare API token: CLOUDFLARE_API_TOKEN=$(<a command that prints the token>).".into());
         }
         let setting = |variable: &str, file: &str| -> Result<String, String> {
             if let Ok(value) = std::env::var(variable)

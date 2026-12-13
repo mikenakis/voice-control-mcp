@@ -38,18 +38,17 @@ pub const RESTART_EXIT_CODE: i32 = 75;
 pub const AGENT_TOKEN_COMMAND_VARIABLE: &str = "VOICE_CONTROL_AGENT_TOKEN_COMMAND";
 
 /// [Claude] How long the daemon waits for the agent token command before it kills the command and fails.
-/// [Claude] On Windows the command is a program that may compile before it asks the password manager.
+/// [Claude] The command may take long, for example while a password manager waits to be unlocked.
 pub const AGENT_TOKEN_COMMAND_TIMEOUT: Duration = Duration::from_secs(180);
 
 /// [Claude] Returns the secret the daemon shows the MCP server (AGENT_TOKEN there), which is the same on every machine,
 /// [Claude] by running the command in `AGENT_TOKEN_COMMAND_VARIABLE`.
-/// [Claude] The token lives in the password manager, and the command fetches it from there (the token command on Linux,
-/// [Claude] a similar command on Windows), so that no copy of it is kept in a file.
+/// [Claude] The command prints the token, so that no copy of it is kept in a file.
 pub fn agent_token() -> Result<String> {
     let command = std::env::var(AGENT_TOKEN_COMMAND_VARIABLE).unwrap_or_default();
     if command.trim().is_empty() {
         return Err(VoiceControlError::new(format!(
-            "{AGENT_TOKEN_COMMAND_VARIABLE} is not set: set it to a command that prints the agent token from the password manager."
+            "{AGENT_TOKEN_COMMAND_VARIABLE} is not set: set it to a command that prints the agent token."
         )));
     }
     agent_token_from_command(&command, AGENT_TOKEN_COMMAND_TIMEOUT)

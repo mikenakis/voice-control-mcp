@@ -52,7 +52,7 @@ Environment:
   VOICE_CONTROL_STATE_DIR  The state folder (default: ~/.voice-control-mcp).
   VOICE_CONTROL_WARM=0     Turns off the warm session kept ready for the next job in the home folder.
   VOICE_CONTROL_AGENT_TOKEN_COMMAND  A command that prints the agent token, with which the daemon signs in to the MCP
-                    server (its secret AGENT_TOKEN), from the password manager. Needed when there is an MCP server.",
+                    server (its secret AGENT_TOKEN). Needed when there is an MCP server.",
         "ntfy" => "voice-control-mcp ntfy
 
 Prints the ntfy topic to which the daemon sends push notifications (a failed job, a job that looks stuck),
@@ -114,8 +114,7 @@ voice-control-mcp deploy --secret <name> [--script <name>]
 
 Deploys the MCP server (crates/mcp-server) to Cloudflare, on the domain named by \"domain\" in the configuration,
 through the API of Cloudflare. It needs an API token in CLOUDFLARE_API_TOKEN, which is never read from a file
-(CLOUDFLARE_API_TOKEN=$(cat ~/.cloudflare-api-token) on Orion; a similar command on Windows),
-and the account id (CLOUDFLARE_ACCOUNT_ID, else the file cloudflare-account-id in the state folder).
+(CLOUDFLARE_API_TOKEN=$(<a command that prints the token>) bin/voice-control-mcp deploy), and the account id (CLOUDFLARE_ACCOUNT_ID, else the file cloudflare-account-id in the state folder).
 
   --script <name>     The name of the Worker (default: voice-control-mcp).
   --domain <domain>   The domain to serve it on (default: \"domain\" in the configuration).
