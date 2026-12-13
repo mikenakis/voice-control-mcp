@@ -9,7 +9,7 @@ MCP server on Cloudflare.
 > asking. Nothing turns this off: there is no setting or option for it. Run Voice Control MCP only on machines and
 > accounts where you accept that.
 
-Designation: claude-first. Claude commits and pushes changes here without asking.
+Designation: claude-first. The owner, @MikeNakis, allows Claude Code to commit and push changes to this repository without asking.
 
 - `crates/mcp-server/`: the MCP server, a Cloudflare Worker in Rust compiled to WebAssembly, which voice Claude reaches
   as a custom connector. It signs voice Claude in through GitHub, and passes each tool call to the right machine
