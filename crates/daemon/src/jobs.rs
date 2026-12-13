@@ -383,7 +383,7 @@ pub fn system_prompt(job: &Job) -> String {
             .to_string(),
     };
     [
-        format!("You are run by Voice Control MCP for {u}, who talks to you by voice from a phone."),
+        format!("You are run by Voice Control MCP for {u}, who talks to you by voice, possibly from a phone."),
         format!("{uc} hears your replies read aloud and doesn't want to hear about jobs: never mention jobs, job names or job numbers in your replies."),
         format!("Your working folder is {place}. Use absolute paths under it for every file you create or change; don't guess paths from session or folder names."),
         git,
