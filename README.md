@@ -92,8 +92,6 @@ systemctl --user enable --now voice-control-mcp
 loginctl enable-linger
 ```
 
-A machine without GitHub credentials gets the code with `rsync -a --delete --exclude target` from another machine.
-
 ### The daemon on Windows
 
 Not a service, because a service runs in session 0, which has no desktop, and jobs that need the desktop would fail
