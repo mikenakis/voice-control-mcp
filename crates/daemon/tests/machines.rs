@@ -2,7 +2,8 @@
 //! [Claude] Windows forms of paths, pipes and executables.
 
 use std::path::Path;
-use voice_control::daemon::agent_token_from_command;
+use std::time::Duration;
+use voice_control::daemon::{AGENT_TOKEN_COMMAND_TIMEOUT, agent_token_from_command};
 use voice_control::session::with_path_first;
 use voice_control::store::Store;
 use voice_control::test_support::temp_dir;
@@ -15,10 +16,20 @@ fn job_names_on_vega_used_only_inside_the_machine_start_with_m() {
 
 #[test]
 fn the_agent_token_is_what_the_agent_token_command_prints() {
-    assert_eq!(agent_token_from_command("echo abcdefghijklmnopqrstuvwxyz").unwrap(), "abcdefghijklmnopqrstuvwxyz");
-    assert!(agent_token_from_command("echo short").is_err());
-    assert!(agent_token_from_command("echo two words two words two words").is_err());
-    assert!(agent_token_from_command("exit 3").is_err());
+    let timeout = AGENT_TOKEN_COMMAND_TIMEOUT;
+    assert_eq!(agent_token_from_command("echo abcdefghijklmnopqrstuvwxyz", timeout).unwrap(), "abcdefghijklmnopqrstuvwxyz");
+    assert!(agent_token_from_command("echo short", timeout).is_err());
+    assert!(agent_token_from_command("echo two words two words two words", timeout).is_err());
+    assert!(agent_token_from_command("exit 3", timeout).is_err());
+}
+
+#[test]
+fn an_agent_token_command_that_hangs_is_killed_and_fails() {
+    let command = if cfg!(windows) { "ping -n 60 127.0.0.1 >nul & echo abcdefghijklmnopqrstuvwxyz" } else { "sleep 60; echo abcdefghijklmnopqrstuvwxyz" };
+    let start = std::time::Instant::now();
+    let error = agent_token_from_command(command, Duration::from_secs(1)).unwrap_err();
+    assert!(error.to_string().contains("did not finish within 1 seconds"), "{error}");
+    assert!(start.elapsed() < Duration::from_secs(30));
 }
 
 #[test]

@@ -37,6 +37,10 @@ pub const RESTART_EXIT_CODE: i32 = 75;
 /// [Claude] The environment variable that holds the command which prints the agent token.
 pub const AGENT_TOKEN_COMMAND_VARIABLE: &str = "VOICE_CONTROL_AGENT_TOKEN_COMMAND";
 
+/// [Claude] How long the daemon waits for the agent token command before it kills the command and fails.
+/// [Claude] On Windows the command is a program that may compile before it asks the password manager.
+pub const AGENT_TOKEN_COMMAND_TIMEOUT: Duration = Duration::from_secs(180);
+
 /// [Claude] Returns the secret the daemon shows the MCP server (AGENT_TOKEN there), which is the same on every machine,
 /// [Claude] by running the command in `AGENT_TOKEN_COMMAND_VARIABLE`.
 /// [Claude] The token lives in the password manager, and the command fetches it from there (the token command on Linux,
@@ -48,11 +52,12 @@ pub fn agent_token() -> Result<String> {
             "{AGENT_TOKEN_COMMAND_VARIABLE} is not set: set it to a command that prints the agent token from the password manager."
         )));
     }
-    agent_token_from_command(&command)
+    agent_token_from_command(&command, AGENT_TOKEN_COMMAND_TIMEOUT)
 }
 
 /// [Claude] Runs `command` through the shell of the system and returns what it prints, which must be an agent token.
-pub fn agent_token_from_command(command: &str) -> Result<String> {
+/// [Claude] A command that runs longer than `timeout` is killed, with everything it started, and the call fails.
+pub fn agent_token_from_command(command: &str, timeout: Duration) -> Result<String> {
     #[cfg(windows)]
     let mut process = {
         use std::os::windows::process::CommandExt;
@@ -60,26 +65,56 @@ pub fn agent_token_from_command(command: &str) -> Result<String> {
         // [Claude] quoting that cmd expects.
         let mut process = std::process::Command::new("cmd");
         process.arg("/c").raw_arg(command);
+        // [Claude] Start cmd without a console window.
+        // [Claude] The daemon runs detached from any console, so cmd would otherwise open a console window of its own,
+        // [Claude] which stays on the screen for as long as the command runs.
+        process.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
         process
     };
     #[cfg(not(windows))]
     let mut process = {
+        use std::os::unix::process::CommandExt;
         let mut process = std::process::Command::new("sh");
         process.args(["-c", command]);
+        // [Claude] Start the command in a process group of its own, so that a timeout can kill everything it started.
+        process.process_group(0);
         process
     };
-    let output = process
+    let mut child = process
         .stdin(std::process::Stdio::null())
-        .output()
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
         .map_err(|e| VoiceControlError::new(format!("The agent token command can't be started ({command}): {e}")))?;
-    if !output.status.success() {
+    let stdout_reader = read_all_in_background(child.stdout.take().expect("stdout is piped"));
+    let stderr_reader = read_all_in_background(child.stderr.take().expect("stderr is piped"));
+    let pid = child.id();
+    let (status_tx, status_rx) = channel();
+    std::thread::spawn(move || {
+        let _ = status_tx.send(child.wait());
+    });
+    let status = match status_rx.recv_timeout(timeout) {
+        Ok(Ok(status)) => status,
+        Ok(Err(e)) => return Err(VoiceControlError::new(format!("The agent token command can't be waited for ({command}): {e}"))),
+        Err(_) => {
+            // [Claude] Kill the whole tree, because killing only the shell would leave the programs it started running,
+            // [Claude] still holding the output pipes open.
+            kill_process_tree(pid);
+            return Err(VoiceControlError::new(format!(
+                "The agent token command ({command}) did not finish within {} seconds, so it was killed.",
+                timeout.as_secs()
+            )));
+        }
+    };
+    let stdout = stdout_reader.join().unwrap_or_default();
+    let stderr = stderr_reader.join().unwrap_or_default();
+    if !status.success() {
         return Err(VoiceControlError::new(format!(
-            "The agent token command failed ({command}, {}): {}",
-            output.status,
-            String::from_utf8_lossy(&output.stderr).trim()
+            "The agent token command failed ({command}, {status}): {}",
+            String::from_utf8_lossy(&stderr).trim()
         )));
     }
-    let token = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    let token = String::from_utf8_lossy(&stdout).trim().to_string();
     // [Claude] Check the form of the token without showing it, because the message goes to the log.
     if token.chars().count() < 20 || token.chars().any(char::is_whitespace) {
         return Err(VoiceControlError::new(format!(
@@ -87,6 +122,35 @@ pub fn agent_token_from_command(command: &str) -> Result<String> {
         )));
     }
     Ok(token)
+}
+
+/// [Claude] Reads `stream` to its end on a thread of its own, so that a full pipe never blocks the process that writes.
+fn read_all_in_background(mut stream: impl std::io::Read + Send + 'static) -> std::thread::JoinHandle<Vec<u8>> {
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = stream.read_to_end(&mut bytes);
+        bytes
+    })
+}
+
+/// [Claude] Kills the process `pid` and every process it started.
+fn kill_process_tree(pid: u32) {
+    #[cfg(windows)]
+    let mut killer = {
+        use std::os::windows::process::CommandExt;
+        let mut killer = std::process::Command::new("taskkill");
+        killer.args(["/T", "/F", "/PID", &pid.to_string()]);
+        killer.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+        killer
+    };
+    #[cfg(not(windows))]
+    let mut killer = {
+        // [Claude] Kill the process group, which agent_token_from_command made with the same id as the process.
+        let mut killer = std::process::Command::new("kill");
+        killer.args(["-KILL", "--", &format!("-{pid}")]);
+        killer
+    };
+    let _ = killer.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
 }
 
 /// [Claude] Returns the command of the PermissionRequest hook of a job.
