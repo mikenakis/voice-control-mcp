@@ -21,8 +21,8 @@ use super::{PREDECESSOR_VARIABLE, is_same_file, wide};
 // [Claude] seconds.
 const STOP_TIMEOUT: Duration = Duration::from_secs(20);
 const NOT_CONNECTED: &str = "running, not connected to the MCP server";
-// [Claude] After a failed start, three more tries, 10 s apart, then none until
-// [Claude] "Restart".
+// [Claude] After a failed start of the daemon, the program tries again this many times, this far apart, and then not
+// [Claude] again until "Restart" in the menu.
 const START_RETRY_COUNT: u32 = 3;
 const START_RETRY_DELAY: Duration = Duration::from_secs(10);
 
