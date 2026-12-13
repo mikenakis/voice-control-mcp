@@ -388,6 +388,16 @@ fn metadata(domain: &str, config: &Config, kv_namespace: &str) -> Value {
     })
 }
 
+/// [Claude] Returns the id of the one account in `accounts`, the reply of `GET /accounts`.
+/// [Claude] A token that reaches several accounts is refused, because the deploy tool can't tell which one to use.
+fn account_of(accounts: &Value) -> Result<String, String> {
+    match accounts.as_array().map(Vec::as_slice) {
+        Some([account]) => account["id"].as_str().map(str::to_string).ok_or_else(|| "Cloudflare returned an account without an id.".to_string()),
+        Some([]) | None => Err("The Cloudflare API token reaches no account; give it access to the account of the domain.".into()),
+        Some(_) => Err("The Cloudflare API token reaches more than one account; limit it to the account of the domain.".into()),
+    }
+}
+
 /// [Claude] Represents the body of a request, with its content type.
 struct Body {
     content_type: String,
@@ -454,30 +464,16 @@ struct Cloudflare {
 }
 
 impl Cloudflare {
-    /// [Claude] Returns the API with the token from CLOUDFLARE_API_TOKEN, and the account id from CLOUDFLARE_ACCOUNT_ID,
-    /// [Claude] else from the file cloudflare-account-id of the state folder.
-    /// [Claude] The token is never read from a file: the caller passes it on from a command that prints it.
+    /// [Claude] Returns the API with the token from the setting CLOUDFLARE_API_TOKEN (the environment, else the settings
+    /// [Claude] file of `state`), and the account that the token reaches.
     fn new(state: &Path) -> Result<Cloudflare, String> {
-        let token = std::env::var("CLOUDFLARE_API_TOKEN").unwrap_or_default().trim().to_string();
-        if token.is_empty() {
-            return Err("Set CLOUDFLARE_API_TOKEN to the Cloudflare API token: CLOUDFLARE_API_TOKEN=$(<a command that prints the token>).".into());
-        }
-        let setting = |variable: &str, file: &str| -> Result<String, String> {
-            if let Ok(value) = std::env::var(variable)
-                && !value.trim().is_empty()
-            {
-                return Ok(value.trim().to_string());
-            }
-            let path = state.join(file);
-            std::fs::read_to_string(&path)
-                .map(|text| text.trim().to_string())
-                .map_err(|e| format!("Set {variable}, or put it in {}: {e}", path.display()))
-        };
-        Ok(Cloudflare {
-            agent: agent(),
-            token,
-            account: setting("CLOUDFLARE_ACCOUNT_ID", "cloudflare-account-id")?,
-        })
+        let name = crate::settings::CLOUDFLARE_API_TOKEN;
+        let token = crate::settings::get(state, name)?.ok_or_else(|| {
+            format!("{name} is not set: set it in the environment or in {}.", crate::settings::file(state).display())
+        })?;
+        let mut cloudflare = Cloudflare { agent: agent(), token, account: String::new() };
+        cloudflare.account = account_of(&cloudflare.call("GET", "/accounts", None)?)?;
+        Ok(cloudflare)
     }
 
     /// [Claude] Calls the API and returns the HTTP status and the JSON reply.
@@ -593,6 +589,13 @@ mod tests {
         let lock = "[[package]]\nname = \"wasm-bindgen\"\nversion = \"0.2.130\"\n\n[[package]]\nname = \"wasm-bindgen-cli\"\n";
         assert_eq!(locked_version(lock, "wasm-bindgen").as_deref(), Some("0.2.130"));
         assert_eq!(locked_version(lock, "serde"), None);
+    }
+
+    #[test]
+    fn the_account_is_the_only_one_that_the_token_reaches() {
+        assert_eq!(account_of(&json!([{ "id": "abc", "name": "Alex" }])).as_deref(), Ok("abc"));
+        assert!(account_of(&json!([])).unwrap_err().contains("no account"));
+        assert!(account_of(&json!([{ "id": "a" }, { "id": "b" }])).unwrap_err().contains("more than one"));
     }
 
     #[test]

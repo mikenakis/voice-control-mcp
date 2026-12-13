@@ -17,6 +17,7 @@ pub mod notify;
 pub mod paths;
 pub mod server_link;
 pub mod session;
+pub mod settings;
 pub mod store;
 // [Claude] The helpers of the tests are public, because the tests of the whole program in tests/ use them too.
 #[doc(hidden)]

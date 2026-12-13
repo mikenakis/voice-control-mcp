@@ -20,14 +20,12 @@ use std::{env, fs};
 
 use windows_sys::Win32::Foundation::CloseHandle;
 use windows_sys::Win32::System::Console::GetConsoleWindow;
-use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ, RegGetValueW};
 use windows_sys::Win32::System::Threading::{
     DETACHED_PROCESS, INFINITE, OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
 };
 use windows_sys::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext};
 use windows_sys::Win32::UI::WindowsAndMessaging::{MB_OK, MessageBoxW};
 
-use crate::daemon::AGENT_TOKEN_COMMAND_VARIABLE;
 use folders::{EXECUTABLE, Folders};
 pub use host::StartDaemon;
 use instance_lock::InstanceLock;
@@ -40,15 +38,9 @@ const PREDECESSOR_VARIABLE: &str = "VOICE_CONTROL_PREDECESSOR_PID";
 /// [Claude] `start_daemon` starts the daemon itself, once the code is up to date.
 pub fn run_daemon(machine: Option<String>, start_daemon: StartDaemon) -> Result<(), String> {
     let predecessor = env::var(PREDECESSOR_VARIABLE).ok().and_then(|pid| pid.parse::<u32>().ok());
-    // [Claude] Read the agent token command from the user environment, rather than take it from the environment of this
-    // [Claude] process, because a program that starts itself again passes its own environment on, which was fixed when
-    // [Claude] the first one started at logon.
     // SAFETY: [Claude] No other thread runs yet, so none reads the environment while it changes.
     unsafe {
         env::remove_var(PREDECESSOR_VARIABLE);
-        if let Some(value) = user_environment_variable(AGENT_TOKEN_COMMAND_VARIABLE) {
-            env::set_var(AGENT_TOKEN_COMMAND_VARIABLE, value);
-        }
     }
     let folders = Folders::find();
     fs::create_dir_all(folders.bin())
@@ -140,27 +132,6 @@ fn is_same_file(a: &Path, b: &Path) -> bool {
     match (fs::canonicalize(a), fs::canonicalize(b)) {
         (Ok(a), Ok(b)) => a == b,
         _ => false,
-    }
-}
-
-/// [Claude] Returns a variable of the user environment (`HKCU\Environment`) as it is stored now, with the variables in
-/// [Claude] it expanded, or `None` when it is missing.
-fn user_environment_variable(name: &str) -> Option<String> {
-    let (key, value) = (wide("Environment"), wide(name));
-    let flags = RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ;
-    let mut size = 0u32;
-    // SAFETY: [Claude] The strings are zero-terminated and outlive the calls; the second call writes at most `size`
-    // [Claude] bytes into `buffer`, which holds that many.
-    unsafe {
-        if RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), value.as_ptr(), flags, std::ptr::null_mut(), std::ptr::null_mut(), &mut size) != 0 {
-            return None;
-        }
-        let mut buffer = vec![0u16; (size as usize).div_ceil(2)];
-        if RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), value.as_ptr(), flags, std::ptr::null_mut(), buffer.as_mut_ptr().cast(), &mut size) != 0 {
-            return None;
-        }
-        let length = buffer.iter().position(|&unit| unit == 0).unwrap_or(buffer.len());
-        Some(String::from_utf16_lossy(&buffer[..length]))
     }
 }
 

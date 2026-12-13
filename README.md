@@ -20,12 +20,12 @@ Designation: claude-first. The owner, @MikeNakis, allows Claude Code to commit a
   help` lists the commands and their options.
 - `crates/shared/`: the configuration (`config.rs`, which documents every field) and the protocol (`protocol.rs`), with
   every text that voice Claude sees; `crates/shared/tests/texts.rs` pins those texts.
-- `deploy/`: the systemd unit.
+- `deploy/`: the systemd unit and the template of the settings file.
 
 Nothing particular to one owner (names, machines, domain) is in the repository: it is in `~/.voice-control-mcp/config.json`
-on every machine (sample: `crates/shared/sample-config.json`). Secrets are in no file: the daemon gets the agent token
-from the command in `VOICE_CONTROL_AGENT_TOKEN_COMMAND`, and the deploy tool gets the Cloudflare API token from
-`CLOUDFLARE_API_TOKEN`.
+on every machine (sample: `crates/shared/sample-config.json`). The secrets, the agent token of the daemon and the
+Cloudflare API token of the deploy tool, are in `~/.voice-control-mcp/settings.env`, readable by its owner only
+(template: `deploy/settings.example.env`); an environment variable of the same name takes precedence.
 
 ## Setting up
 
@@ -37,13 +37,15 @@ Windows Git for Windows.
    connector contain them, and claude.ai forgets the "always allow" permission of the tools whenever that text changes.
 2. Make a GitHub OAuth app with the callback `https://<domain>/callback`, and find the numeric id of each GitHub account
    that may sign in (ids, because a username can be renamed and taken by someone else).
-3. Deploy the MCP server, with `CLOUDFLARE_API_TOKEN` set and the account id in
-   `~/.voice-control-mcp/cloudflare-account-id`:
+3. Copy `deploy/settings.example.env` to `~/.voice-control-mcp/settings.env`, make it readable by its owner only
+   (`chmod 600` on Linux), and fill in a random agent token (`openssl rand -hex 32`) and a Cloudflare API token that
+   reaches only the account of the domain (or set `CLOUDFLARE_API_TOKEN` in the environment instead). Then deploy the
+   MCP server:
 
    ```sh
    rustup target add wasm32-unknown-unknown
    bin/voice-control-mcp deploy
-   bin/voice-control-mcp deploy --secret AGENT_TOKEN           # a random word of at least 20 characters
+   bin/voice-control-mcp deploy --secret AGENT_TOKEN           # the agent token of settings.env
    bin/voice-control-mcp deploy --secret GITHUB_CLIENT_ID
    bin/voice-control-mcp deploy --secret GITHUB_CLIENT_SECRET
    bin/voice-control-mcp deploy --secret ALLOWED_GITHUB_IDS    # comma-separated
@@ -53,10 +55,10 @@ Windows Git for Windows.
    because the MCP server gets the configuration at deploy time. `--script` and `--domain` deploy a test copy.
 4. In claude.ai, add a custom connector with the URL `https://<domain>/mcp`, and set both of its tools to "always
    allow".
-5. On each machine: copy `config.json`; log Claude Code in; run `claude` once in `~/jobs` and in each repository that
+5. On each machine: copy `config.json`, and `settings.env` with the agent token (readable by its owner only); log
+   Claude Code in; run `claude` once in `~/jobs` and in each repository that
    jobs will work in, and trust the folder there, because Voice Control MCP never answers that question; add the
-   `voice-control-progress` rule (below) to `~/.claude/CLAUDE.md`; set `VOICE_CONTROL_AGENT_TOKEN_COMMAND`; start the
-   daemon (below). `https://<domain>/health` shows which machines are online.
+   `voice-control-progress` rule (below) to `~/.claude/CLAUDE.md`; start the daemon (below). `https://<domain>/health` shows which machines are online.
 6. Optionally, `bin/voice-control-mcp ntfy` makes an [ntfy](https://ntfy.sh) topic for push notifications to the
    phone; copy `~/.voice-control-mcp/ntfy-topic` to the other machines and restart their daemons.
 
@@ -76,7 +78,6 @@ between machines, and a drop-in (`~/.config/systemd/user/voice-control-mcp.servi
 ```ini
 [Service]
 WorkingDirectory=<clone>
-Environment="VOICE_CONTROL_AGENT_TOKEN_COMMAND=<command that prints the agent token>"
 ExecStart=
 ExecStart=<clone>/target/release/voice-control-mcp daemon
 ```
@@ -95,8 +96,8 @@ loginctl enable-linger
 ### The daemon on Windows
 
 Not a service, because a service runs in session 0, which has no desktop, and jobs that need the desktop would fail
-there. Instead, `voice-control-mcp.exe daemon <machine>` starts at logon from a value in the Run key of the user, with
-`VOICE_CONTROL_AGENT_TOKEN_COMMAND` in the user environment. This command adds the value:
+there. Instead, `voice-control-mcp.exe daemon <machine>` starts at logon from a value in the Run key of the user. This command adds
+the value:
 
 ```bat
 reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v "Voice Control MCP" /t REG_SZ /d "\"%USERPROFILE%\voice-control-mcp\target\release\voice-control-mcp.exe\" daemon <machine>" /f
@@ -116,8 +117,8 @@ its menu has "Open log", "Restart", "About" and "Quit". It pulls and builds befo
   work that arrives meanwhile is held for the next daemon. It never cuts off a job. `systemctl --user restart
   voice-control-mcp` restarts at once, cutting off a running turn.
 - Logs: `~/.voice-control-mcp/daemon.log` on every machine; on Linux also `journalctl --user -u voice-control-mcp -f`.
-- Deploy with `CLOUDFLARE_API_TOKEN=$(<a command that prints the token>) bin/voice-control-mcp deploy` (on Windows,
-  `bin/voice-control-mcp.cmd deploy`, with `CLOUDFLARE_API_TOKEN` set the same way).
+- Deploy with `bin/voice-control-mcp deploy` (on Windows, `bin/voice-control-mcp.cmd deploy`); the Cloudflare API
+  token comes from `CLOUDFLARE_API_TOKEN` in the environment, else from `settings.env`.
 - Tests: `cargo test`, and `cargo test -p voice-control-mcp-server` for the MCP server; `cargo clippy --all-targets`
   must give no warnings. GitHub Actions runs them on Linux and Windows on every push.
 
