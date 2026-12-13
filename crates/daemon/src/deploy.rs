@@ -30,11 +30,6 @@ const OAUTH_INTEGRITY: &str =
     "sha512-ayo6Z8DBHdAxwDpplFU8BrEoxoSn6wNo+E7ypTENRHUOc8R89A8/+nZ+a8pMZjjXzF0JXfpYXhw/7qqG+DC18Q==";
 const OAUTH_FILE_IN_TARBALL: &str = "package/dist/oauth-provider.js";
 
-/// [Claude] Is the migration tag that a new Worker starts at.
-/// [Claude] The deployed Worker got the class Relay through two migrations (v1 created it as Hub, v2 renamed it), so a
-/// [Claude] new Worker creates Relay at once under the tag v2, and both end at the same tag.
-const MIGRATION_TAG: &str = "v2";
-
 const API: &str = "https://api.cloudflare.com/client/v4";
 
 /// [Claude] Represents what the command line asked for.
@@ -114,7 +109,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let size: usize = modules.iter().map(|m| m.bytes.len()).sum();
 
     if options.dry_run {
-        let metadata = metadata(&domain, &config, "<the id of the namespace OAUTH_KV>", true);
+        let metadata = metadata(&domain, &config, "<the id of the namespace OAUTH_KV>");
         println!("Built the Worker in {}: {} modules, {} KiB:", bundle.dir.display(), modules.len(), size / 1024);
         for module in &modules {
             println!("  {} ({} bytes)", module.name, module.bytes.len());
@@ -132,7 +127,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         Some(id) => id,
         None => cloudflare.kv_namespace(&format!("{script}-OAUTH_KV"))?,
     };
-    let metadata = metadata(&domain, &config, &kv, is_new);
+    let metadata = metadata(&domain, &config, &kv);
     let body = multipart(&metadata, &modules);
     cloudflare.call(
         "PUT",
@@ -369,12 +364,13 @@ fn locked_version(lock: &str, name: &str) -> Option<String> {
     None
 }
 
-/// [Claude] Returns the metadata of the upload: the main module, the bindings and, for a new Worker, the migration that
-/// [Claude] creates the class Relay.
+/// [Claude] Returns the metadata of the upload: the main module, the bindings, and the Durable Object class Relay.
+/// [Claude] The class is declared in `exports` rather than in `migrations`, because Cloudflare reconciles `exports`
+/// [Claude] against the deployed Worker on each upload and so needs no list of the steps applied before.
 /// [Claude] The secrets (AGENT_TOKEN, GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET, ALLOWED_GITHUB_IDS) are set apart from the
 /// [Claude] upload, so `keep_bindings` keeps them.
-fn metadata(domain: &str, config: &Config, kv_namespace: &str, is_new: bool) -> Value {
-    let mut metadata = json!({
+fn metadata(domain: &str, config: &Config, kv_namespace: &str) -> Value {
+    json!({
         "main_module": "entry.js",
         "compatibility_date": COMPATIBILITY_DATE,
         // CIMD client lookups must not reach private addresses (SSRF protection, workers-oauth-provider).
@@ -386,13 +382,10 @@ fn metadata(domain: &str, config: &Config, kv_namespace: &str, is_new: bool) -> 
             { "type": "plain_text", "name": "PUBLIC_URL", "text": format!("https://{domain}") },
             { "type": "plain_text", "name": "VOICE_CONTROL_CONFIG", "text": config.to_json() },
         ],
+        "exports": { "Relay": { "type": "durable-object", "storage": "sqlite" } },
         "keep_bindings": ["secret_text"],
         "observability": { "enabled": true },
-    });
-    if is_new {
-        metadata["migrations"] = json!({ "new_tag": MIGRATION_TAG, "new_sqlite_classes": ["Relay"] });
-    }
-    metadata
+    })
 }
 
 /// [Claude] Represents the body of a request, with its content type.
@@ -603,12 +596,11 @@ mod tests {
     }
 
     #[test]
-    fn a_new_worker_gets_the_migration_and_an_existing_one_keeps_its_own() {
-        let config = Config::default();
-        let new = metadata("x.example", &config, "kv", true);
-        assert_eq!(new["migrations"], json!({ "new_tag": "v2", "new_sqlite_classes": ["Relay"] }));
-        assert_eq!(new["bindings"][2]["text"], "https://x.example");
-        assert!(metadata("x.example", &config, "kv", false).get("migrations").is_none());
+    fn the_relay_is_declared_in_the_exports() {
+        let metadata = metadata("x.example", &Config::default(), "kv");
+        assert_eq!(metadata["exports"], json!({ "Relay": { "type": "durable-object", "storage": "sqlite" } }));
+        assert!(metadata.get("migrations").is_none());
+        assert_eq!(metadata["bindings"][2]["text"], "https://x.example");
     }
 
     #[test]

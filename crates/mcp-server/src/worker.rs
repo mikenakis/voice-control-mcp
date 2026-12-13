@@ -43,11 +43,9 @@ pub fn configure(env: &JsValue) -> Result<Rc<Config>, JsValue> {
     Ok(config)
 }
 
-// [Claude] The Durable Object keeps the name 'hub' that it had when the class Relay was called Hub, because a new name
-// [Claude] would get a new object, without the machines and the last machine kept in the storage of the old one.
 fn relay_of(env: &JsValue) -> Result<JsValue, JsValue> {
     let namespace = get(env, "RELAY");
-    let id = call_now(&namespace, "idFromName", &[&JsValue::from_str("hub")])?;
+    let id = call_now(&namespace, "idFromName", &[&JsValue::from_str("relay")])?;
     call_now(&namespace, "get", &[&id])
 }
 
