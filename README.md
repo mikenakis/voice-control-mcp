@@ -97,12 +97,20 @@ A machine without GitHub credentials gets the code with `rsync -a --delete --exc
 ### The daemon on Windows
 
 Not a service, because a service runs in session 0, which has no desktop, and jobs that need the desktop would fail
-there. `voice-control-mcp.exe daemon <machine>` starts at logon from a value in the Run key of the user (written from outside the Claude desktop app, whose registry
-writes are private to it), with
-`VOICE_CONTROL_AGENT_TOKEN_COMMAND` in the user environment. It shows an icon in the notification area: green while
-connected, amber while not, gray while the daemon doesn't run; its menu has "Open log", "Restart", "About" and "Quit".
-It runs from a copy of itself in `~\.voice-control-mcp\bin`, so that a build can replace `target\release`, and it pulls
-and builds before each start.
+there. Instead, `voice-control-mcp.exe daemon <machine>` starts at logon from a value in the Run key of the user, with
+`VOICE_CONTROL_AGENT_TOKEN_COMMAND` in the user environment. This command adds the value:
+
+```bat
+reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v "Voice Control MCP" /t REG_SZ /d "\"%USERPROFILE%\voice-control-mcp\target\release\voice-control-mcp.exe\" daemon <machine>" /f
+```
+
+Replace `%USERPROFILE%\voice-control-mcp` with the folder where your clone is, and `<machine>` with the name of the
+machine in `config.json`. The value points at the program that `cargo build --release` makes, because that program is
+there from the first build on: when it starts, it copies itself to `~\.voice-control-mcp\bin` and hands over to that
+copy, so that a build can replace `target\release` while it runs.
+
+It shows an icon in the notification area: green while connected, amber while not, gray while the daemon doesn't run;
+its menu has "Open log", "Restart", "About" and "Quit". It pulls and builds before each start.
 
 ## Running
 
