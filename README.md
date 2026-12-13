@@ -33,8 +33,7 @@ You need a Cloudflare account with a domain whose DNS it manages, a GitHub accou
 Claude Code, and on each machine Rust (rustup, with a C compiler), git, Claude Code from the native installer, and on
 Windows Git for Windows.
 
-1. Clone to `~/projects/voice-control-mcp` (the path that the systemd unit expects), `cargo build --release`, and write
-   `~/.voice-control-mcp/config.json`. Settle `user` and `serverSubject` before step 4: the instructions of the
+1. Clone the repository, `cargo build --release`, and write `~/.voice-control-mcp/config.json`. Settle `user` and `serverSubject` before step 4: the instructions of the
    connector contain them, and claude.ai forgets the "always allow" permission of the tools whenever that text changes.
 2. Make a GitHub OAuth app with the callback `https://<domain>/callback`, and find the numeric id of each GitHub account
    that may sign in (ids, because a username can be renamed and taken by someone else).
