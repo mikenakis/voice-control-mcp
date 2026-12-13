@@ -7,14 +7,14 @@
 //! [Claude] - The prompt in UserPromptSubmit is exactly the typed text, so comparing the two catches a garbled message.
 //! [Claude]   The exception is a long message (1,176 characters, Claude Code 2.1.326): Claude Code takes it as a
 //! [Claude]   paste and wraps it in a <pasted_content> element, which is removed before comparing.
-//! [Claude] Findings (Claude Code on Linux):
+//! [Claude] Findings with Claude Code on Linux:
 //! [Claude] - A turn interrupted with Esc before its first tool call puts its message back into the input box, so a
 //! [Claude]   message typed next would be appended to that text.
 //! [Claude] - Ctrl+C empties the input box, however long its text; a burst of Ctrl+U doesn't do so reliably.
 //! [Claude]   Ctrl+C on an empty input box only shows "Press Ctrl-C again to exit", which the text typed next dismisses.
 //! [Claude] - Ctrl+C right after SessionStart ends Claude Code (exit code 130), so Ctrl+C is pressed only after an
 //! [Claude]   interrupt, when the TUI is surely up.
-//! [Claude] Findings (Claude Code 2.1.339 on Windows):
+//! [Claude] Findings with Claude Code 2.1.339 on Windows:
 //! [Claude] - A message typed while a turn runs is queued ("Queued · ctrl+x ctrl+s to send now"), and UserPromptSubmit
 //! [Claude]   fires for it at once, so the typist confirms it like any other message.
 //! [Claude]   Claude Code then hands it to the running turn after its next tool call, or runs it as a turn of its own
@@ -139,7 +139,7 @@ impl Typist {
 }
 
 /// [Claude] Returns the trimmed text inside a <pasted_content> element, or `prompt` itself when it isn't one.
-/// [Claude] Claude Code wraps a prompt that it took as a paste, as a job received it: `<pasted_content id="c2b3">`, a
+/// [Claude] Claude Code wraps a prompt that it took as a paste like this: `<pasted_content id="c2b3">`, a
 /// [Claude] newline, the text, a newline, `</pasted_content id="c2b3">`.
 /// [Claude] The closing id must repeat the opening one, so text that merely contains such tags is not unwrapped.
 pub fn unwrapped_prompt(prompt: &str) -> &str {

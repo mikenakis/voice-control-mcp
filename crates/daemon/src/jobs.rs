@@ -763,8 +763,7 @@ impl JobRunner {
             return Err(VoiceControlError::with_status(why, 409));
         };
         // [Claude] Forget the background tasks of the job, because a message that continues the job resumes the same
-        // [Claude] session, and its turn would otherwise wait again for a task whose end Voice Control MCP missed
-        // [Claude].
+        // [Claude] session, and its turn would otherwise wait again for a task whose end Voice Control MCP missed.
         // [Claude] Drop the queued messages too, because the user stopped the work they belong to.
         let drop_queued = job.queued.as_ref().is_some_and(|q| !q.is_empty());
         self.update(&job.id, |j| {
@@ -1206,8 +1205,8 @@ impl JobRunner {
                 }
                 // [Claude] Fail a turn that went idle without Stop or StopFailure, because nothing else would end it.
                 // [Claude] Claude Code sends idle_prompt after the prompt has waited for input for a minute, so it
-                // [Claude] arrives during a turn only if the turn ended unreported (before
-                // [Claude] StopFailure was logged); a turn not yet taken (no UserPromptSubmit) is left to the typist.
+                // [Claude] arrives during a turn only if the turn ended unreported; a turn not yet taken (no
+                // [Claude] UserPromptSubmit) is left to the typist.
                 // [Claude] A turn that waits for its background tasks sits idle at the prompt by design.
                 let waiting_for_tasks = job.background.as_ref().is_some_and(|b| !b.is_empty());
                 if kind != "idle_prompt" || job.status != Status::Working || !self.submitted.contains(id) || waiting_for_tasks {
@@ -1241,8 +1240,8 @@ impl JobRunner {
         }
         // [Claude] Hold the reply back while background tasks run, because Claude Code answers the report of each task
         // [Claude] that ends with a turn of its own, and each of those turns ends with a Stop.
-        // [Claude] Finishing at the first Stop finished a job twice, and the short answer about the Hugo
-        // [Claude] server it had started in the background replaced the real reply.
+        // [Claude] Finishing at the first Stop would finish the job more than once, and the short answer about a server
+        // [Claude] started in the background would replace the real reply.
         if job.background.as_ref().is_some_and(|b| !b.is_empty()) {
             self.update(id, |j| j.replies = Some(replies));
             self.add_auto_step(id, "waiting for its background tasks to end".into());

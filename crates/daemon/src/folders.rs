@@ -71,7 +71,7 @@ fn git_or_nothing(cwd: &Path, args: &[&str]) -> Option<String> {
     git(cwd, args).ok().filter(|s| !s.is_empty())
 }
 
-/// Where a new job runs. No worktrees: a job works directly in the real folder, on its current
+/// [Claude] Where a new job runs. No worktrees: a job works directly in the real folder, on its current
 /// branch, and git is the undo, so the job records the repository's branch and commit.
 /// - In a project repository (any repository other than the home folder's own): Claude Code runs in the folder itself.
 ///   The repository must be trusted in Claude Code once; its subfolders inherit that.

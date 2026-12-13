@@ -131,7 +131,8 @@ pub fn describe(job: &Job, now: u64, after: Option<u64>) -> String {
             ref_of(job)
         ),
         Status::Question => {
-            // [Claude] Say the text above the question line too, because a job explains its question there (reached the user as the bare question).
+            // [Claude] Say the text above the question line too, because a job explains its question there, and the
+            // [Claude] bare question would leave the user without it.
             let reply = job.last_reply.as_deref().unwrap_or("").trim();
             let Some(question) = question_in(reply) else {
                 return format!("{subject} asked: {reply} (Ref {}.)", ref_of(job));

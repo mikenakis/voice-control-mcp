@@ -1,6 +1,6 @@
 //! [Claude] One interactive `claude` process per live job, in a pseudo-terminal.
 //! [Claude] With `remoteControl` in the configuration, it runs with --remote-control, so the job also shows in the
-//! [Claude] Claude app and on claude.ai/code. Spike findings this relies on:
+//! [Claude] Claude app and on claude.ai/code. Findings this relies on:
 //! - Remote Control needs an interactive session; messages are typed in as keystrokes.
 //! - Hooks report progress: UserPromptSubmit (a turn starts, also when typed on the phone) and Stop
 //!   (a turn ends; carries last_assistant_message). They append JSON lines to an events file we tail.
@@ -34,8 +34,8 @@ use voice_control_shared::js;
 pub const PERMISSION_HOOK_TIMEOUT_S: u64 = 86400;
 /// [Claude] How long Claude Code may take to reach the SessionStart hook.
 /// [Claude] It takes about 5 s on a slow machine; a session that takes longer is almost always waiting on a question in
-/// [Claude] its terminal, which nobody sees (the "Adding a new directory" question of Claude Code
-/// [Claude] 2.1.326).
+/// [Claude] its terminal, which nobody sees (such as the "Adding a new directory" question of Claude
+/// [Claude] Code 2.1.326).
 pub const START_TIMEOUT_MS: u64 = 60_000;
 /// [Claude] The size at which a screen file stops growing.
 /// [Claude] The TUI repaints its spinner many times a second, so a job that runs for hours would otherwise fill the
