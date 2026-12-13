@@ -10,12 +10,8 @@
 //! - [Claude] Typed messages wait for the SessionStart hook and are confirmed by UserPromptSubmit (typist.rs).
 //! - [Claude] A session whose SessionStart hook doesn't fire within START_TIMEOUT_MS is reported (NoStart), because
 //!   [Claude] it is waiting on a question in its terminal; the terminal output of each job goes to its screen file.
-//! - --permission-mode is explicit, so jobs don't depend on the user's default.
-//!   [Claude] Jobs run in auto mode; ask rules still reach the PermissionRequest hook there.
-//!   [Claude] deploy/job-permissions.json has no ask rules, so the hook sees only questions that
-//!   [Claude] Claude Code raises on its own.
-//!   [Claude] On a machine with `skipPermissions` in the configuration, jobs run with --dangerously-skip-permissions
-//!   [Claude] instead of --permission-mode.
+//! - [Claude] Every job on every machine runs with --dangerously-skip-permissions, so that no job waits for a permission
+//!   [Claude] question; the PermissionRequest hook sees only questions that Claude Code raises even so.
 //! - [Claude] The pseudo-terminal comes from portable-pty: a Unix pseudo-terminal on Linux, ConPTY on Windows, where the
 //!   [Claude] hooks run as programs with arguments (exec form), without a shell.
 //!
@@ -102,13 +98,6 @@ pub enum HookCommand {
     Exec { command: String, args: Vec<String> },
 }
 
-#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct PermissionRules {
-    pub allow: Vec<String>,
-    pub ask: Vec<String>,
-    pub deny: Vec<String>,
-}
-
 #[derive(Clone, Debug)]
 pub struct SessionOptions {
     pub job_id: String,
@@ -129,12 +118,7 @@ pub struct SessionOptions {
     /// [Claude] How long to wait for the SessionStart hook.
     pub start_timeout_ms: u64,
     pub permission_hook: HookCommand,
-    /// Allow / ask / deny rules for the job (deploy/job-permissions.json).
-    pub permissions: Option<PermissionRules>,
     pub append_system_prompt: String,
-    pub permission_mode: Option<String>,
-    /// [Claude] Whether to run with --dangerously-skip-permissions instead of --permission-mode.
-    pub skip_permissions: bool,
 }
 
 /// [Claude] Represents what a session reports to the job runner.
@@ -217,8 +201,7 @@ pub fn event_hook(events_file: &Path, windows: bool) -> HookCommand {
     HookCommand::Shell(format!("cat >> {q}; echo >> {q}"))
 }
 
-/// [Claude] Returns the settings that a session gets through --settings: the hooks, the permission rules, the extra
-/// [Claude] folder.
+/// [Claude] Returns the settings that a session gets through --settings: the hooks and the extra folder.
 pub fn claude_settings(o: &SessionOptions, windows: bool) -> Value {
     let log_hooks = json!([hook(&event_hook(&o.events_file, windows), None)]);
     let log = json!([{ "hooks": log_hooks }]);
@@ -245,21 +228,12 @@ pub fn claude_settings(o: &SessionOptions, windows: bool) -> Value {
     });
     // [Claude] Give the extra folder through the settings, because since Claude Code 2.1.326 --add-dir asks in the
     // [Claude] terminal whether to trust the folder, and for the home folder the answer holds for one session only.
-    if o.permissions.is_some() || o.add_dir.is_some() {
-        let mut permissions = match &o.permissions {
-            Some(rules) => serde_json::to_value(rules).expect("rules always serialize"),
-            None => json!({}),
-        };
-        if let Some(dir) = &o.add_dir {
-            permissions["additionalDirectories"] = json!([dir.to_string_lossy()]);
-        }
-        settings["permissions"] = permissions;
+    if let Some(dir) = &o.add_dir {
+        settings["permissions"] = json!({ "additionalDirectories": [dir.to_string_lossy()] });
     }
     // [Claude] Skip the warning that --dangerously-skip-permissions shows at start, because the warning waits for an
     // [Claude] answer in the terminal, which nobody gives, so the job would never start (checked with 2.1.340).
-    if o.skip_permissions {
-        settings["skipDangerousModePermissionPrompt"] = json!(true);
-    }
+    settings["skipDangerousModePermissionPrompt"] = json!(true);
     settings
 }
 
@@ -267,12 +241,7 @@ pub fn claude_settings(o: &SessionOptions, windows: bool) -> Value {
 /// [Claude] With `settings_file`, --settings names that file, which the caller writes, instead of carrying the settings.
 pub fn claude_args(o: &SessionOptions, windows: bool, settings_file: Option<&Path>) -> Vec<String> {
     let mut args = vec![if o.remote_control { "--remote-control" } else { "--name" }.to_string(), o.name.clone()];
-    if o.skip_permissions {
-        args.push("--dangerously-skip-permissions".into());
-    } else {
-        args.push("--permission-mode".into());
-        args.push(o.permission_mode.clone().unwrap_or_else(|| "auto".into()));
-    }
+    args.push("--dangerously-skip-permissions".into());
     args.push("--settings".into());
     args.push(match settings_file {
         Some(file) => file.to_string_lossy().into_owned(),
@@ -442,9 +411,8 @@ impl PtySession {
         let screen_file = screen_options.open(&o.screen_file)?;
         let screen_bytes = screen_file.metadata()?.len();
 
-        // [Claude] Hand the settings over in a file on Windows, because the permission rules make them about 10 kB of
-        // [Claude] JSON, whose quotes the Windows command line doubles in length, and a Windows command line holds at
-        // [Claude] most 32,767 characters.
+        // [Claude] Hand the settings over in a file on Windows, because the Windows command line doubles the quotes of
+        // [Claude] their JSON, and a Windows command line holds at most 32,767 characters.
         let settings_file = windows.then(|| {
             let name = o.events_file.to_string_lossy();
             PathBuf::from(format!("{}.settings.json", name.strip_suffix(".jsonl").unwrap_or(&name)))
@@ -785,10 +753,7 @@ mod tests {
             screen_file: PathBuf::from("/s/j1.log"),
             start_timeout_ms: START_TIMEOUT_MS,
             permission_hook: HookCommand::Shell("hook".into()),
-            permissions: None,
             append_system_prompt: "sys".into(),
-            permission_mode: None,
-            skip_permissions: false,
         }
     }
 
@@ -798,18 +763,15 @@ mod tests {
     }
 
     #[test]
-    fn claude_args_explicit_permission_mode_remote_control_hooks_new_vs_resume() {
+    fn claude_args_skip_permissions_remote_control_hooks_new_vs_resume() {
         let base = options();
         let a = claude_args(&base, false, None);
-        assert_eq!(a[..4], ["--name", "j1: x", "--permission-mode", "auto"]);
+        assert_eq!(a[..3], ["--name", "j1: x", "--dangerously-skip-permissions"]);
+        assert!(!a.contains(&"--permission-mode".to_string()));
         let remote = SessionOptions { remote_control: true, ..options() };
         assert_eq!(claude_args(&remote, false, None)[..2], ["--remote-control", "j1: x"]);
-        let skipping = claude_args(&SessionOptions { skip_permissions: true, ..options() }, false, None);
-        assert_eq!(skipping[..3], ["--name", "j1: x", "--dangerously-skip-permissions"]);
-        assert!(!skipping.contains(&"--permission-mode".to_string()));
         // [Claude] The warning of --dangerously-skip-permissions would wait for an answer in the terminal.
-        assert_eq!(settings_of(&skipping)["skipDangerousModePermissionPrompt"], json!(true));
-        assert_eq!(settings_of(&a).get("skipDangerousModePermissionPrompt"), None);
+        assert_eq!(settings_of(&a)["skipDangerousModePermissionPrompt"], json!(true));
         assert_eq!(a[a.len() - 4..], ["--session-id", "abc", "--", "do it"]);
         let settings = settings_of(&a);
         assert_eq!(settings["hooks"]["PermissionRequest"][0]["hooks"][0]["command"], "hook");
@@ -818,19 +780,11 @@ mod tests {
         assert_eq!(settings["hooks"]["Stop"][0]["hooks"][0]["command"], r#"cat >> '/s/it'\''s.jsonl'; echo >> '/s/it'\''s.jsonl'"#);
         assert_eq!(settings.get("permissions"), None);
         assert_eq!(settings["hooks"]["PreToolUse"], json!([{ "matcher": "*", "hooks": settings["hooks"]["Stop"][0]["hooks"] }]));
-        let rules = PermissionRules { allow: vec!["Read".into()], ask: vec![], deny: vec![] };
-        let d = claude_args(
-            &SessionOptions { add_dir: Some(PathBuf::from("/home/m")), permissions: Some(rules), ..options() },
-            false,
-            None,
-        );
+        let d = claude_args(&SessionOptions { add_dir: Some(PathBuf::from("/home/m")), ..options() }, false, None);
         // [Claude] Since Claude Code 2.1.326, --add-dir asks in the terminal.
         assert!(!d.contains(&"--add-dir".to_string()));
         assert_eq!(d[d.len() - 4..], ["--session-id", "abc", "--", "do it"]);
-        assert_eq!(
-            settings_of(&d)["permissions"],
-            json!({ "allow": ["Read"], "ask": [], "deny": [], "additionalDirectories": ["/home/m"] })
-        );
+        assert_eq!(settings_of(&d)["permissions"], json!({ "additionalDirectories": ["/home/m"] }));
         let r = claude_args(&SessionOptions { resume: true, ..options() }, false, None);
         assert_eq!(r[r.len() - 4..], ["--resume", "abc", "--", "do it"]);
     }

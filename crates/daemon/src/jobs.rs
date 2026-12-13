@@ -14,7 +14,7 @@ use crate::identity::identity;
 use crate::notify::{Notice, Notifier};
 use crate::now_ms;
 use crate::session::{
-    HookCommand, HookEvent, PermissionRules, START_TIMEOUT_MS, SessionEvent, SessionEvents, SessionFactory, SessionHandle,
+    HookCommand, HookEvent, START_TIMEOUT_MS, SessionEvent, SessionEvents, SessionFactory, SessionHandle,
     SessionOptions,
 };
 use crate::store::{Job, PermissionAsk, ProgressStep, Status, Store};
@@ -59,9 +59,6 @@ pub struct RunnerOptions {
     pub session_events: Sender<(u64, SessionEvent)>,
     /// [Claude] The command that the PermissionRequest hook of a job runs.
     pub permission_hook: HookCommandOf,
-    /// [Claude] The allow / ask / deny rules of a job, read at each start (an error if they can't be read: no job
-    /// [Claude] without them).
-    pub permissions: Option<Box<dyn Fn() -> Result<PermissionRules> + Send>>,
     /// Whether Claude Code saved a transcript for a session id (only then can it be resumed).
     pub has_transcript: Option<TranscriptCheck>,
     /// Keep a warm session: while no job is busy, one Claude Code session is started in advance for the
@@ -89,7 +86,6 @@ impl RunnerOptions {
             jobs_dir: None,
             session_events: events,
             permission_hook: Box::new(|id| HookCommand::Shell(format!("hook {id}"))),
-            permissions: None,
             has_transcript: None,
             warm: false,
             warm_delay_ms: 15_000,
@@ -659,12 +655,10 @@ impl JobRunner {
         if held {
             job.held_message = Some(message.to_string());
         }
-        // [Claude] Read the permission rules before the job is added, so that a job without them never starts.
-        let permissions = self.permissions()?;
         self.o.store.add(job);
         self.forget_all_but(&id);
         if !held {
-            self.spawn_with(&id, message, false, permissions)?;
+            self.spawn(&id, message, false)?;
         }
         self.get(&id)
     }
@@ -912,12 +906,11 @@ impl JobRunner {
         if let Some(old) = self.warm.take() {
             old.handle.close();
         }
-        let Ok(permissions) = self.permissions() else { return };
         let home = self.home_real();
         let place = prepare_workplace(&home, &self.o.home, &self.jobs_dir());
         let mut job = Job::new(id.clone(), String::new(), path_text(&home), String::new(), uuid::Uuid::new_v4().to_string(), Status::Done, now_ms());
         apply_workplace(&mut job, &place);
-        let (serial, handle) = self.launch(&job, "", false, &format!("{id}: ready for the next job"), permissions);
+        let (serial, handle) = self.launch(&job, "", false, &format!("{id}: ready for the next job"));
         self.warm = Some(Warm { job, serial, handle });
     }
 
@@ -1006,16 +999,7 @@ impl JobRunner {
         });
     }
 
-    fn permissions(&self) -> Result<Option<PermissionRules>> {
-        self.o.permissions.as_ref().map(|f| f()).transpose()
-    }
-
     fn spawn(&mut self, id: &str, prompt: &str, resume: bool) -> Result<()> {
-        let permissions = self.permissions()?;
-        self.spawn_with(id, prompt, resume, permissions)
-    }
-
-    fn spawn_with(&mut self, id: &str, prompt: &str, resume: bool, permissions: Option<PermissionRules>) -> Result<()> {
         let job = self.get(id)?;
         if let Some(live) = &self.live
             && live.handle.alive()
@@ -1023,14 +1007,14 @@ impl JobRunner {
             live.handle.close();
         }
         let name = format!("{}: {}", job.id, job.title);
-        let (serial, handle) = self.launch(&job, prompt, resume, &name, permissions);
+        let (serial, handle) = self.launch(&job, prompt, resume, &name);
         self.live = Some(Live { job_id: id.to_string(), serial, handle });
         self.mark_working(id);
         Ok(())
     }
 
     /// Start a Claude Code session for a job (or for a warm session's draft job, not yet in the store).
-    fn launch(&mut self, job: &Job, prompt: &str, resume: bool, name: &str, permissions: Option<PermissionRules>) -> (u64, Box<dyn SessionHandle>) {
+    fn launch(&mut self, job: &Job, prompt: &str, resume: bool, name: &str) -> (u64, Box<dyn SessionHandle>) {
         let serial = self.next_serial;
         self.next_serial += 1;
         self.session_jobs.insert(serial, job.id.clone());
@@ -1048,10 +1032,7 @@ impl JobRunner {
             screen_file: self.o.screens_dir.join(format!("{}.log", job.id)),
             start_timeout_ms: START_TIMEOUT_MS,
             permission_hook: (self.o.permission_hook)(&job.id),
-            permissions,
             append_system_prompt: system_prompt(job),
-            permission_mode: None,
-            skip_permissions: config.machine(&identity().machine).is_some_and(|m| m.skip_permissions),
         };
         let events = SessionEvents { serial, tx: self.o.session_events.clone() };
         let handle = (self.o.factory)(options, events);

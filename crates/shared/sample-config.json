@@ -8,6 +8,5 @@
     "vega": { "name": "Vega", "prefix": "m", "description": "the Windows machine, where the user starts Voice Control MCP when wanted" },
     "lyra": { "name": "Lyra", "prefix": "p", "description": "the Linux PC, connected whenever it is switched on" }
   },
-  "extraAllow": ["mcp__github"],
   "remoteControl": false
 }

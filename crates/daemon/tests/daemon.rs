@@ -11,7 +11,7 @@ use std::time::Duration;
 use voice_control::daemon::{Daemon, DaemonOptions, start_daemon};
 use voice_control::identity::{Identity, install};
 use voice_control::ipc::{self, CallError};
-use voice_control::session::{HookCommand, HookEvent, PermissionRules, SessionEvent, SessionFactory};
+use voice_control::session::{HookCommand, HookEvent, SessionEvent, SessionFactory};
 use voice_control::test_support::{fake_factory, temp_dir};
 
 const EXE: &str = env!("CARGO_BIN_EXE_voice-control-mcp");
@@ -28,7 +28,6 @@ fn start(state: &Path, home: &Path, factory: SessionFactory) -> Result<Daemon, S
         server_url: None,
         warm: false,
         claude_version: Box::new(|| Some("1.0.0".into())),
-        permissions: Box::new(|| Ok(PermissionRules::default())),
         notify: None,
         exit: Arc::new(|code| panic!("the daemon exited with {code}")),
     })

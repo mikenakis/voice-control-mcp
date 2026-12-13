@@ -20,14 +20,13 @@ struct Setup {
     transcripts: bool,
     warm: bool,
     notify: bool,
-    permissions: Option<Box<dyn Fn() -> Result<PermissionRules> + Send>>,
     home: Option<PathBuf>,
     state: Option<PathBuf>,
 }
 
 impl Default for Setup {
     fn default() -> Self {
-        Setup { transcripts: true, warm: false, notify: false, permissions: None, home: None, state: None }
+        Setup { transcripts: true, warm: false, notify: false, home: None, state: None }
     }
 }
 
@@ -43,7 +42,6 @@ impl Setup {
         o.has_transcript = Some(Box::new(move |_| transcripts));
         o.warm = self.warm;
         o.warm_delay_ms = 0;
-        o.permissions = self.permissions;
         let sent: Arc<Mutex<Vec<Notice>>> = Arc::default();
         if self.notify {
             let sink = sent.clone();
@@ -722,61 +720,6 @@ fn a_warm_session_ignores_events_before_adoption_and_backs_off_after_an_unused_e
     assert_eq!(t.start("cold then").id, "j1");
     assert_eq!(t.s(1).opts.prompt, "cold then");
     t.runner.shutdown();
-}
-
-#[test]
-fn every_job_gets_the_permission_rules_read_fresh_at_each_start() {
-    let rules = Arc::new(Mutex::new(PermissionRules {
-        allow: vec!["Bash(npm test:*)".into()],
-        ask: vec!["Bash(git push:*)".into()],
-        deny: vec!["Bash(rm -rf:*)".into()],
-    }));
-    let source = rules.clone();
-    let mut t = Setup { permissions: Some(Box::new(move || Ok(source.lock().unwrap().clone()))), ..Default::default() }.build();
-    t.start("one");
-    let args = crate::session::claude_args(&t.s(0).opts, false, None);
-    let settings: Value = serde_json::from_str(&args[args.iter().position(|a| a == "--settings").unwrap() + 1]).unwrap();
-    assert_eq!(
-        settings["permissions"],
-        json!({ "allow": ["Bash(npm test:*)"], "ask": ["Bash(git push:*)"], "deny": ["Bash(rm -rf:*)"], "additionalDirectories": [t.home] })
-    );
-    t.stop(0, "ok");
-    rules.lock().unwrap().deny.push("Bash(git merge:*)".into());
-    t.start("two");
-    assert_eq!(t.s(1).opts.permissions.as_ref().unwrap().deny, ["Bash(rm -rf:*)", "Bash(git merge:*)"]);
-}
-
-#[test]
-fn no_job_starts_without_readable_permission_rules() {
-    let dir = temp_dir();
-    let missing = dir.join("missing.json");
-    assert!(err(crate::daemon::load_permissions(&missing, &[])).contains("can't be read"));
-    std::fs::write(dir.join("bad.json"), r#"{"deny":["x"],"ask":"oops","allow":[]}"#).unwrap();
-    assert!(err(crate::daemon::load_permissions(&dir.join("bad.json"), &[])).contains("\"ask\" as a list"));
-    let mut t = Setup {
-        permissions: Some(Box::new(move || crate::daemon::load_permissions(&missing, &[]))),
-        ..Default::default()
-    }
-    .build();
-    assert!(err(t.runner.start("x", None, false)).contains("no job starts"));
-    assert!(t.runner.list().is_empty());
-}
-
-#[test]
-fn the_real_rules_file_is_valid_prohibits_nothing_and_asks_nothing() {
-    let r = crate::daemon::load_permissions(&crate::paths::permissions_file(), &["mcp__github".to_string()]).unwrap();
-    // Alex: nothing outright prohibited
-    assert!(r.deny.is_empty());
-    // [Claude] Nothing asks
-    assert!(r.ask.is_empty());
-    // Alex: fewer questions
-    for rule in ["Read", "Edit", "Bash", "mcp__claude_ai_Claude_Docs"] {
-        assert!(r.allow.iter().any(|a| a == rule), "{rule}");
-    }
-    assert!(r.allow.iter().any(|a| a == "mcp__github"), "the extraAllow of the configuration");
-    for rule in &r.allow {
-        assert!(!r.deny.contains(rule) && !r.ask.contains(rule), "{rule} is in two lists");
-    }
 }
 
 #[test]

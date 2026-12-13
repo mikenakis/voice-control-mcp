@@ -14,7 +14,7 @@
 //! -w / --wait follows the job until its turn ends, asking permission questions here in the terminal.
 //! --json prints raw JSON instead.
 
-use crate::daemon::{DaemonOptions, load_permissions, start_daemon};
+use crate::daemon::{DaemonOptions, start_daemon};
 use crate::identity::identity;
 use crate::ipc::{self, CallError};
 use crate::paths;
@@ -562,8 +562,6 @@ fn start(server: Option<String>, log: crate::log_file::Log, exit: Arc<dyn Fn(i32
     // [Claude] Turn on push notifications when `voice-control-mcp ntfy` has created a topic.
     let notify = crate::notify::read_topic(&state_dir.join("ntfy-topic"))?.map(|t| crate::notify::ntfy_notifier(t, log.clone()));
     let claude = crate::session::find_claude(&home);
-    let extra_allow = me.config.extra_allow.clone();
-    let permissions_file = paths::permissions_file();
     start_daemon(DaemonOptions {
         state_dir,
         socket: socket(),
@@ -574,7 +572,6 @@ fn start(server: Option<String>, log: crate::log_file::Log, exit: Arc<dyn Fn(i32
         server_url,
         warm: std::env::var("VOICE_CONTROL_WARM").as_deref() != Ok("0"),
         claude_version: Box::new(move || crate::version::claude_version(&claude)),
-        permissions: Box::new(move || load_permissions(&permissions_file, &extra_allow)),
         notify,
         exit,
     })

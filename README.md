@@ -14,7 +14,7 @@ Designation: claude-first. Claude commits and pushes changes here without asking
   help` lists the commands and their options.
 - `crates/shared/`: the configuration (`config.rs`, which documents every field) and the protocol (`protocol.rs`), with
   every text that voice Claude sees; `crates/shared/tests/texts.rs` pins those texts.
-- `deploy/`: the systemd unit and `job-permissions.json`, the permission rules of every job.
+- `deploy/`: the systemd unit.
 - `spike/FINDINGS.md`: the results of the first experiments.
 
 Nothing particular to one owner (names, machines, domain) is in the repository: it is in `~/.voice-control-mcp/config.json`
@@ -48,8 +48,7 @@ Windows Git for Windows.
    Each secret is read from the first line of the standard input. Deploy again after every change to `config.json`,
    because the MCP server gets the configuration at deploy time. `--script` and `--domain` deploy a test copy.
 4. In claude.ai, add a custom connector with the URL `https://<domain>/mcp`, and set both of its tools to "always
-   allow". Add its permission rule (`mcp__claude_ai_Voice_Control_MCP` for a connector named "Voice Control MCP") to
-   `extraAllow`.
+   allow".
 5. On each machine: copy `config.json`; log Claude Code in; run `claude` once in `~/jobs` and in each repository that
    jobs will work in, and trust the folder there, because Voice Control MCP never answers that question; add the
    `voice-control-progress` rule (below) to `~/.claude/CLAUDE.md`; set `VOICE_CONTROL_AGENT_TOKEN_COMMAND`; start the
@@ -114,9 +113,7 @@ and builds before each start.
   arriving in the background can cut voice Claude off mid-sentence.
 - **Voice Claude never hears of jobs**, only of machines. Each machine runs one job at a time and keeps only the latest.
 - **No worktrees.** A job works in the real folder, on the current branch; git is the undo.
-- **Permissions.** `job-permissions.json` asks nothing and denies nothing; jobs run in auto mode, whose classifier can
-  still block, or with `--dangerously-skip-permissions` on a machine with `skipPermissions`. Voice Claude confirms
-  each permission question with the user by voice.
+- **Permissions.** Jobs never ask: every job on every machine runs with `--dangerously-skip-permissions`.
 - **One agent token** for all machines: a machine could claim the name of another, which is accepted because all the
   machines have one owner.
 

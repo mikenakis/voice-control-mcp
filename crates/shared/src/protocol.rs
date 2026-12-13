@@ -223,9 +223,9 @@ fn wait_def() -> Value {
 
 /// [Claude] Returns the definitions of the two tools.
 // [Claude] The tools are marked read-only, although send_to_claude_code and answer aren't: the Claude app's voice mode
-// [Claude] asks for approval on every call to a tool that isn't, despite "always allow". The real safeguards are on
-// [Claude] the machines (the job permission rules and the yes or no questions). The app may retry a read-only call, so
-// [Claude] answer is idempotent: it names the question it answers.
+// [Claude] asks for approval on every call to a tool that isn't, despite "always allow". The real safeguard is on the
+// [Claude] machines: jobs work in git repositories, and git undoes what a job did. The app may retry a read-only call,
+// [Claude] so answer is idempotent: it names the question it answers.
 pub fn tools() -> Vec<Value> {
     vec![multitool_def(), wait_def()]
 }

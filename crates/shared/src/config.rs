@@ -22,10 +22,6 @@ pub struct MachineConfig {
     /// [Claude] What voice Claude is told about the machine.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    /// [Claude] Whether the jobs of the machine run Claude Code with --dangerously-skip-permissions, so that nothing
-    /// [Claude] in them waits for a permission question; the deny rules still hold.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub skip_permissions: bool,
 }
 
 /// [Claude] Represents the configuration of an owner.
@@ -50,8 +46,6 @@ pub struct Config {
     /// [Claude] definition changes, so changing this, or `user`, which the instructions also name, resets that
     /// [Claude] permission.
     pub server_subject: String,
-    /// [Claude] Permission rules that every job gets in addition to the allow rules of deploy/job-permissions.json.
-    pub extra_allow: Vec<String>,
     /// [Claude] Whether jobs run with Remote Control, which shows them in the Claude app and on claude.ai/code.
     /// [Claude] The Claude app notifies the phone each time a job with Remote Control ends a turn, so it is off by
     /// [Claude] default.
@@ -80,11 +74,9 @@ impl Default for Config {
                     name: "the main machine".into(),
                     prefix: "j".into(),
                     description: None,
-                    skip_permissions: false,
                 },
             )],
             server_subject: "Claude Code on the machines of the user".into(),
-            extra_allow: vec![],
             remote_control: false,
         }
     }
@@ -169,16 +161,9 @@ impl Config {
                 Some(Value::String(d)) => Some(d.trim().to_string()).filter(|d| !d.is_empty()),
                 Some(_) => return fail(format!("needs \"description\" as a text for the machine \"{key}\".")),
             };
-            let skip_permissions = match value.get("skipPermissions") {
-                None => false,
-                Some(Value::Bool(b)) => *b,
-                Some(_) => {
-                    return fail(format!("needs \"skipPermissions\" as true or false for the machine \"{key}\"."));
-                }
-            };
             machines.push((
                 key.clone(),
-                MachineConfig { name: name.trim().to_string(), prefix: prefix.to_string(), description, skip_permissions },
+                MachineConfig { name: name.trim().to_string(), prefix: prefix.to_string(), description },
             ));
         }
         if machines.is_empty() {
@@ -194,20 +179,13 @@ impl Config {
                 "names \"{default_machine}\" as \"defaultMachine\", which is not one of its machines."
             ));
         }
-        let extra_allow = match raw.get("extraAllow") {
-            None => vec![],
-            Some(Value::Array(rules)) if rules.iter().all(|r| r.as_str().is_some_and(|s| !s.trim().is_empty())) => {
-                rules.iter().map(|r| r.as_str().unwrap().to_string()).collect()
-            }
-            Some(_) => return fail("needs \"extraAllow\" as a list of permission rules.".into()),
-        };
         let remote_control = match raw.get("remoteControl") {
             None => false,
             Some(Value::Bool(b)) => *b,
             Some(_) => return fail("needs \"remoteControl\" as true or false.".into()),
         };
         let server_subject = text_of("serverSubject", &format!("Claude Code on the machines of {user}"))?;
-        Ok(Config { domain, user, default_machine, machines, server_subject, extra_allow, remote_control })
+        Ok(Config { domain, user, default_machine, machines, server_subject, remote_control })
     }
 }
 
@@ -244,23 +222,11 @@ mod tests {
             .unwrap();
         assert_eq!(c.default_machine, "box");
         assert_eq!(c.server_subject, "Claude Code on the machines of Sam");
-        assert!(c.extra_allow.is_empty());
         assert!(!c.remote_control);
         assert_eq!(c.domain, None);
         let d = Config::parse(Some(r#"{"domain": " voice-control-mcp.example.com "}"#), "x").unwrap();
         assert_eq!(d.domain.as_deref(), Some("voice-control-mcp.example.com"));
         assert!(Config::parse(Some(r#"{"remoteControl": true}"#), "x").unwrap().remote_control);
-        assert!(!c.machine("box").unwrap().skip_permissions);
-        let skipping = Config::parse(
-            Some(
-                r#"{"machines": {"a": {"name": "a", "prefix": "a", "skipPermissions": true},
-                    "b": {"name": "b", "prefix": "b", "skipPermissions": false}}}"#,
-            ),
-            "x",
-        )
-        .unwrap();
-        assert!(skipping.machine("a").unwrap().skip_permissions);
-        assert!(!skipping.machine("b").unwrap().skip_permissions);
     }
 
     #[test]
@@ -272,11 +238,9 @@ mod tests {
         refused(r#"{"machines": {"a": {"name": "a", "prefix": "x"}, "b": {"name": "b", "prefix": "x"}}}"#, "same \"prefix\"");
         refused(r#"{"machines": {"a": {"name": "a", "prefix": "ab"}}}"#, "\"prefix\"");
         refused(r#"{"defaultMachine": "b", "machines": {"a": {"name": "a", "prefix": "a"}}}"#, "\"defaultMachine\"");
-        refused(r#"{"extraAllow": [1]}"#, "\"extraAllow\"");
         refused(r#"{"remoteControl": "yes"}"#, "\"remoteControl\"");
         refused(r#"{"domain": "https://voice-control-mcp.example.com/agent"}"#, "\"domain\"");
         refused(r#"{"domain": 1}"#, "\"domain\"");
-        refused(r#"{"machines": {"a": {"name": "a", "prefix": "a", "skipPermissions": "yes"}}}"#, "\"skipPermissions\"");
     }
 
     #[test]

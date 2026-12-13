@@ -17,7 +17,7 @@ use crate::jobs::{JobRunner, RunnerOptions};
 use crate::log_file::Log;
 use crate::notify::Notifier;
 use crate::server_link::{RunTool, ServerLink, ServerLinkOptions};
-use crate::session::{HookCommand, PermissionRules, SessionFactory, shell_quote};
+use crate::session::{HookCommand, SessionFactory, shell_quote};
 use crate::store::Store;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -164,35 +164,6 @@ pub fn permission_hook_command(exe: &Path, socket: &str, job_id: &str, windows: 
     HookCommand::Shell(format!("exec {} permission-hook {} {}", shell_quote(&exe), shell_quote(socket), shell_quote(job_id)))
 }
 
-/// The job permission rules (build step 6). A missing or broken file stops jobs from starting.
-/// [Claude] The allow rules of the file are followed by `extra_allow`, the allow rules of the configuration of the
-/// [Claude] owner.
-pub fn load_permissions(file: &Path, extra_allow: &[String]) -> Result<PermissionRules> {
-    let fail = |why: String| VoiceControlError::with_status(why, 500);
-    let raw: Value = std::fs::read_to_string(file)
-        .map_err(|e| e.to_string())
-        .and_then(|t| serde_json::from_str(&t).map_err(|e| e.to_string()))
-        .map_err(|e| fail(format!("The job permission rules in {} can't be read ({e}), so no job starts until they're fixed.", file.display())))?;
-    let list = |k: &str| -> Result<Vec<String>> {
-        let rules = raw.get(k).and_then(Value::as_array).filter(|a| a.iter().all(|x| x.as_str().is_some_and(|s| !s.trim().is_empty())));
-        match rules {
-            Some(rules) => Ok(rules.iter().map(|r| r.as_str().expect("checked above").to_string()).collect()),
-            None => Err(fail(format!(
-                "The job permission rules in {} need \"{k}\" as a list of rules, so no job starts until that's fixed.",
-                file.display()
-            ))),
-        }
-    };
-    let mut allow = list("allow")?;
-    let (deny, ask) = (list("deny")?, list("ask")?);
-    for rule in extra_allow {
-        if !allow.contains(rule) {
-            allow.push(rule.clone());
-        }
-    }
-    Ok(PermissionRules { allow, ask, deny })
-}
-
 pub struct DaemonOptions {
     pub state_dir: PathBuf,
     pub socket: String,
@@ -204,7 +175,6 @@ pub struct DaemonOptions {
     pub server_url: Option<String>,
     pub warm: bool,
     pub claude_version: Box<dyn Fn() -> Option<String> + Send + Sync>,
-    pub permissions: Box<dyn Fn() -> Result<PermissionRules> + Send>,
     pub notify: Option<Notifier>,
     /// [Claude] Ends the daemon for a restart (systemd starts it again); called by POST /restart once no job is busy.
     pub exit: Arc<dyn Fn(i32) + Send + Sync>,
@@ -258,8 +228,6 @@ pub fn start_daemon(o: DaemonOptions) -> Result<Daemon> {
     let me = identity();
     let mut options = RunnerOptions::new(Store::new(o.state_dir.join("jobs.json"), &me.job_prefix), o.factory, o.home.clone(), &o.state_dir, events_tx);
     options.notify = o.notify.clone();
-    // Safeguards (build step 6): read at each job start, so an edit applies to the next job.
-    options.permissions = Some(o.permissions);
     // A warm session for the next home-folder job (VOICE_CONTROL_WARM=0 turns it off).
     options.warm = o.warm;
     // exec: when Claude Code cancels the hook, the signal reaches the hook itself, not just a shell around it.

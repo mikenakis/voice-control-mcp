@@ -73,8 +73,3 @@ pub fn repo_root() -> PathBuf {
 pub fn bin_dir() -> PathBuf {
     repo_root().join("bin")
 }
-
-/// [Claude] Returns the file of the job permission rules, deploy/job-permissions.json in the repository.
-pub fn permissions_file() -> PathBuf {
-    repo_root().join("deploy").join("job-permissions.json")
-}
