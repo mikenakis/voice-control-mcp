@@ -98,7 +98,7 @@ pub fn run(folders: &Folders, machine: Option<String>, file_log: Log, start_daem
 }
 
 /// [Claude] Removes the icon of `window` from the notification area; Shell_NotifyIconW may be called from any thread.
-pub fn delete_icon(window: HWND) {
+fn delete_icon(window: HWND) {
     let data = NOTIFYICONDATAW {
         cbSize: size_of::<NOTIFYICONDATAW>() as u32,
         hWnd: window,

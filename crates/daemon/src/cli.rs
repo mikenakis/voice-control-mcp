@@ -151,7 +151,6 @@ struct Args {
     wait: bool,
     outside_home: bool,
     server: Option<String>,
-    stop_on_stdin_close: bool,
     json: bool,
     help: bool,
     positionals: Vec<String>,
@@ -174,7 +173,6 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--server" => a.server = Some(value("--server <value>")?),
             "-w" | "--wait" => a.wait = true,
             "--outside-home" => a.outside_home = true,
-            "--stop-on-stdin-close" => a.stop_on_stdin_close = true,
             "--json" => a.json = true,
             "-h" | "--help" => a.help = true,
             "--" => a.positionals.extend(words.by_ref().cloned()),
@@ -515,7 +513,6 @@ fn run_daemon(opt: &Args, rest: &[String]) -> Result<(), String> {
     {
         crate::tray::run_daemon(
             machine,
-            opt.stop_on_stdin_close,
             Box::new(move |log, exit| start(server.clone(), log, exit)),
         )
     }

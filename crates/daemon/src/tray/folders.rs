@@ -3,9 +3,6 @@ use std::path::PathBuf;
 use crate::paths;
 
 pub const EXECUTABLE: &str = "voice-control-mcp.exe";
-/// [Claude] The tray application that ran the daemon before the two became one program, whose copies may be left in
-/// [Claude] the `bin` folder of the state folder.
-pub const LEGACY_TRAY_EXECUTABLE: &str = "voice-control-mcp-tray.exe";
 
 /// [Claude] The folders that the program works with on Windows: the clone of the voice-control-mcp repository, which it
 /// [Claude] updates and builds, and the state folder of Voice Control MCP.
@@ -37,10 +34,6 @@ impl Folders {
 
     pub fn copy(&self) -> PathBuf {
         self.bin().join(EXECUTABLE)
-    }
-
-    pub fn copy_of_legacy_tray(&self) -> PathBuf {
-        self.bin().join(LEGACY_TRAY_EXECUTABLE)
     }
 
     /// [Claude] Returns the name to which a running copy of `executable` is renamed to make room for a new one.

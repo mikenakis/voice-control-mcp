@@ -8,7 +8,6 @@ mod folders;
 mod host;
 mod icons;
 mod instance_lock;
-mod legacy;
 mod window;
 
 use std::ffi::OsStr;
@@ -29,7 +28,7 @@ use windows_sys::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, 
 use windows_sys::Win32::UI::WindowsAndMessaging::{MB_OK, MessageBoxW};
 
 use crate::daemon::AGENT_TOKEN_COMMAND_VARIABLE;
-use folders::{EXECUTABLE, Folders, LEGACY_TRAY_EXECUTABLE};
+use folders::{EXECUTABLE, Folders};
 pub use host::StartDaemon;
 use instance_lock::InstanceLock;
 
@@ -39,7 +38,7 @@ const PREDECESSOR_VARIABLE: &str = "VOICE_CONTROL_PREDECESSOR_PID";
 
 /// [Claude] Runs the daemon until it is stopped; returns only when it can't run.
 /// [Claude] `start_daemon` starts the daemon itself, once the code is up to date.
-pub fn run_daemon(machine: Option<String>, from_legacy_tray: bool, start_daemon: StartDaemon) -> Result<(), String> {
+pub fn run_daemon(machine: Option<String>, start_daemon: StartDaemon) -> Result<(), String> {
     let predecessor = env::var(PREDECESSOR_VARIABLE).ok().and_then(|pid| pid.parse::<u32>().ok());
     // [Claude] Read the agent token command from the user environment, rather than take it from the environment of this
     // [Claude] process, because a program that starts itself again passes its own environment on, which was fixed when
@@ -55,9 +54,6 @@ pub fn run_daemon(machine: Option<String>, from_legacy_tray: bool, start_daemon:
     fs::create_dir_all(folders.bin())
         .map_err(|error| format!("The folder {} can't be created: {error}", folders.bin().display()))?;
     let log = crate::log_file::console_and_file(&folders.log_file());
-    if from_legacy_tray {
-        return legacy::take_over(&folders, &log);
-    }
     if let Some(predecessor) = predecessor {
         wait_for_exit(predecessor);
     }
@@ -82,15 +78,9 @@ pub fn run_daemon(machine: Option<String>, from_legacy_tray: bool, start_daemon:
         Ok(None) => return Err(report_error("The Voice Control MCP daemon is already running.")),
         Err(error) => return Err(report_error(&format!("The Voice Control MCP daemon can't create its mutex: {error}"))),
     };
-    // [Claude] Delete the copy that the previous instance renamed when it replaced itself, and the copies of the old
-    // [Claude] tray application; a copy that is still running is deleted by the next start.
-    for leftover in [
-        folders.old_copy_of(EXECUTABLE),
-        folders.copy_of_legacy_tray(),
-        folders.old_copy_of(LEGACY_TRAY_EXECUTABLE),
-    ] {
-        let _ = fs::remove_file(leftover);
-    }
+    // [Claude] Delete the copy that the previous instance renamed when it replaced itself; a copy that is still running
+    // [Claude] is deleted by the next start.
+    let _ = fs::remove_file(folders.old_copy_of(EXECUTABLE));
 
     // [Claude] Abort on a panic in any thread, rather than let the thread end and the daemon go on without it, because
     // [Claude] Windows counts an abort as a crash, and then starts the program again (see `register_restart` in
