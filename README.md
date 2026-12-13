@@ -65,8 +65,10 @@ are about to do, in the present tense.
 
 ### The daemon on Linux
 
-A systemd user service. On a machine other than the default one, name the machine in a drop-in
-(`~/.config/systemd/user/voice-control-mcp.service.d/local.conf`, `Environment=VOICE_CONTROL_MACHINE=<machine>`).
+A systemd user service. A drop-in (`~/.config/systemd/user/voice-control-mcp.service.d/local.conf`) holds what differs
+between machines: the command that prints the agent token from your own password manager entry
+(`Environment="VOICE_CONTROL_AGENT_TOKEN_COMMAND=<command>"`), and, on a machine other than the default one, the name
+of the machine (`Environment=VOICE_CONTROL_MACHINE=<machine>`).
 
 ```sh
 systemctl --user link ~/projects/voice-control-mcp/deploy/voice-control-mcp.service
