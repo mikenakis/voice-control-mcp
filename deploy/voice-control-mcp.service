@@ -1,8 +1,12 @@
 # Voice Control MCP daemon as a systemd user service (build step 7).
-# Install: systemctl --user link ~/projects/voice-control-mcp/deploy/voice-control-mcp.service
+# Install: systemctl --user link <clone>/deploy/voice-control-mcp.service
 #          systemctl --user enable --now voice-control-mcp
 #          loginctl enable-linger   (so it starts at boot, without logging in)
 # Logs:    journalctl --user -u voice-control-mcp -f
+# [Claude] The folder /path/to/clone (the clone of this repository) and the token command below are placeholders,
+# [Claude] because they differ between machines.
+# [Claude] The drop-in ~/.config/systemd/user/voice-control-mcp.service.d/local.conf of each machine replaces them
+# [Claude] (see the README), so that this file stays the same everywhere.
 
 [Unit]
 Description=Voice Control MCP daemon (voice Claude -> Claude Code on this machine)
@@ -11,16 +15,14 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-WorkingDirectory=%h/projects/voice-control-mcp
-# [Claude] Jobs inherit this PATH, and the service reads no shell profile, so the cargo of rustup is listed here for the
-# [Claude] jobs that build Rust code.
-Environment=PATH=%h/.local/bin:%h/.cargo/bin:/usr/local/bin:/usr/bin:/bin
-# [Claude] The agent token lives in the password manager, and reaches Orion through a shared database, from which
-# [Claude] the token command (in ~/.local/bin) reads it each time the daemon starts.
-# [Claude] The title of the entry below is an example; the drop-in local.conf (see the README) sets the real one.
-Environment="VOICE_CONTROL_AGENT_TOKEN_COMMAND=cat ~/.voice-control-mcp/agent-token"
+WorkingDirectory=/path/to/clone
+# [Claude] Jobs inherit this PATH, and the service reads no shell profile, so a machine whose jobs need more on their
+# [Claude] PATH (such as the cargo of rustup) sets a PATH of its own in the drop-in.
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+# [Claude] The daemon runs this command each time it starts and takes the agent token from what the command prints.
+Environment="VOICE_CONTROL_AGENT_TOKEN_COMMAND=<command that prints the agent token>"
 # [Claude] The program is built by cargo build --release, which voice-control-mcp restart runs first.
-ExecStart=%h/projects/voice-control-mcp/target/release/voice-control-mcp daemon
+ExecStart=/path/to/clone/target/release/voice-control-mcp daemon
 # The daemon closes job sessions on SIGTERM (/exit, then SIGTERM after 5 s).
 KillSignal=SIGTERM
 TimeoutStopSec=20

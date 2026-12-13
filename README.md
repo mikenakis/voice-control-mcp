@@ -65,13 +65,24 @@ are about to do, in the present tense.
 
 ### The daemon on Linux
 
-A systemd user service. A drop-in (`~/.config/systemd/user/voice-control-mcp.service.d/local.conf`) holds what differs
-between machines: the command that prints the agent token from your own password manager entry
-(`Environment="VOICE_CONTROL_AGENT_TOKEN_COMMAND=<command>"`), and, on a machine other than the default one, the name
-of the machine (`Environment=VOICE_CONTROL_MACHINE=<machine>`).
+A systemd user service. The service file `deploy/voice-control-mcp.service` holds placeholders for what differs
+between machines, and a drop-in (`~/.config/systemd/user/voice-control-mcp.service.d/local.conf`) replaces them:
+
+```ini
+[Service]
+WorkingDirectory=<clone>
+Environment="VOICE_CONTROL_AGENT_TOKEN_COMMAND=<command that prints the agent token from your password manager>"
+ExecStart=
+ExecStart=<clone>/target/release/voice-control-mcp daemon
+```
+
+`<clone>` is the absolute path of the clone of this repository. The empty `ExecStart=` clears the placeholder command
+before the real one is set. Add `Environment=PATH=...` when jobs need more than `~/.local/bin` and the system folders
+on their PATH (such as `~/.cargo/bin`, for jobs that build Rust code), and, on a machine other than the default one,
+`Environment=VOICE_CONTROL_MACHINE=<machine>`.
 
 ```sh
-systemctl --user link ~/projects/voice-control-mcp/deploy/voice-control-mcp.service
+systemctl --user link <clone>/deploy/voice-control-mcp.service
 systemctl --user enable --now voice-control-mcp
 loginctl enable-linger
 ```
