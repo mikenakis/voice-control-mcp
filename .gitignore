@@ -1,6 +1,3 @@
-spike/out/
-spike/long/
-spike/sandbox/
 .claude/settings.local.json
 
 # [Claude] What cargo builds.

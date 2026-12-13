@@ -15,7 +15,6 @@ Designation: claude-first. Claude commits and pushes changes here without asking
 - `crates/shared/`: the configuration (`config.rs`, which documents every field) and the protocol (`protocol.rs`), with
   every text that voice Claude sees; `crates/shared/tests/texts.rs` pins those texts.
 - `deploy/`: the systemd unit.
-- `spike/FINDINGS.md`: the results of the first experiments.
 
 Nothing particular to one owner (names, machines, domain) is in the repository: it is in `~/.voice-control-mcp/config.json`
 on every machine (sample: `crates/shared/sample-config.json`). Secrets are in no file: the daemon gets the agent token
