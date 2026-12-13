@@ -76,6 +76,24 @@ async function fingerprint(text) {
   return "sha256:" + [...new Uint8Array(digest).slice(0, 8)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+// [Claude] The parameters of an action carry what the user says to Claude Code (prompts, answers, file contents), so
+// [Claude] the arguments of a tool call are reduced to the name of the action and the names of its parameters.
+// [Claude] The parameters come either as an object or as a string of JSON.
+function withoutContent(message) {
+  const args = message?.params?.arguments;
+  if (args === null || typeof args !== "object") return message;
+  let parameters = args.parameters;
+  if (typeof parameters === "string") {
+    try {
+      parameters = JSON.parse(parameters);
+    } catch {
+      parameters = undefined;
+    }
+  }
+  const names = parameters !== null && typeof parameters === "object" ? Object.keys(parameters) : [];
+  return { ...message, params: { ...message.params, arguments: { action: args.action, parameterNames: names } } };
+}
+
 async function logRequest(request) {
   const url = new URL(request.url);
   const headers = {};
@@ -86,7 +104,16 @@ async function logRequest(request) {
   // [Claude] The body of the token endpoint carries authorization codes and refresh tokens, so it is left out.
   if (url.pathname === "/token") body = "[omitted: token endpoint]";
   else if (request.body === null) body = null;
-  else body = await request.clone().text();
+  else {
+    const text = await request.clone().text();
+    // [Claude] Log a body that is not JSON only by its length, because nothing tells what it carries.
+    try {
+      const json = JSON.parse(text);
+      body = Array.isArray(json) ? json.map(withoutContent) : withoutContent(json);
+    } catch {
+      body = `[omitted: ${text.length} characters, not JSON]`;
+    }
+  }
   console.log(JSON.stringify({ request: { method: request.method, url: request.url, headers, body } }));
 }
 
