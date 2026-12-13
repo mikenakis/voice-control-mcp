@@ -123,3 +123,8 @@ and builds before each start.
 Voice Control MCP builds on [Voice Bridge for Claude Code](https://github.com/GoldenGuts/voice-bridge-claude-code-oss)
 by GoldenGuts (MIT License): its relay through Cloudflare and parts of its code. `THIRD-PARTY-NOTICES.md` lists what was
 taken, where it went, and the license.
+
+## License
+
+Voice Control MCP is licensed under the Apache License 2.0 (`LICENSE`). The code taken from Voice Bridge for Claude
+Code keeps its MIT License, as `THIRD-PARTY-NOTICES.md` says.
