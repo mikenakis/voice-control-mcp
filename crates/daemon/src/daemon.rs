@@ -134,7 +134,7 @@ pub fn start_daemon(o: DaemonOptions) -> Result<Daemon> {
     let me = identity();
     let mut options = RunnerOptions::new(Store::new(o.state_dir.join("jobs.json"), &me.job_prefix), o.factory, o.home.clone(), &o.state_dir, events_tx);
     options.notify = o.notify.clone();
-    // A warm session for the next home-folder job (VOICE_CONTROL_WARM=0 turns it off).
+    // [Claude] Keep a warm session for the next job, in the folder of the latest job (VOICE_CONTROL_WARM=0 turns it off).
     options.warm = o.warm;
     // exec: when Claude Code cancels the hook, the signal reaches the hook itself, not just a shell around it.
     let (exe, socket) = (o.exe.clone(), o.socket.clone());

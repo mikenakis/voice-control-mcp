@@ -62,8 +62,9 @@ pub struct RunnerOptions {
     /// Whether Claude Code saved a transcript for a session id (only then can it be resumed).
     pub has_transcript: Option<TranscriptCheck>,
     /// Keep a warm session: while no job is busy, one Claude Code session is started in advance for the
-    /// next home-folder job (the voice default), so that job skips Claude Code's start-up (about 5 s on
-    /// a slow machine). Started only when idle, after warm_delay_ms, so it never competes with a running job.
+    /// [Claude] next job, in the folder of the latest job (the home folder before the first job), because the next job
+    /// [Claude] most often works where the latest one did.
+    /// [Claude] A job in that folder skips the start-up of Claude Code (about 5 s on a slow machine). Started only when idle, after warm_delay_ms, so it never competes with a running job.
     pub warm: bool,
     pub warm_delay_ms: u64,
     /// [Claude] Sends a push notification to the user: a job finished, failed, needs the user, or looks stuck.
@@ -627,7 +628,7 @@ impl JobRunner {
         // [Claude] The next daemon runs the held job.
         let warm = if self.restart_pending { None } else { self.take_warm(&folder, &id) };
         if let Some(warm) = warm {
-            // The warm session was started for exactly this: the next id, in the home folder.
+            // [Claude] The warm session was started for exactly this: the next id, in this folder.
             let now = now_ms();
             let mut job = warm.job;
             apply_workplace(&mut job, &place);
@@ -866,7 +867,7 @@ impl JobRunner {
         }
     }
 
-    /// Whether a warm session is ready for the next home-folder job (for status and tests).
+    /// [Claude] Returns the id of the next job if a warm session is ready for it (for status and tests).
     pub fn warm_for(&self) -> Option<String> {
         self.warm.as_ref().filter(|w| w.handle.alive()).map(|w| w.job.id.clone())
     }
@@ -881,10 +882,19 @@ impl JobRunner {
 
     fn take_warm(&mut self, folder: &Path, id: &str) -> Option<Warm> {
         let w = self.warm.as_ref()?;
-        if !w.handle.alive() || w.job.id != id || folder != self.home_real() {
+        if !w.handle.alive() || w.job.id != id || folder != Path::new(&w.job.folder) {
             return None;
         }
         self.warm.take()
+    }
+
+    /// [Claude] Returns the folder of the warm session: the folder of the latest job, or the home folder when there is no
+    /// [Claude] job yet or the folder of the latest job is gone.
+    fn warm_folder(&self) -> PathBuf {
+        self.current()
+            .and_then(|job| real_path(Path::new(&job.folder)).ok())
+            .filter(|folder| folder.is_dir())
+            .unwrap_or_else(|| self.home_real())
     }
 
     /// Start (or refresh) the warm session after a quiet moment, if warm sessions are on and nothing is busy.
@@ -905,9 +915,9 @@ impl JobRunner {
         if let Some(old) = self.warm.take() {
             old.handle.close();
         }
-        let home = self.home_real();
-        let place = prepare_workplace(&home, &self.o.home, &self.jobs_dir());
-        let mut job = Job::new(id.clone(), String::new(), path_text(&home), String::new(), uuid::Uuid::new_v4().to_string(), Status::Done, now_ms());
+        let folder = self.warm_folder();
+        let place = prepare_workplace(&folder, &self.o.home, &self.jobs_dir());
+        let mut job = Job::new(id.clone(), String::new(), path_text(&folder), String::new(), uuid::Uuid::new_v4().to_string(), Status::Done, now_ms());
         apply_workplace(&mut job, &place);
         let (serial, handle) = self.launch(&job, "", false, &format!("{id}: ready for the next job"));
         self.warm = Some(Warm { job, serial, handle });

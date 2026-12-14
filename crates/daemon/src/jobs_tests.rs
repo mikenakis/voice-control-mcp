@@ -657,7 +657,7 @@ fn summarize_names_the_full_target() {
 }
 
 #[test]
-fn a_warm_session_is_prepared_when_idle_adopted_by_the_next_home_folder_job_then_prepared_again() {
+fn a_warm_session_is_prepared_when_idle_in_the_folder_of_the_latest_job_and_adopted_by_the_next_job_there() {
     let mut t = Setup { warm: true, ..Default::default() }.build();
     t.tick();
     assert_eq!(t.runner.warm_for().as_deref(), Some("j1"));
@@ -703,6 +703,45 @@ fn a_warm_session_is_prepared_when_idle_adopted_by_the_next_home_folder_job_then
     assert_eq!(t.runner.warm_for().as_deref(), Some("j3"));
     // [Claude] The stale warm session for j2 was closed.
     assert!(t.s(1).closed());
+    // [Claude] The new warm session is in the repository of the latest job.
+    let real_repo = real_path(&repo).unwrap();
+    assert_eq!(t.count(), 4);
+    assert_eq!(t.s(3).opts.cwd, real_repo);
+    assert_eq!(t.s(3).opts.add_dir, None);
+
+    // [Claude] Adopt the warm session by the next job in that repository.
+    let job = t.runner.start("and test it", Some(&repo.to_string_lossy()), false).unwrap();
+    t.pump();
+    assert_eq!(job.id, "j3");
+    assert_eq!(t.count(), 4);
+    assert_eq!(t.s(3).typed(), ["and test it"]);
+    assert_eq!(t.job("j3").folder, real_repo.to_string_lossy());
+    t.stop(3, "Tested.");
+
+    // [Claude] Start a job in the home folder cold, because the warm session for j4 is in the repository.
+    t.tick();
+    assert_eq!(t.runner.warm_for().as_deref(), Some("j4"));
+    assert_eq!(t.count(), 5);
+    let home_job = t.start("which folders are in my home folder?");
+    assert_eq!(home_job.id, "j4");
+    assert_eq!(t.count(), 6);
+    assert_eq!(t.s(5).opts.prompt, "which folders are in my home folder?");
+    t.runner.shutdown();
+}
+
+#[test]
+fn a_warm_session_starts_in_the_home_folder_when_the_folder_of_the_latest_job_is_gone() {
+    let mut t = Setup { warm: true, ..Default::default() }.build();
+    let gone = t.home.join("projects/gone");
+    std::fs::create_dir_all(&gone).unwrap();
+    t.runner.start("look around", Some(&gone.to_string_lossy()), false).unwrap();
+    t.pump();
+    t.stop(0, "Done.");
+    std::fs::remove_dir_all(&gone).unwrap();
+    t.tick();
+    assert_eq!(t.runner.warm_for().as_deref(), Some("j2"));
+    assert_eq!(t.s(1).opts.cwd, t.home.join("jobs"));
+    assert_eq!(t.s(1).opts.add_dir, Some(t.home.clone()));
     t.runner.shutdown();
 }
 

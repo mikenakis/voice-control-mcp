@@ -50,7 +50,7 @@ Environment:
                     machine). It decides the letter of the job names.
   VOICE_CONTROL_CONFIG_FILE  The configuration file (default: config.json in the state folder).
   VOICE_CONTROL_STATE_DIR  The state folder (default: ~/.voice-control-mcp).
-  VOICE_CONTROL_WARM=0     Turns off the warm session kept ready for the next job in the home folder.
+  VOICE_CONTROL_WARM=0     Turns off the warm session kept ready for the next job in the folder of the latest job.
   VOICE_CONTROL_AGENT_TOKEN  The agent token, with which the daemon signs in to the MCP server (its secret
                     AGENT_TOKEN), else the line of that name in settings.env in the state folder, readable by its
                     owner only (template: deploy/settings.example.env). Needed when there is an MCP server.",
