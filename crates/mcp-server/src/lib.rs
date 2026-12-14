@@ -20,6 +20,8 @@ pub mod routing;
 #[cfg(target_arch = "wasm32")]
 mod interop;
 #[cfg(target_arch = "wasm32")]
+mod landing_page;
+#[cfg(target_arch = "wasm32")]
 mod relay_object;
 #[cfg(target_arch = "wasm32")]
 mod worker;

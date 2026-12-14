@@ -9,6 +9,7 @@ use crate::auth::{
     is_allowed, message_page, redirect_host_allowed, refused_page,
 };
 use crate::interop::{self, call, from_js, get, get_string, object, response, to_js};
+use crate::landing_page::{LANDING_PAGE, LOGO};
 use crate::mcp::{HttpReply, handle_mcp_http, same_secret};
 use crate::relay::{HARD_TIMEOUT_MS, late, relay_restarting};
 use crate::routing::agent_of;
@@ -208,6 +209,13 @@ async fn site_routes(req: &Request, env: &JsValue) -> Result<Response, JsValue> 
                 return interop::text("expected websocket", 426);
             }
             relay_fetch(&relay_of(env)?, req).await
+        }
+        ("/", "GET") => html(LANDING_PAGE, 200, None),
+        ("/favicon.svg", "GET") => {
+            let headers = Headers::new()?;
+            headers.set("Content-Type", "image/svg+xml")?;
+            headers.set("Cache-Control", "public, max-age=86400")?;
+            response(Some(LOGO), 200, &headers)
         }
         ("/authorize", "GET") => authorize(req, env).await,
         ("/authorize", "POST") => consent(req, env).await,
