@@ -173,8 +173,8 @@ fn serve_one(conn: Stream, handler: &Handler) -> io::Result<()> {
             match body {
                 Err(_) => Reply::new(400, serde_json::json!({ "error": "The request is not JSON." })),
                 Ok(body) => {
-                    // [Claude] Watch the connection while the request is handled, because the permission hook hangs up
-                    // [Claude] when Claude Code cancels it, which means that the question was answered elsewhere.
+                    // [Claude] Watch the connection while the request is handled, so that the handler can tell a caller
+                    // [Claude] that hung up before the reply.
                     let gone = Arc::new(AtomicBool::new(false));
                     let watcher = gone.clone();
                     std::thread::spawn(move || {

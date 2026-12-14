@@ -5,13 +5,14 @@
 //! - Hooks report progress: UserPromptSubmit (a turn starts, also when typed on the phone) and Stop
 //!   (a turn ends; carries last_assistant_message). They append JSON lines to an events file we tail.
 //! - [Claude] PreToolUse is logged the same way for every tool, so that the job runner can tell what the job is doing.
-//! - A PermissionRequest hook asks the daemon. The normal dialog stays open meanwhile (phone, terminal);
-//!   if it is answered there first, Claude Code cancels the hook.
+//! - [Claude] The PermissionRequest hook answers yes to every permission question by itself and tells the daemon, which
+//!   [Claude] records the question as a progress note.
 //! - [Claude] Typed messages wait for the SessionStart hook and are confirmed by UserPromptSubmit (typist.rs).
 //! - [Claude] A session whose SessionStart hook doesn't fire within START_TIMEOUT_MS is reported (NoStart), because
 //!   [Claude] it is waiting on a question in its terminal; the terminal output of each job goes to its screen file.
 //! - [Claude] Every job on every machine runs with --dangerously-skip-permissions, so that no job waits for a permission
-//!   [Claude] question; the PermissionRequest hook sees only questions that Claude Code raises even so.
+//!   [Claude] question; the PermissionRequest hook sees only questions that Claude Code raises even so, and answers them
+//!   [Claude] yes.
 //! - [Claude] The pseudo-terminal comes from portable-pty: a Unix pseudo-terminal on Linux, ConPTY on Windows, where the
 //!   [Claude] hooks run as programs with arguments (exec form), without a shell.
 
@@ -26,7 +27,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 use voice_control_shared::js;
 
-/// [Claude] A PermissionRequest hook waits for the user; this is only an upper bound (24 h).
+/// [Claude] An upper bound (24 h) for the PermissionRequest hook, which answers at once.
 pub const PERMISSION_HOOK_TIMEOUT_S: u64 = 86400;
 /// [Claude] How long Claude Code may take to reach the SessionStart hook.
 /// [Claude] It takes about 5 s on a slow machine; a session that takes longer is almost always waiting on a question in

@@ -6,7 +6,7 @@
 //!   GET  /jobs                      list           POST /jobs {message, folder?, outsideHome?}  start
 //!   GET  /jobs/:id                  one job        POST /jobs/:id/messages {message}            continue
 //!   POST /answer {decision, job?}   yes or no      POST /jobs/:id/stop                          interrupt
-//!   POST /permission/:id            a job's PermissionRequest hook; the response waits for the answer
+//!   POST /permission/:id            [Claude] a permission question that the PermissionRequest hook of a job answered yes
 //!   POST /jobs/:id/progress {note}  [Claude] a progress note from a running job (voice-control-progress)
 //!   POST /restart                   [Claude] restart once no job is busy
 
@@ -22,7 +22,7 @@ use crate::store::Store;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{RecvTimeoutError, channel};
+use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use voice_control_shared::protocol::{RESTART_CLOSE_CODE, decode_uri_component, tool_wait_seconds};
@@ -228,7 +228,7 @@ fn handler(runner: Arc<Mutex<JobRunner>>, log: Log, exit: Arc<dyn Fn(i32) + Send
         let arrived = if req.method == "POST" { format!(": {}", req.body) } else { String::new() };
         log(&format!("{call} arrived{arrived}"));
         let t0 = Instant::now();
-        let reply = route(&runner, &log, &exit, req, caller).unwrap_or_else(error_reply);
+        let reply = route(&runner, &log, &exit, req).unwrap_or_else(error_reply);
         let took = format!("in {} ms", t0.elapsed().as_millis());
         if caller.gone() {
             log(&format!("{call} closed by the caller {took}, without a reply"));
@@ -239,7 +239,7 @@ fn handler(runner: Arc<Mutex<JobRunner>>, log: Log, exit: Arc<dyn Fn(i32) + Send
     })
 }
 
-fn route(runner: &Arc<Mutex<JobRunner>>, log: &Log, exit: &Arc<dyn Fn(i32) + Send + Sync>, req: Request, caller: &Caller) -> Result<Reply> {
+fn route(runner: &Arc<Mutex<JobRunner>>, log: &Log, exit: &Arc<dyn Fn(i32) + Send + Sync>, req: Request) -> Result<Reply> {
     let path = req.path.split('?').next().unwrap_or("").to_string();
     let parts: Vec<String> = path.split('/').filter(|p| !p.is_empty()).map(|p| decode_uri_component(p).unwrap_or_else(|| p.to_string())).collect();
     let part = |i: usize| parts.get(i).map(String::as_str);
@@ -308,26 +308,10 @@ fn route(runner: &Arc<Mutex<JobRunner>>, log: &Log, exit: &Arc<dyn Fn(i32) + Sen
         }
         (Some("permission"), None, 2) => {
             let id = &parts[1];
-            let wait = {
-                let mut r = runner.lock().unwrap();
-                let wait = r.request_permission(id, &req.body)?;
-                let summary = r.get(id)?.permission.map(|p| p.summary).unwrap_or_default();
-                log(&format!("{id} asks: {summary}"));
-                wait
-            };
-            // The hook is cancelled when the dialog is answered elsewhere: the connection closes first.
-            loop {
-                match wait.decision.recv_timeout(Duration::from_millis(200)) {
-                    Ok(decision) => return Ok(Reply::new(200, serde_json::to_value(decision).expect("a decision serializes"))),
-                    Err(RecvTimeoutError::Timeout) if caller.gone() => {
-                        runner.lock().unwrap().cancel_permission(id, wait.token);
-                        log(&format!("{id} question answered elsewhere"));
-                        return Ok(Reply::new(200, json!({})));
-                    }
-                    Err(RecvTimeoutError::Timeout) => {}
-                    Err(RecvTimeoutError::Disconnected) => return Err(VoiceControlError::with_status("The question was dropped.", 500)),
-                }
-            }
+            let job = runner.lock().unwrap().permission_answered_yes(id, &req.body)?;
+            let note = job.notes.as_ref().and_then(|n| n.last()).map(|n| n.note.clone()).unwrap_or_default();
+            log(&format!("{id}: {note}"));
+            Ok(Reply::new(200, json!({})))
         }
         _ => Err(not_found()),
     }

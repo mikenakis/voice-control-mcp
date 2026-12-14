@@ -339,9 +339,7 @@ fn run(raw: Vec<String>) -> Result<(), String> {
             let (socket, job) = (raw.get(1).cloned().unwrap_or_default(), raw.get(2).cloned().unwrap_or_default());
             let mut input = String::new();
             let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut input);
-            if let Some(out) = crate::hooks::permission_hook(&socket, &job, if input.is_empty() { "{}" } else { &input }) {
-                println!("{out}");
-            }
+            println!("{}", crate::hooks::permission_hook(&socket, &job, if input.is_empty() { "{}" } else { &input }));
             return Ok(());
         }
         Some("append-event") => {

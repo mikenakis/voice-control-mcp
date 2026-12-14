@@ -6,8 +6,10 @@ MCP server on Cloudflare.
 > [!WARNING]
 > **Every job skips all permission checks.** Every job on every machine runs Claude Code with
 > `--dangerously-skip-permissions`, so it reads, changes, deletes and runs anything your user account can, without
-> asking. Nothing turns this off: there is no setting or option for it. Run Voice Control MCP only on machines and
-> accounts where you accept that.
+> asking. Claude Code still raises a permission question for some actions even so (such as `rm -rf`): the
+> PermissionRequest hook of the job answers yes to every one of them by itself, never passes one on to you, and only
+> tells you, as a progress step, what it allowed. Nothing turns this off: there is no setting or option for it. Run
+> Voice Control MCP only on machines and accounts where you accept that.
 
 Designation: claude-first. The owner, @MikeNakis, allows Claude Code to commit and push changes to this repository without asking.
 

@@ -100,7 +100,8 @@ pub struct Job {
     /// [Claude] How many times it has asked the user (a yes or no, or a question): numbers each question.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asks: Option<u64>,
-    /// [Claude] The voice-control-progress notes of the current turn, oldest first (the last NOTES_KEPT).
+    /// [Claude] The progress notes of the current turn, oldest first (the last NOTES_KEPT): the voice-control-progress notes
+    /// [Claude] and the permission questions that the PermissionRequest hook answered yes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notes: Option<Vec<ProgressStep>>,
     /// [Claude] The latest step derived from a tool call in the current turn.

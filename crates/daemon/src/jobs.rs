@@ -784,8 +784,31 @@ impl JobRunner {
         self.get(&job.id)
     }
 
-    /// [Claude] Called for the PermissionRequest hook of a job; the decision arrives when the user answers through
+    /// [Claude] Records, as a progress note of a job, a permission question that the PermissionRequest hook of the job
+    /// [Claude] answered yes by itself, so that the user hears of it.
+    pub fn permission_answered_yes(&mut self, job_id: &str, hook: &Value) -> Result<Job> {
+        let job = self.get(job_id)?;
+        let tool = hook.get("tool_name").and_then(Value::as_str).unwrap_or("a tool");
+        let summary = summarize(tool, hook.get("tool_input"));
+        let note = format!("A permission prompt popped up asking for permission to {summary}, and it was automatically answered yes.");
+        let now = now_ms();
+        let n = job.last_step.unwrap_or(0) + 1;
+        let step = ProgressStep { n, note, at: now, auto: false };
+        self.update(job_id, |j| {
+            let notes = j.notes.get_or_insert_with(Vec::new);
+            notes.push(step);
+            let excess = notes.len().saturating_sub(NOTES_KEPT);
+            notes.drain(..excess);
+            j.last_step = Some(n);
+            j.activity_at = Some(now);
+        });
+        self.get(job_id)
+    }
+
+    /// [Claude] Asks the user a permission question for a job; the decision arrives when the user answers through
     /// [Claude] Voice Control MCP.
+    /// [Claude] The PermissionRequest hook of a job answers yes by itself (see permission_answered_yes), so only the
+    /// [Claude] tests ask.
     pub fn request_permission(&mut self, job_id: &str, hook: &Value) -> Result<PermissionWait> {
         let job = self.get(job_id)?;
         let tool = hook.get("tool_name").and_then(Value::as_str).unwrap_or("a tool").to_string();

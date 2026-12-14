@@ -7,7 +7,6 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
-use std::time::Duration;
 use voice_control::daemon::{Daemon, DaemonOptions, start_daemon};
 use voice_control::identity::{Identity, install};
 use voice_control::ipc::{self, CallError};
@@ -62,16 +61,6 @@ fn run_hook(command: &HookCommand, input: Value) -> Child {
     child
 }
 
-fn wait_for(mut pred: impl FnMut() -> bool) {
-    for _ in 0..100 {
-        if pred() {
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    panic!("timed out");
-}
-
 fn status_of(socket: &str, id: &str) -> String {
     call(socket, "GET", &format!("/jobs/{id}"), None).1["status"].as_str().unwrap_or("").to_string()
 }
@@ -100,38 +89,26 @@ fn the_daemon_end_to_end() {
     let (second, _) = fake_factory();
     assert!(start(&state, &home, second).err().unwrap().contains("already running"));
 
-    // [Claude] Start, permission answered through Voice Control MCP, finish, continue.
+    // [Claude] Start, permission answered yes by the hook and recorded as a progress note, finish, continue.
     let (_, job) = call(&socket, "POST", "/jobs", Some(json!({ "message": "make notes.txt" })));
     let id = job["id"].as_str().unwrap().to_string();
     let s = last();
     let file = format!("{}/notes.txt", home.display());
     let input = json!({ "hook_event_name": "PermissionRequest", "tool_name": "Write", "tool_input": { "file_path": file } });
     let hook = run_hook(&session(s).opts.permission_hook, input);
-    wait_for(|| status_of(&socket, &id) == "permission");
-    let (_, job) = call(&socket, "GET", &format!("/jobs/{id}"), None);
-    assert_eq!(job["permission"]["summary"], format!("create or overwrite {file}"));
-    assert_eq!(call(&socket, "POST", "/answer", Some(json!({ "decision": "yes" }))).0, 200);
     let out: Value = serde_json::from_slice(&hook.wait_with_output().unwrap().stdout).unwrap();
     assert_eq!(out, json!({ "hookSpecificOutput": { "hookEventName": "PermissionRequest", "decision": { "behavior": "allow" } } }));
+    assert_eq!(status_of(&socket, &id), "working");
+    let (_, job) = call(&socket, "GET", &format!("/jobs/{id}"), None);
+    assert_eq!(
+        job["notes"][0]["note"],
+        format!("A permission prompt popped up asking for permission to create or overwrite {file}, and it was automatically answered yes.")
+    );
     stop(s, "Made it.");
     assert_eq!(status_of(&socket, &id), "done");
     assert_eq!(call(&socket, "POST", &format!("/jobs/{id}/messages"), Some(json!({ "message": "thanks" }))).0, 200);
     assert_eq!(session(s).typed(), ["thanks"]);
     stop(s, "You are welcome.");
-
-    // [Claude] Permission answered elsewhere: the killed hook drops the question.
-    let (_, job) = call(&socket, "POST", "/jobs", Some(json!({ "message": "delete build" })));
-    let id = job["id"].as_str().unwrap().to_string();
-    let s = last();
-    let input = json!({ "tool_name": "Bash", "tool_input": { "command": "rm -r build" } });
-    let mut hook = run_hook(&session(s).opts.permission_hook, input);
-    wait_for(|| status_of(&socket, &id) == "permission");
-    // Claude Code cancels the hook when the phone answers.
-    hook.kill().unwrap();
-    let _ = hook.wait();
-    wait_for(|| status_of(&socket, &id) == "working");
-    assert_eq!(call(&socket, "POST", "/answer", Some(json!({ "decision": "no" }))).0, 409);
-    stop(s, "Deleted.");
 
     // [Claude] Errors come back as JSON with a status.
     assert_eq!(call(&socket, "GET", "/jobs/j99", None).0, 404);
@@ -140,7 +117,7 @@ fn the_daemon_end_to_end() {
     assert_eq!(status, 400);
     assert!(body["error"].as_str().unwrap().contains("outside the home folder"), "{body}");
 
-    // [Claude] Make the hook print nothing when the daemon is unreachable, so the dialog decides.
+    // [Claude] Make the hook answer yes when the daemon is unreachable too.
     let elsewhere = voice_control::paths::socket_path(&state.join("nope"));
     let cmd = match session(0).opts.permission_hook {
         HookCommand::Shell(line) => HookCommand::Shell(line.replace(&socket, &elsewhere)),
@@ -149,7 +126,8 @@ fn the_daemon_end_to_end() {
         }
     };
     let out = run_hook(&cmd, json!({ "tool_name": "Write" })).wait_with_output().unwrap();
-    assert_eq!(String::from_utf8_lossy(&out.stdout), "");
+    let out: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(out, json!({ "hookSpecificOutput": { "hookEventName": "PermissionRequest", "decision": { "behavior": "allow" } } }));
 
     daemon.close(false);
 }
