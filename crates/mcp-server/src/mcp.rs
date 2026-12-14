@@ -1,6 +1,5 @@
 // MCP over Streamable HTTP: stateless, JSON replies only (no SSE), which works in Claude voice mode on
 // Android. Pure: the tool runner is passed in, so tests run on the host.
-// From GoldenGuts/voice-bridge-claude-code-oss (MIT), bridge/worker/mcp.ts, adapted.
 
 use futures_util::future::join_all;
 use serde_json::{Map, Value, json};

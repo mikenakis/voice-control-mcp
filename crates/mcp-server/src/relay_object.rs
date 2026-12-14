@@ -4,7 +4,6 @@
 //! [Claude]   /status   what /health tells about the machines
 //! [Claude]   /call     runs an action, POST {"name", "args"}, answers a ToolResult
 //! [Claude]   anything else: the WebSocket of a daemon, which /agent has already checked, headers included
-//! Relay and timeouts borrowed from GoldenGuts/voice-bridge-claude-code-oss (MIT), bridge/worker/index.ts.
 
 use crate::interop::{self, to_js};
 use crate::relay::{

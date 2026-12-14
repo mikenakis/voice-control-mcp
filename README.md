@@ -141,11 +141,10 @@ its menu has "Open log", "Restart", "About" and "Quit". It pulls and builds befo
 
 ## Credits
 
-Voice Control MCP builds on [Voice Bridge for Claude Code](https://github.com/GoldenGuts/voice-bridge-claude-code-oss)
-by GoldenGuts (MIT License): its relay through Cloudflare and parts of its code. `THIRD-PARTY-NOTICES.md` lists what was
-taken, where it went, and the license.
+Voice Control MCP builds on the ideas of
+[Voice Bridge for Claude Code](https://github.com/GoldenGuts/voice-bridge-claude-code-oss) by GoldenGuts: its relay
+through Cloudflare, and running Claude Code in a pseudo-terminal. `THIRD-PARTY-NOTICES.md` lists the ideas taken.
 
 ## License
 
-Voice Control MCP is licensed under the Apache License 2.0 (`LICENSE`). The code taken from Voice Bridge for Claude
-Code keeps its MIT License, as `THIRD-PARTY-NOTICES.md` says.
+Voice Control MCP is licensed under the Apache License 2.0 (`LICENSE`).

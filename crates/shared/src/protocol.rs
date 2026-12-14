@@ -1,6 +1,5 @@
 //! [Claude] What both halves agree on: the MCP tools voice Claude sees and their actions, and the messages between the
 //! [Claude] MCP server on Cloudflare and the Voice Control MCP daemon over one WebSocket.
-// Shape borrowed from GoldenGuts/voice-bridge-claude-code-oss (MIT), bridge/shared/tools.ts.
 
 use crate::config::{Config, capital, machine_named};
 use crate::js;

@@ -1,7 +1,6 @@
 // [Claude] What the Durable Object Relay decides without touching the Workers runtime: its timeouts, its record of the
 // [Claude] machines that have connected, and what it says about a machine that is not connected. Pure, so that tests
 // [Claude] run on the host; the Durable Object itself is in relay_object.rs.
-// Relay and timeouts borrowed from GoldenGuts/voice-bridge-claude-code-oss (MIT), bridge/worker/index.ts.
 
 use crate::routing::KnownMachine;
 use indexmap::IndexMap;

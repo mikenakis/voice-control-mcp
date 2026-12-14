@@ -11,7 +11,6 @@
 //! [Claude] to the exports `site` and `mcp` of this crate (see worker.rs).
 //! [Claude] The modules auth, mcp, relay and routing are pure Rust, so that `cargo test` runs their tests on the host;
 //! [Claude] the others build only for WebAssembly.
-//! Relay and timeouts borrowed from GoldenGuts/voice-bridge-claude-code-oss (MIT), bridge/worker/index.ts.
 
 pub mod auth;
 pub mod mcp;

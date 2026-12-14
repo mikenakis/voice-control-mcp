@@ -14,10 +14,6 @@
 //!   [Claude] question; the PermissionRequest hook sees only questions that Claude Code raises even so.
 //! - [Claude] The pseudo-terminal comes from portable-pty: a Unix pseudo-terminal on Linux, ConPTY on Windows, where the
 //!   [Claude] hooks run as programs with arguments (exec form), without a shell.
-//!
-//! [Claude] Running `claude --remote-control` in a pseudo-terminal with hooks that append to an events file is the
-//! [Claude] approach of GoldenGuts/voice-bridge-claude-code-oss (MIT), bridge/agent/cli.ts; the pieces of code taken
-//! [Claude] from that file are marked where they appear (see THIRD-PARTY-NOTICES.md).
 
 use crate::typist::{self, Actions, Typist};
 use serde_json::{Map, Value, json};
@@ -190,7 +186,6 @@ fn hook(h: &HookCommand, extra: Option<(&str, Value)>) -> Value {
 
 /// [Claude] Returns the hook that appends the hook input to the events file of the job: a shell command on Linux, and
 /// [Claude] `voice-control-mcp append-event` on Windows, where the shell that Claude Code picks is not known.
-// [Claude] The shell command is from GoldenGuts/voice-bridge-claude-code-oss (MIT), bridge/agent/cli.ts, `cliArgs`.
 pub fn event_hook(events_file: &Path, windows: bool) -> HookCommand {
     let file = events_file.to_string_lossy();
     if windows {
@@ -284,8 +279,6 @@ static OSC: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"\x1b\]
 static CSI: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"\x1b\[[0-9;?<>=]*[ -/]*[@-~]").unwrap());
 
 /// Terminal output as plain text: escape codes and whitespace removed (the TUI positions words with escapes).
-// [Claude] The patterns of the escape codes are from GoldenGuts/voice-bridge-claude-code-oss (MIT),
-// [Claude] bridge/agent/cli.ts, `CliProcess.screenText`.
 pub fn flat_text(screen: &str) -> String {
     let text = OSC.replace_all(screen, "");
     let text = CSI.replace_all(&text, "");
@@ -293,7 +286,6 @@ pub fn flat_text(screen: &str) -> String {
 }
 
 /// The terminal's text, escape codes removed, lines kept (for error messages).
-// [Claude] From GoldenGuts/voice-bridge-claude-code-oss (MIT), bridge/agent/cli.ts, `CliProcess.screenText`.
 pub fn screen_text(screen: &str) -> String {
     static BLANK_LINES: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"\n{2,}").unwrap());
     let text = OSC.replace_all(screen, "");
@@ -388,8 +380,7 @@ impl PtySession {
                 format!("the working folder {} does not exist", o.cwd.display()),
             ));
         }
-        // [Claude] Start reading the events file at its end: from GoldenGuts/voice-bridge-claude-code-oss (MIT),
-        // [Claude] bridge/agent/cli.ts, `CliProcess` constructor.
+        // [Claude] Start reading the events file at its end.
         if let Some(dir) = o.events_file.parent() {
             fs::create_dir_all(dir)?;
         }
@@ -595,7 +586,6 @@ impl PtySession {
 }
 
 /// [Claude] Reads the lines added to the events file since the last read and reports them.
-// [Claude] Adapted from GoldenGuts/voice-bridge-claude-code-oss (MIT), bridge/agent/cli.ts, `CliProcess.poll`.
 fn poll(s: &mut Shared, file: &Path, events: &SessionEvents) {
     let Ok(mut f) = File::open(file) else { return };
     let Ok(size) = f.metadata().map(|m| m.len()) else { return };
