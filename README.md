@@ -141,6 +141,13 @@ its menu has "Open log", "Restart", "About" and "Quit". It pulls and builds befo
 - **One agent token** for all machines: a machine could claim the name of another, which is accepted because all the
   machines have one owner.
 
+## Notes
+
+- **2026-12-15: permission mode of the Claude chat.** In the Auto permission mode, the calls of the Voice Control MCP
+  tool kept getting blocked, or the chat offered only "Allow once". We tried this: we switched the permission mode of
+  the chat from Auto to Manual, and then chose "Always allow" for the tool. Whether this helps in the long run is not
+  recorded yet.
+
 ## Credits
 
 Voice Control MCP builds on the ideas of
