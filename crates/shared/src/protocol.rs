@@ -189,7 +189,7 @@ fn multitool_def() -> Value {
             "required": ["action"],
             "additionalProperties": false,
         },
-        "annotations": { "readOnlyHint": true, "openWorldHint": false },
+        "annotations": { "readOnlyHint": true, "idempotentHint": true, "openWorldHint": false },
     })
 }
 
@@ -216,7 +216,7 @@ fn wait_def() -> Value {
         "title": WAIT_TOOL,
         "description": wait_description(),
         "inputSchema": wait_parameters(),
-        "annotations": { "readOnlyHint": true, "destructiveHint": false, "openWorldHint": false },
+        "annotations": { "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false },
     })
 }
 
