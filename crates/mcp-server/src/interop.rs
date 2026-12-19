@@ -75,6 +75,14 @@ pub fn response(body: Option<&str>, status: u16, headers: &Headers) -> Result<Re
     Response::new_with_opt_str_and_init(body, &init)
 }
 
+/// [Claude] Returns a response with `status`, `headers` and the binary `body`.
+pub fn binary_response(body: &[u8], status: u16, headers: &Headers) -> Result<Response, JsValue> {
+    let init = ResponseInit::new();
+    init.set_status(status);
+    init.set_headers(headers);
+    Response::new_with_opt_buffer_source_and_init(Some(&js_sys::Uint8Array::from(body)), &init)
+}
+
 /// [Claude] Returns a response with a plain text body and no other header, as `new Response(text, { status })` gives
 /// [Claude] it.
 pub fn text(body: &str, status: u16) -> Result<Response, JsValue> {

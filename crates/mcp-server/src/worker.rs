@@ -9,7 +9,7 @@ use crate::auth::{
     is_allowed, message_page, redirect_host_allowed, refused_page,
 };
 use crate::interop::{self, call, from_js, get, get_string, object, response, to_js};
-use crate::landing_page::{LANDING_PAGE, LOGO};
+use crate::landing_page::{FAVICON_ICO, LANDING_PAGE, LOGO};
 use crate::mcp::{HttpReply, handle_mcp_http, same_secret};
 use crate::relay::{HARD_TIMEOUT_MS, late, relay_restarting};
 use crate::routing::agent_of;
@@ -138,6 +138,7 @@ pub async fn mcp(req: Request, env: JsValue, props: JsValue) -> Result<Response,
     let relay = relay_of(&env)?;
     let method = req.method();
     let body = if method == "POST" { text_of(&req).await? } else { String::new() };
+    let public_url = get_string(&env, "PUBLIC_URL").unwrap_or_default();
     let run_tool = async |name: &'static str, args: Map<String, Value>| {
         let t0 = interop::now();
         let late_timer = worker::Delay::from(Duration::from_millis(HARD_TIMEOUT_MS));
@@ -159,7 +160,7 @@ pub async fn mcp(req: Request, env: JsValue, props: JsValue) -> Result<Response,
         interop::log(&line.to_string());
         result
     };
-    http_response(handle_mcp_http(&config, &method, &body, &run_tool).await)
+    http_response(handle_mcp_http(&config, &public_url, &method, &body, &run_tool).await)
 }
 
 /// [Claude] Everything that isn't the MCP endpoint: health, the sockets of the machines, consent and GitHub sign-in.
@@ -216,6 +217,12 @@ async fn site_routes(req: &Request, env: &JsValue) -> Result<Response, JsValue> 
             headers.set("Content-Type", "image/svg+xml")?;
             headers.set("Cache-Control", "public, max-age=86400")?;
             response(Some(LOGO), 200, &headers)
+        }
+        ("/favicon.ico", "GET") => {
+            let headers = Headers::new()?;
+            headers.set("Content-Type", "image/x-icon")?;
+            headers.set("Cache-Control", "public, max-age=86400")?;
+            interop::binary_response(FAVICON_ICO, 200, &headers)
         }
         ("/authorize", "GET") => authorize(req, env).await,
         ("/authorize", "POST") => consent(req, env).await,

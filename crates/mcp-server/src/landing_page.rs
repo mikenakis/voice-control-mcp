@@ -1,6 +1,9 @@
-//! [Claude] The landing page at the root of the server, and its logo, which is also the favicon.
+//! [Claude] The landing page at the root of the server, and its logo, which is also the favicon, as SVG and as ICO.
 
 pub const LOGO: &str = include_str!("logo.svg");
+
+/// [Claude] The logo as a Windows icon, for clients that look only for `/favicon.ico`.
+pub const FAVICON_ICO: &[u8] = include_bytes!("favicon.ico");
 
 pub const LANDING_PAGE: &str = concat!(
     r#"<!doctype html>

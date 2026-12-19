@@ -128,7 +128,7 @@ export default {
       const url = new URL(request.url);
       // [Claude] The landing page, the links of the machines and health keep working;
       // sign-in and MCP are refused until configured.
-      if (!["/", "/favicon.svg", "/agent", "/health"].includes(url.pathname)) return new Response("Voice Control MCP sign-in is not configured.", { status: 503 });
+      if (!["/", "/favicon.svg", "/favicon.ico", "/agent", "/health"].includes(url.pathname)) return new Response("Voice Control MCP sign-in is not configured.", { status: 503 });
       return site.fetch(request, env);
     }
     return oauthProvider(env).fetch(request, env, ctx);

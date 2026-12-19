@@ -1,5 +1,5 @@
 //! [Claude] The MCP server on Cloudflare: a Cloudflare Worker with one Durable Object, Relay.
-//!   GET  /           landing page; GET /favicon.svg is its logo
+//!   GET  /           landing page; GET /favicon.svg and /favicon.ico are its logo
 //!   POST /mcp        MCP endpoint for voice Claude (the custom connector); OAuth 2.1 bearer tokens only
 //!   GET  /authorize  consent page, then GitHub sign-in; /callback finishes it (only allowed GitHub ids)
 //!   /token, /register, /.well-known/*   OAuth endpoints, served by @cloudflare/workers-oauth-provider
