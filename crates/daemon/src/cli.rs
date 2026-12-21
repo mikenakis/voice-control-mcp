@@ -560,6 +560,7 @@ fn start(server: Option<String>, log: crate::log_file::Log, exit: Arc<dyn Fn(i32
         state_dir,
         socket: socket(),
         home: home.clone(),
+        claude_config: Some(paths::claude_config_file()),
         exe: paths::exe().to_path_buf(),
         factory: crate::session::pty_session_factory(&home),
         log,

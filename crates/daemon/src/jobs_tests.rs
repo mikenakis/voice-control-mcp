@@ -23,11 +23,13 @@ struct Setup {
     notify: bool,
     home: Option<PathBuf>,
     state: Option<PathBuf>,
+    /// [Claude] Whether the runner marks the folders of jobs as trusted in .claude.json of the home folder.
+    trust: bool,
 }
 
 impl Default for Setup {
     fn default() -> Self {
-        Setup { transcripts: true, warm: false, notify: false, home: None, state: None }
+        Setup { transcripts: true, warm: false, notify: false, home: None, state: None, trust: false }
     }
 }
 
@@ -43,6 +45,9 @@ impl Setup {
         o.has_transcript = Some(Box::new(move |_| transcripts));
         o.warm = self.warm;
         o.warm_delay_ms = 0;
+        if self.trust {
+            o.claude_config = Some(home.join(".claude.json"));
+        }
         let sent: Arc<Mutex<Vec<Notice>>> = Arc::default();
         if self.notify {
             let sink = sent.clone();
@@ -1042,4 +1047,20 @@ fn a_requested_restart_with_no_busy_job_happens_at_once() {
     let restarts = Arc::new(Mutex::new(0));
     t.runner.restart_when_idle(counting_restart(&restarts));
     assert_eq!(*restarts.lock().unwrap(), 1);
+}
+
+#[test]
+fn the_folder_of_a_job_is_marked_as_trusted_before_claude_code_starts_and_a_failure_to_do_so_fails_the_job() {
+    let mut t = Setup { trust: true, ..Default::default() }.build();
+    let config = t.home.join(".claude.json");
+    t.start("x");
+    let key = t.home.join("jobs").to_string_lossy().replace('\\', "/");
+    let projects: Value = serde_json::from_str(&std::fs::read_to_string(&config).unwrap()).unwrap();
+    assert_eq!(projects["projects"][&key]["hasTrustDialogAccepted"], json!(true));
+    t.stop(0, "Done.");
+    std::fs::write(&config, "not json").unwrap();
+    std::fs::create_dir(t.home.join("notes")).unwrap();
+    assert!(err(t.runner.start("y", Some("~/notes"), false)).contains("could not mark"));
+    assert_eq!(t.job("j2").status, Status::Failed);
+    assert_eq!(t.count(), 1);
 }

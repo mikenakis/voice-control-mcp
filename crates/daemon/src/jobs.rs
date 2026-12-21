@@ -9,7 +9,7 @@
 
 use crate::errors::{Result, VoiceControlError};
 use crate::files::base_name;
-use crate::folders::{Workplace, prepare_workplace, resolve_folder};
+use crate::folders::{Workplace, prepare_workplace, resolve_folder, trust_folder};
 use crate::identity::identity;
 use crate::notify::{Notice, Notifier};
 use crate::now_ms;
@@ -53,8 +53,11 @@ pub struct RunnerOptions {
     pub events_dir: PathBuf,
     /// [Claude] Where the terminal output of each job is kept, one file per job (`<id>.log`).
     pub screens_dir: PathBuf,
-    /// [Claude] Where a job that names no folder runs (default ~/jobs; trusted once in Claude Code).
+    /// [Claude] Where a job that names no folder runs (default ~/jobs).
     pub jobs_dir: Option<PathBuf>,
+    /// [Claude] The configuration file of Claude Code, in which the folder of each job is marked as trusted before
+    /// [Claude] Claude Code starts there; none leaves the trust of folders alone, as the tests need.
+    pub claude_config: Option<PathBuf>,
     /// [Claude] Where the sessions report what they do; the daemon hands each report to on_session_event.
     pub session_events: Sender<(u64, SessionEvent)>,
     /// [Claude] The command that the PermissionRequest hook of a job runs.
@@ -85,6 +88,7 @@ impl RunnerOptions {
             events_dir: state_dir.join("events"),
             screens_dir: state_dir.join("screens"),
             jobs_dir: None,
+            claude_config: None,
             session_events: events,
             permission_hook: Box::new(|id| HookCommand::Shell(format!("hook {id}"))),
             has_transcript: None,
@@ -641,8 +645,13 @@ impl JobRunner {
         }
         self.o.store.add(job);
         self.forget_all_but(&id);
-        if !held {
-            self.spawn(&id, message, false)?;
+        if !held && let Err(e) = self.spawn(&id, message, false) {
+            // [Claude] Fail the stored job, because otherwise it would look as working while nothing runs it.
+            self.update(&id, |j| {
+                j.status = Status::Failed;
+                j.error = Some(e.message.clone());
+            });
+            return Err(e);
         }
         self.get(&id)
     }
@@ -883,6 +892,14 @@ impl JobRunner {
         self.o.jobs_dir.clone().unwrap_or_else(|| self.o.home.join("jobs"))
     }
 
+    /// [Claude] Marks the folder where `job` runs as trusted in the configuration of Claude Code, if there is one.
+    fn trust(&self, job: &Job) -> Result<()> {
+        match &self.o.claude_config {
+            Some(config) => trust_folder(config, Path::new(&job.cwd), &self.o.home),
+            None => Ok(()),
+        }
+    }
+
     fn take_warm(&mut self, folder: &Path, id: &str) -> Option<Warm> {
         let w = self.warm.as_ref()?;
         if !w.handle.alive() || w.job.id != id || folder != Path::new(&w.job.folder) {
@@ -930,7 +947,11 @@ impl JobRunner {
         let place = prepare_workplace(&folder);
         let mut job = Job::new(id.clone(), String::new(), path_text(&folder), String::new(), uuid::Uuid::new_v4().to_string(), Status::Done, now_ms());
         apply_workplace(&mut job, &place);
-        // [Claude] Start no warm session when the instructions can't be had; the next job reports why.
+        // [Claude] Start no warm session when the folder can't be trusted or the instructions can't be had; the next job
+        // [Claude] reports why.
+        if self.trust(&job).is_err() {
+            return;
+        }
         let Ok(system_prompt) = system_prompt(&system_prompt_file()) else { return };
         let (serial, handle) = self.launch(&job, "", false, &format!("{id}: ready for the next job"), &system_prompt);
         self.warm = Some(Warm { job, serial, handle, system_prompt });
@@ -1023,6 +1044,7 @@ impl JobRunner {
 
     fn spawn(&mut self, id: &str, prompt: &str, resume: bool) -> Result<()> {
         let job = self.get(id)?;
+        self.trust(&job)?;
         let system_prompt = system_prompt(&system_prompt_file())?;
         if let Some(live) = &self.live
             && live.handle.alive()

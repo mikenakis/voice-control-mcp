@@ -73,3 +73,12 @@ pub fn repo_root() -> PathBuf {
 pub fn bin_dir() -> PathBuf {
     repo_root().join("bin")
 }
+
+/// [Claude] Returns the configuration file of Claude Code: .claude.json in CLAUDE_CONFIG_DIR when that is set, else in
+/// [Claude] the home folder.
+pub fn claude_config_file() -> PathBuf {
+    match std::env::var_os("CLAUDE_CONFIG_DIR") {
+        Some(dir) if !dir.is_empty() => PathBuf::from(dir).join(".claude.json"),
+        _ => home().join(".claude.json"),
+    }
+}

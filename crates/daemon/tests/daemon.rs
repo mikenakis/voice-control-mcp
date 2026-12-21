@@ -21,6 +21,7 @@ fn start(state: &Path, home: &Path, factory: SessionFactory) -> Result<Daemon, S
         state_dir: state.to_path_buf(),
         socket: voice_control::paths::socket_path(state),
         home: home.to_path_buf(),
+        claude_config: Some(home.join(".claude.json")),
         exe: PathBuf::from(EXE),
         factory,
         log: Arc::new(|_: &str| {}),

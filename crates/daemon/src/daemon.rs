@@ -74,6 +74,8 @@ pub struct DaemonOptions {
     pub state_dir: PathBuf,
     pub socket: String,
     pub home: PathBuf,
+    /// [Claude] The configuration file of Claude Code, in which the daemon marks the folder of each job as trusted.
+    pub claude_config: Option<PathBuf>,
     /// [Claude] The program that the hooks of the jobs run (voice-control-mcp itself).
     pub exe: PathBuf,
     pub factory: SessionFactory,
@@ -134,6 +136,7 @@ pub fn start_daemon(o: DaemonOptions) -> Result<Daemon> {
     let me = identity();
     let mut options = RunnerOptions::new(Store::new(o.state_dir.join("jobs.json"), &me.job_prefix), o.factory, o.home.clone(), &o.state_dir, events_tx);
     options.notify = o.notify.clone();
+    options.claude_config = o.claude_config.clone();
     // [Claude] Keep a warm session for the next job, in the folder of the latest job (VOICE_CONTROL_WARM=0 turns it off).
     options.warm = o.warm;
     // exec: when Claude Code cancels the hook, the signal reaches the hook itself, not just a shell around it.
