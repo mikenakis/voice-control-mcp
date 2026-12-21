@@ -1059,7 +1059,7 @@ impl JobRunner {
     /// [Claude] Marks the folder where `job` runs as trusted in the configuration of Claude Code, if there is one.
     fn trust(&self, job: &Job) -> Result<()> {
         match &self.o.claude_config {
-            Some(config) => trust_folder(config, Path::new(&job.cwd), &self.o.home),
+            Some(config) => trust_folder(config, Path::new(&job.cwd)),
             None => Ok(()),
         }
     }

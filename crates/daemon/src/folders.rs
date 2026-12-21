@@ -92,7 +92,7 @@ fn git_or_nothing(cwd: &Path, args: &[&str]) -> Option<String> {
 
 /// [Claude] Returns where a new job runs: in `folder` itself, on the current branch of its repository, if any.
 /// [Claude] No worktrees: git is the undo, so the job records the branch and the commit of the repository.
-/// [Claude] Claude Code must trust `folder` or a folder above it; `trust_folder` sees to that.
+/// [Claude] Claude Code must trust `folder` itself; `trust_folder` sees to that.
 pub fn prepare_workplace(folder: &Path) -> Workplace {
     let repo = repo_root(folder);
     let mut place = Workplace {
@@ -107,13 +107,13 @@ pub fn prepare_workplace(folder: &Path) -> Workplace {
     place
 }
 
-/// [Claude] Records `folder` as trusted in `config`, the configuration file of Claude Code, unless `folder` or a folder
-/// [Claude] above it is trusted there already.
+/// [Claude] Records `folder` as trusted in `config`, the configuration file of Claude Code, unless `folder` itself is
+/// [Claude] trusted there already.
 /// [Claude] Claude Code asks in the terminal whether to trust a folder that is not trusted, and nobody answers there,
 /// [Claude] so a job in such a folder would never start.
-/// [Claude] A trusted entry for `home` does not count, because Claude Code keeps trust for the home folder for one
-/// [Claude] session only.
-pub fn trust_folder(config: &Path, folder: &Path, home: &Path) -> Result<()> {
+/// [Claude] A trusted folder above `folder` does not count, because Claude Code asks about a folder that has no trusted
+/// [Claude] entry of its own even when a folder above it is trusted (seen with Claude Code 2.1.337 on 2026-12-21).
+pub fn trust_folder(config: &Path, folder: &Path) -> Result<()> {
     let fail = |what: &dyn std::fmt::Display| {
         VoiceControlError::new(format!(
             "Voice Control MCP could not mark {} as trusted in {}: {what}",
@@ -135,12 +135,10 @@ pub fn trust_folder(config: &Path, folder: &Path, home: &Path) -> Result<()> {
     let projects = projects
         .as_object_mut()
         .ok_or_else(|| fail(&"its \"projects\" is not a JSON object"))?;
-    let trusted = |dir: &Path| {
-        projects
-            .iter()
-            .any(|(key, entry)| same_path(Path::new(key), dir) && entry["hasTrustDialogAccepted"] == json!(true))
-    };
-    if folder.ancestors().filter(|dir| !same_path(dir, home)).any(trusted) {
+    if projects
+        .iter()
+        .any(|(key, entry)| same_path(Path::new(key), folder) && entry["hasTrustDialogAccepted"] == json!(true))
+    {
         return Ok(());
     }
     // [Claude] Write the key with forward slashes, because Claude Code writes the keys of Windows folders that way.
@@ -311,7 +309,7 @@ mod tests {
             r#"{"oauthAccount":{"x":1},"projects":{"/elsewhere":{"hasTrustDialogAccepted":true,"n":2}}}"#,
         )
         .unwrap();
-        trust_folder(&config, &docs, &home).unwrap();
+        trust_folder(&config, &docs).unwrap();
         let key = docs.to_string_lossy().replace('\\', "/");
         let expected = json!({
             "oauthAccount": { "x": 1 },
@@ -325,22 +323,23 @@ mod tests {
     fn trust_folder_creates_the_file_when_it_is_missing() {
         let home = temp_dir();
         let config = home.join(".claude.json");
-        trust_folder(&config, &home.join("a"), &home).unwrap();
+        trust_folder(&config, &home.join("a")).unwrap();
         assert_eq!(read_json(&config)["projects"].as_object().unwrap().len(), 1);
     }
 
     #[test]
-    fn trust_folder_leaves_a_folder_under_a_trusted_folder_alone_but_not_one_under_a_trusted_home() {
+    fn trust_folder_leaves_a_trusted_folder_alone_but_records_a_folder_under_a_trusted_folder() {
         let home = temp_dir();
         let config = home.join(".claude.json");
         let key = |p: &Path| p.to_string_lossy().replace('\\', "/");
-        let original = json!({ "projects": { key(&home): { "hasTrustDialogAccepted": true }, key(&home.join("a")): { "hasTrustDialogAccepted": true } } });
-        fs::write(&config, original.to_string()).unwrap();
-        trust_folder(&config, &home.join("a/b"), &home).unwrap();
-        assert_eq!(read_json(&config), original);
-        trust_folder(&config, &home.join("c"), &home).unwrap();
+        let original = json!({ "projects": { key(&home.join("a")): { "hasTrustDialogAccepted": true } } });
+        let text = original.to_string();
+        fs::write(&config, &text).unwrap();
+        trust_folder(&config, &home.join("a")).unwrap();
+        assert_eq!(fs::read_to_string(&config).unwrap(), text);
+        trust_folder(&config, &home.join("a/b")).unwrap();
         assert_eq!(
-            read_json(&config)["projects"][key(&home.join("c"))],
+            read_json(&config)["projects"][key(&home.join("a/b"))],
             json!({ "hasTrustDialogAccepted": true })
         );
     }
@@ -350,7 +349,7 @@ mod tests {
         let home = temp_dir();
         let config = home.join(".claude.json");
         fs::write(&config, "not json").unwrap();
-        let error = trust_folder(&config, &home.join("a"), &home).unwrap_err().message;
+        let error = trust_folder(&config, &home.join("a")).unwrap_err().message;
         assert!(error.contains("could not mark"), "{error}");
         assert_eq!(fs::read_to_string(&config).unwrap(), "not json");
     }
