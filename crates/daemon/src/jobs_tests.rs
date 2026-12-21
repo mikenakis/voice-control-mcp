@@ -524,8 +524,8 @@ fn the_instructions_come_from_the_file_with_their_lines_joined() {
     t.start("x");
     let prompt = &t.s(0).opts.append_system_prompt;
     assert!(!prompt.contains('\n'));
-    assert!(prompt.contains("If your working folder is in a git repository, you work directly there"));
-    assert!(prompt.contains("If your working folder is not in a git repository, your changes there can't be undone"));
+    assert!(prompt.contains("You are run by Voice Control MCP for the user"));
+    assert!(prompt.contains("If your working folder is in a git repository, work on the current branch."));
 }
 
 #[test]
@@ -865,7 +865,7 @@ fn a_warm_session_is_prepared_when_idle_in_the_folder_of_the_latest_job_and_adop
     assert!(
         s.opts
             .append_system_prompt
-            .contains("never mention jobs, job names or job numbers")
+            .contains("You are run by Voice Control MCP for the user")
     );
     assert!(!Regex::new(r"\bj1\b").unwrap().is_match(&s.opts.append_system_prompt));
 
