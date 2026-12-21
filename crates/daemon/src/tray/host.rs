@@ -125,7 +125,11 @@ impl Host {
                 return;
             }
             let (exit_code, output) = shared.run_tool(crate::paths::exe(), ["restart"]);
-            let suffix = if exit_code == 0 { String::new() } else { format!(" (exit code {exit_code})") };
+            let suffix = if exit_code == 0 {
+                String::new()
+            } else {
+                format!(" (exit code {exit_code})")
+            };
             (shared.log)(&format!("Restart: {}{suffix}", output.join(" | ")));
         });
     }
@@ -146,7 +150,10 @@ impl Shared {
     }
 
     fn report(&self, state: DaemonState, text: impl Into<String>) {
-        (self.status_changed)(DaemonStatus { state, text: text.into() });
+        (self.status_changed)(DaemonStatus {
+            state,
+            text: text.into(),
+        });
     }
 
     fn start(self: &Arc<Self>, start_daemon: StartDaemon) {
@@ -179,13 +186,18 @@ impl Shared {
                 (self.show_notification)("The Voice Control MCP daemon can't start", &error);
             }
             if retry == START_RETRY_COUNT {
-                (self.log)(&format!("the daemon can't start: {error}; not trying again until Restart"));
+                (self.log)(&format!(
+                    "the daemon can't start: {error}; not trying again until Restart"
+                ));
                 self.report(DaemonState::Failed, format!("can't start: {error}"));
                 return;
             }
             let seconds = START_RETRY_DELAY.as_secs();
             (self.log)(&format!("the daemon can't start: {error}; trying again in {seconds} s"));
-            self.report(DaemonState::Failed, format!("can't start, trying again in {seconds} s: {error}"));
+            self.report(
+                DaemonState::Failed,
+                format!("can't start, trying again in {seconds} s: {error}"),
+            );
             thread::sleep(START_RETRY_DELAY);
         }
     }
@@ -239,7 +251,9 @@ impl Shared {
         let _ = fs::remove_file(&old_copy);
         let result = fs::rename(&copy, &old_copy).and_then(|()| fs::copy(self.folders.built(), &copy));
         if let Err(error) = result {
-            (self.log)(&format!("the new program can't be installed: {error}; starting the old one again"));
+            (self.log)(&format!(
+                "the new program can't be installed: {error}; starting the old one again"
+            ));
             if !copy.exists() {
                 let _ = fs::rename(&old_copy, &copy);
             }
@@ -255,7 +269,9 @@ impl Shared {
         // SAFETY: [Claude] The command line is null-terminated, and Windows copies it.
         let result = unsafe { RegisterApplicationRestart(command_line.as_ptr(), RESTART_NO_REBOOT) };
         if result != 0 {
-            (self.log)(&format!("RegisterApplicationRestart failed (0x{result:08X}), so Windows won't restart the program after a crash"));
+            (self.log)(&format!(
+                "RegisterApplicationRestart failed (0x{result:08X}), so Windows won't restart the program after a crash"
+            ));
         }
     }
 
@@ -265,13 +281,19 @@ impl Shared {
             return;
         }
         let restarting = code == RESTART_EXIT_CODE;
-        self.report(DaemonState::Stopping, if restarting { "restarting" } else { "stopping" });
+        self.report(
+            DaemonState::Stopping,
+            if restarting { "restarting" } else { "stopping" },
+        );
         // [Claude] End the program even when the daemon does not stop, such as when a job does not end.
         {
             let log = Arc::clone(&self.log);
             thread::spawn(move || {
                 thread::sleep(STOP_TIMEOUT);
-                log(&format!("the daemon did not stop within {} s; ending the program", STOP_TIMEOUT.as_secs()));
+                log(&format!(
+                    "the daemon did not stop within {} s; ending the program",
+                    STOP_TIMEOUT.as_secs()
+                ));
                 std::process::exit(code);
             });
         }
@@ -291,7 +313,11 @@ impl Shared {
     /// [Claude] one.
     fn start_again(&self) {
         let copy = self.folders.copy();
-        let program = if copy.exists() { copy } else { crate::paths::exe().to_path_buf() };
+        let program = if copy.exists() {
+            copy
+        } else {
+            crate::paths::exe().to_path_buf()
+        };
         let result = Command::new(&program)
             .args(env::args_os().skip(1))
             .env(PREDECESSOR_VARIABLE, std::process::id().to_string())
@@ -312,9 +338,14 @@ impl Shared {
         }
         if message.starts_with("server link connected to ") {
             self.report(DaemonState::Connected, "connected to the MCP server");
-        } else if ["server link closed", "server link connection error", "server link can't connect", "server link: no pong"]
-            .iter()
-            .any(|prefix| message.starts_with(prefix))
+        } else if [
+            "server link closed",
+            "server link connection error",
+            "server link can't connect",
+            "server link: no pong",
+        ]
+        .iter()
+        .any(|prefix| message.starts_with(prefix))
         {
             self.report(DaemonState::Running, NOT_CONNECTED);
         }
@@ -340,7 +371,12 @@ impl Shared {
             .env("GIT_TERMINAL_PROMPT", "0");
         let mut child = match command.spawn() {
             Ok(child) => child,
-            Err(error) => return (-1, vec![format!("{} can't be started: {error}", Path::new(program).display())]),
+            Err(error) => {
+                return (
+                    -1,
+                    vec![format!("{} can't be started: {error}", Path::new(program).display())],
+                );
+            }
         };
         let output = Mutex::new(Vec::new());
         let (stdout, stderr) = (child.stdout.take(), child.stderr.take());

@@ -25,7 +25,8 @@ const COMPATIBILITY_DATE: &str = "2026-10-01";
 /// [Claude] The OAuth library is the only JavaScript dependency of the Worker; it is taken from the npm registry at
 /// [Claude] this version only, and refused unless its tarball has this checksum (the `integrity` of the registry).
 const OAUTH_VERSION: &str = "1.2.4";
-const OAUTH_TARBALL: &str = "https://registry.npmjs.org/@cloudflare/workers-oauth-provider/-/workers-oauth-provider-1.2.4.tgz";
+const OAUTH_TARBALL: &str =
+    "https://registry.npmjs.org/@cloudflare/workers-oauth-provider/-/workers-oauth-provider-1.2.4.tgz";
 const OAUTH_INTEGRITY: &str =
     "sha512-ayo6Z8DBHdAxwDpplFU8BrEoxoSn6wNo+E7ypTENRHUOc8R89A8/+nZ+a8pMZjjXzF0JXfpYXhw/7qqG+DC18Q==";
 const OAUTH_FILE_IN_TARBALL: &str = "package/dist/oauth-provider.js";
@@ -42,7 +43,12 @@ struct Options {
 }
 
 fn parse_options(args: &[String]) -> Result<Options, String> {
-    let mut options = Options { script: DEFAULT_SCRIPT.to_string(), domain: None, dry_run: false, secret: None };
+    let mut options = Options {
+        script: DEFAULT_SCRIPT.to_string(),
+        domain: None,
+        dry_run: false,
+        secret: None,
+    };
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         let mut value = |name: &str| args.next().cloned().ok_or_else(|| format!("{name} needs a value."));
@@ -74,7 +80,9 @@ fn set_secret(state: &Path, script: &str, name: &str) -> Result<(), String> {
     cloudflare.call(
         "PUT",
         &format!("/accounts/{}/workers/scripts/{script}/secrets", cloudflare.account),
-        Some(Body::json(&json!({ "name": name, "text": value, "type": "secret_text" }))),
+        Some(Body::json(
+            &json!({ "name": name, "text": value, "type": "secret_text" }),
+        )),
     )?;
     println!("Set the secret {name} of the Worker {script}.");
     Ok(())
@@ -87,7 +95,8 @@ pub fn run(args: &[String]) -> Result<(), String> {
     if let Some(name) = &options.secret {
         return set_secret(&state, &options.script, name);
     }
-    let config_file = std::env::var_os("VOICE_CONTROL_CONFIG_FILE").map_or_else(|| state.join("config.json"), PathBuf::from);
+    let config_file =
+        std::env::var_os("VOICE_CONTROL_CONFIG_FILE").map_or_else(|| state.join("config.json"), PathBuf::from);
     let config_text = match std::fs::read_to_string(&config_file) {
         Ok(text) => Some(text),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
@@ -110,11 +119,19 @@ pub fn run(args: &[String]) -> Result<(), String> {
 
     if options.dry_run {
         let metadata = metadata(&domain, &config, "<the id of the namespace OAUTH_KV>");
-        println!("Built the Worker in {}: {} modules, {} KiB:", bundle.dir.display(), modules.len(), size / 1024);
+        println!(
+            "Built the Worker in {}: {} modules, {} KiB:",
+            bundle.dir.display(),
+            modules.len(),
+            size / 1024
+        );
         for module in &modules {
             println!("  {} ({} bytes)", module.name, module.bytes.len());
         }
-        println!("Metadata of the upload:\n{}", serde_json::to_string_pretty(&metadata).unwrap_or_default());
+        println!(
+            "Metadata of the upload:\n{}",
+            serde_json::to_string_pretty(&metadata).unwrap_or_default()
+        );
         println!("Dry run: nothing was uploaded.");
         return Ok(());
     }
@@ -123,7 +140,10 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let script = &options.script;
     let settings = cloudflare.script_settings(script)?;
     let is_new = settings.is_none();
-    let kv = match settings.as_ref().and_then(|s| binding_value(s, "OAUTH_KV", "namespace_id")) {
+    let kv = match settings
+        .as_ref()
+        .and_then(|s| binding_value(s, "OAUTH_KV", "namespace_id"))
+    {
         Some(id) => id,
         None => cloudflare.kv_namespace(&format!("{script}-OAUTH_KV"))?,
     };
@@ -132,7 +152,10 @@ pub fn run(args: &[String]) -> Result<(), String> {
     cloudflare.call(
         "PUT",
         &format!("/accounts/{}/workers/scripts/{script}", cloudflare.account),
-        Some(Body { content_type: body.content_type, bytes: body.bytes }),
+        Some(Body {
+            content_type: body.content_type,
+            bytes: body.bytes,
+        }),
     )?;
     cloudflare.call(
         "POST",
@@ -155,7 +178,11 @@ pub fn run(args: &[String]) -> Result<(), String> {
         "Deployed the Worker {script} ({} modules, {} KiB{}) to https://{domain}.",
         modules.len(),
         size / 1024,
-        if is_new { ", new, with the Durable Object class Relay" } else { "" }
+        if is_new {
+            ", new, with the Durable Object class Relay"
+        } else {
+            ""
+        }
     );
     Ok(())
 }
@@ -165,7 +192,9 @@ fn state_dir() -> Result<PathBuf, String> {
     if let Some(dir) = std::env::var_os("VOICE_CONTROL_STATE_DIR") {
         return Ok(PathBuf::from(dir));
     }
-    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).ok_or("There is no home folder.")?;
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .ok_or("There is no home folder.")?;
     Ok(PathBuf::from(home).join(".voice-control-mcp"))
 }
 
@@ -179,9 +208,13 @@ fn repo_root() -> Result<PathBuf, String> {
         return built_in.canonicalize().map_err(|e| e.to_string());
     }
     let places = [std::env::current_dir().ok(), std::env::current_exe().ok()];
-    places.iter().flatten().find_map(|place| place.ancestors().find(|dir| is_root(dir)).map(Path::to_path_buf)).ok_or_else(
-        || "The deploy tool needs a clone of the repository of Voice Control MCP, and it cannot find one.".to_string(),
-    )
+    places
+        .iter()
+        .flatten()
+        .find_map(|place| place.ancestors().find(|dir| is_root(dir)).map(Path::to_path_buf))
+        .ok_or_else(|| {
+            "The deploy tool needs a clone of the repository of Voice Control MCP, and it cannot find one.".to_string()
+        })
 }
 
 /// [Claude] Represents one module of the Worker, as it is uploaded.
@@ -193,7 +226,11 @@ struct Module {
 
 impl Module {
     fn javascript(name: &str, bytes: Vec<u8>) -> Module {
-        Module { name: name.to_string(), content_type: "application/javascript+module", bytes }
+        Module {
+            name: name.to_string(),
+            content_type: "application/javascript+module",
+            bytes,
+        }
     }
 }
 
@@ -205,7 +242,10 @@ fn oauth_library(cache: &Path) -> Result<Vec<u8>, String> {
         Ok(bytes) if integrity(&bytes) == OAUTH_INTEGRITY => bytes,
         _ => {
             println!("Downloading @cloudflare/workers-oauth-provider {OAUTH_VERSION}.");
-            let mut response = agent().get(OAUTH_TARBALL).call().map_err(|e| format!("Cannot download {OAUTH_TARBALL}: {e}"))?;
+            let mut response = agent()
+                .get(OAUTH_TARBALL)
+                .call()
+                .map_err(|e| format!("Cannot download {OAUTH_TARBALL}: {e}"))?;
             let bytes = response
                 .body_mut()
                 .with_config()
@@ -219,7 +259,8 @@ fn oauth_library(cache: &Path) -> Result<Vec<u8>, String> {
                 ));
             }
             std::fs::create_dir_all(cache).map_err(|e| format!("Cannot create {}: {e}", cache.display()))?;
-            std::fs::write(&tarball_file, &bytes).map_err(|e| format!("Cannot write {}: {e}", tarball_file.display()))?;
+            std::fs::write(&tarball_file, &bytes)
+                .map_err(|e| format!("Cannot write {}: {e}", tarball_file.display()))?;
             bytes
         }
     };
@@ -232,12 +273,17 @@ fn oauth_library(cache: &Path) -> Result<Vec<u8>, String> {
             return Ok(bytes);
         }
     }
-    Err(format!("The tarball of the OAuth library has no {OAUTH_FILE_IN_TARBALL}."))
+    Err(format!(
+        "The tarball of the OAuth library has no {OAUTH_FILE_IN_TARBALL}."
+    ))
 }
 
 /// [Claude] Returns the checksum of `bytes` the way the npm registry writes it in `integrity`.
 fn integrity(bytes: &[u8]) -> String {
-    format!("sha512-{}", base64::engine::general_purpose::STANDARD.encode(Sha512::digest(bytes)))
+    format!(
+        "sha512-{}",
+        base64::engine::general_purpose::STANDARD.encode(Sha512::digest(bytes))
+    )
 }
 
 /// [Claude] Represents the output of the build: the folder that wasm-bindgen wrote, and the modules to upload, the
@@ -251,18 +297,24 @@ struct Bundle {
 fn build(root: &Path) -> Result<Bundle, String> {
     let cargo = std::env::var_os("CARGO").map_or_else(|| tool("cargo"), PathBuf::from);
     println!("Building the MCP server.");
-    run_tool(
-        Command::new(&cargo)
-            .current_dir(root)
-            .args(["build", "--release", "--target", "wasm32-unknown-unknown", "-p", "voice-control-mcp-server"]),
-    )?;
+    run_tool(Command::new(&cargo).current_dir(root).args([
+        "build",
+        "--release",
+        "--target",
+        "wasm32-unknown-unknown",
+        "-p",
+        "voice-control-mcp-server",
+    ]))?;
     let wasm_bindgen = wasm_bindgen(root, &cargo)?;
     let target = root.join("target");
     let out = target.join("mcp-server");
     if out.exists() {
         std::fs::remove_dir_all(&out).map_err(|e| format!("Cannot empty {}: {e}", out.display()))?;
     }
-    let wasm = target.join("wasm32-unknown-unknown").join("release").join("voice_control_mcp_server.wasm");
+    let wasm = target
+        .join("wasm32-unknown-unknown")
+        .join("release")
+        .join("voice_control_mcp_server.wasm");
     run_tool(Command::new(wasm_bindgen).arg(&wasm).arg("--out-dir").arg(&out).args([
         "--target",
         "bundler",
@@ -272,30 +324,46 @@ fn build(root: &Path) -> Result<Bundle, String> {
     ]))?;
     let read = |file: &Path| std::fs::read(file).map_err(|e| format!("Cannot read {}: {e}", file.display()));
     let mut modules = vec![
-        Module::javascript("entry.js", read(&root.join("crates").join("mcp-server").join("entry.js"))?),
+        Module::javascript(
+            "entry.js",
+            read(&root.join("crates").join("mcp-server").join("entry.js"))?,
+        ),
         Module::javascript("index_bg.js", read(&out.join("index_bg.js"))?),
-        Module { name: "index_bg.wasm".into(), content_type: "application/wasm", bytes: read(&out.join("index_bg.wasm"))? },
+        Module {
+            name: "index_bg.wasm".into(),
+            content_type: "application/wasm",
+            bytes: read(&out.join("index_bg.wasm"))?,
+        },
     ];
     // [Claude] Add the snippets, the JavaScript that Rust crates inline with `#[wasm_bindgen(inline_js)]`, which
     // [Claude] index_bg.js and the WebAssembly module import by their paths under snippets/.
     let mut snippets = Vec::new();
     let mut folders = vec![out.join("snippets")];
     while let Some(folder) = folders.pop() {
-        let Ok(entries) = std::fs::read_dir(&folder) else { continue };
+        let Ok(entries) = std::fs::read_dir(&folder) else {
+            continue;
+        };
         for entry in entries.flatten() {
             let path = entry.path();
             if path.is_dir() {
                 folders.push(path);
             } else {
                 let name = path.strip_prefix(&out).expect("a file under the output folder");
-                let name = name.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/");
+                let name = name
+                    .components()
+                    .map(|c| c.as_os_str().to_string_lossy())
+                    .collect::<Vec<_>>()
+                    .join("/");
                 modules.push(Module::javascript(&name, read(&path)?));
                 snippets.push(name);
             }
         }
     }
     snippets.sort();
-    modules.push(Module::javascript("wasm-imports.js", wasm_imports(&snippets).into_bytes()));
+    modules.push(Module::javascript(
+        "wasm-imports.js",
+        wasm_imports(&snippets).into_bytes(),
+    ));
     Ok(Bundle { dir: out, modules })
 }
 
@@ -323,9 +391,11 @@ fn wasm_imports(snippets: &[String]) -> String {
 /// [Claude] Returns the program `name` from ~/.cargo/bin when it is there, else the bare name, for a search of PATH.
 fn tool(name: &str) -> PathBuf {
     let exe = format!("{name}{}", std::env::consts::EXE_SUFFIX);
-    let home = std::env::var_os("CARGO_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(|h| PathBuf::from(h).join(".cargo")));
+    let home = std::env::var_os("CARGO_HOME").map(PathBuf::from).or_else(|| {
+        std::env::var_os("HOME")
+            .or_else(|| std::env::var_os("USERPROFILE"))
+            .map(|h| PathBuf::from(h).join(".cargo"))
+    });
     match home.map(|h| h.join("bin").join(&exe)) {
         Some(path) if path.is_file() => path,
         _ => PathBuf::from(exe),
@@ -335,7 +405,11 @@ fn tool(name: &str) -> PathBuf {
 fn run_tool(command: &mut Command) -> Result<(), String> {
     let program = command.get_program().to_string_lossy().into_owned();
     let status = command.status().map_err(|e| format!("Cannot run {program}: {e}"))?;
-    if status.success() { Ok(()) } else { Err(format!("{program} failed ({status}).")) }
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("{program} failed ({status})."))
+    }
 }
 
 /// [Claude] Returns wasm-bindgen, installing it with cargo first when it is missing or of another version than the
@@ -344,7 +418,11 @@ fn wasm_bindgen(root: &Path, cargo: &Path) -> Result<PathBuf, String> {
     let lock = std::fs::read_to_string(root.join("Cargo.lock")).map_err(|e| format!("Cannot read Cargo.lock: {e}"))?;
     let version = locked_version(&lock, "wasm-bindgen").ok_or("Cargo.lock has no wasm-bindgen.")?;
     let program = tool("wasm-bindgen");
-    let installed = Command::new(&program).arg("--version").output().ok().map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+    let installed = Command::new(&program)
+        .arg("--version")
+        .output()
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
     if installed.as_deref().map(str::trim) != Some(&format!("wasm-bindgen {version}")) {
         println!("Installing wasm-bindgen-cli {version}.");
         run_tool(Command::new(cargo).args(["install", "wasm-bindgen-cli", "--locked", "--version", &version]))?;
@@ -392,9 +470,16 @@ fn metadata(domain: &str, config: &Config, kv_namespace: &str) -> Value {
 /// [Claude] A token that reaches several accounts is refused, because the deploy tool can't tell which one to use.
 fn account_of(accounts: &Value) -> Result<String, String> {
     match accounts.as_array().map(Vec::as_slice) {
-        Some([account]) => account["id"].as_str().map(str::to_string).ok_or_else(|| "Cloudflare returned an account without an id.".to_string()),
-        Some([]) | None => Err("The Cloudflare API token reaches no account; give it access to the account of the domain.".into()),
-        Some(_) => Err("The Cloudflare API token reaches more than one account; limit it to the account of the domain.".into()),
+        Some([account]) => account["id"]
+            .as_str()
+            .map(str::to_string)
+            .ok_or_else(|| "Cloudflare returned an account without an id.".to_string()),
+        Some([]) | None => {
+            Err("The Cloudflare API token reaches no account; give it access to the account of the domain.".into())
+        }
+        Some(_) => {
+            Err("The Cloudflare API token reaches more than one account; limit it to the account of the domain.".into())
+        }
     }
 }
 
@@ -406,7 +491,10 @@ struct Body {
 
 impl Body {
     fn json(value: &Value) -> Body {
-        Body { content_type: "application/json".into(), bytes: value.to_string().into_bytes() }
+        Body {
+            content_type: "application/json".into(),
+            bytes: value.to_string().into_bytes(),
+        }
     }
 }
 
@@ -429,13 +517,18 @@ fn multipart(metadata: &Value, modules: &[Module]) -> Body {
         part(&module.name, module.content_type, &module.bytes);
     }
     bytes.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
-    Body { content_type: format!("multipart/form-data; boundary={boundary}"), bytes }
+    Body {
+        content_type: format!("multipart/form-data; boundary={boundary}"),
+        bytes,
+    }
 }
 
 /// [Claude] Returns the field `field` of the binding named `name` in the settings of a Worker.
 fn binding_value(settings: &Value, name: &str, field: &str) -> Option<String> {
     let bindings = settings.get("bindings")?.as_array()?;
-    let binding = bindings.iter().find(|b| b.get("name").and_then(Value::as_str) == Some(name))?;
+    let binding = bindings
+        .iter()
+        .find(|b| b.get("name").and_then(Value::as_str) == Some(name))?;
     binding.get(field)?.as_str().map(str::to_string)
 }
 
@@ -469,9 +562,16 @@ impl Cloudflare {
     fn new(state: &Path) -> Result<Cloudflare, String> {
         let name = crate::settings::CLOUDFLARE_API_TOKEN;
         let token = crate::settings::get(state, name)?.ok_or_else(|| {
-            format!("{name} is not set: set it in the environment or in {}.", crate::settings::file(state).display())
+            format!(
+                "{name} is not set: set it in the environment or in {}.",
+                crate::settings::file(state).display()
+            )
         })?;
-        let mut cloudflare = Cloudflare { agent: agent(), token, account: String::new() };
+        let mut cloudflare = Cloudflare {
+            agent: agent(),
+            token,
+            account: String::new(),
+        };
         cloudflare.account = account_of(&cloudflare.call("GET", "/accounts", None)?)?;
         Ok(cloudflare)
     }
@@ -487,11 +587,20 @@ impl Cloudflare {
             Some(body) => request.header("Content-Type", &body.content_type),
             None => request,
         };
-        let request = request.body(body.map(|b| b.bytes).unwrap_or_default()).map_err(|e| e.to_string())?;
-        let mut response = self.agent.run(request).map_err(|e| format!("{method} {url} failed: {e}"))?;
+        let request = request
+            .body(body.map(|b| b.bytes).unwrap_or_default())
+            .map_err(|e| e.to_string())?;
+        let mut response = self
+            .agent
+            .run(request)
+            .map_err(|e| format!("{method} {url} failed: {e}"))?;
         let status = response.status().as_u16();
-        let text = response.body_mut().read_to_string().map_err(|e| format!("{method} {url} failed: {e}"))?;
-        let reply = serde_json::from_str(&text).unwrap_or_else(|_| json!({ "success": false, "errors": [{ "message": text }] }));
+        let text = response
+            .body_mut()
+            .read_to_string()
+            .map_err(|e| format!("{method} {url} failed: {e}"))?;
+        let reply = serde_json::from_str(&text)
+            .unwrap_or_else(|_| json!({ "success": false, "errors": [{ "message": text }] }));
         Ok((status, reply))
     }
 
@@ -521,8 +630,15 @@ impl Cloudflare {
         for page in 1.. {
             let namespaces = self.call("GET", &format!("{path}?per_page=100&page={page}"), None)?;
             let namespaces = namespaces.as_array().cloned().unwrap_or_default();
-            if let Some(found) = namespaces.iter().find(|n| n.get("title").and_then(Value::as_str) == Some(title)) {
-                return found.get("id").and_then(Value::as_str).map(str::to_string).ok_or("A namespace has no id.".into());
+            if let Some(found) = namespaces
+                .iter()
+                .find(|n| n.get("title").and_then(Value::as_str) == Some(title))
+            {
+                return found
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+                    .ok_or("A namespace has no id.".into());
             }
             if namespaces.len() < 100 {
                 break;
@@ -530,7 +646,11 @@ impl Cloudflare {
         }
         println!("Creating the KV namespace {title}.");
         let created = self.call("POST", &path, Some(Body::json(&json!({ "title": title }))))?;
-        created.get("id").and_then(Value::as_str).map(str::to_string).ok_or("The new namespace has no id.".into())
+        created
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .ok_or("The new namespace has no id.".into())
     }
 
     /// [Claude] Returns the zone of the account that `domain` is in: the one with the longest name that is the domain
@@ -538,16 +658,25 @@ impl Cloudflare {
     fn zone_of(&self, domain: &str) -> Result<Zone, String> {
         let mut best: Option<Zone> = None;
         for page in 1.. {
-            let zones = self.call("GET", &format!("/zones?account.id={}&per_page=50&page={page}", self.account), None)?;
+            let zones = self.call(
+                "GET",
+                &format!("/zones?account.id={}&per_page=50&page={page}", self.account),
+                None,
+            )?;
             let zones = zones.as_array().cloned().unwrap_or_default();
             for zone in &zones {
-                let (Some(id), Some(name)) = (zone.get("id").and_then(Value::as_str), zone.get("name").and_then(Value::as_str))
-                else {
+                let (Some(id), Some(name)) = (
+                    zone.get("id").and_then(Value::as_str),
+                    zone.get("name").and_then(Value::as_str),
+                ) else {
                     continue;
                 };
                 let contains = domain == name || domain.ends_with(&format!(".{name}"));
                 if contains && best.as_ref().is_none_or(|b| name.len() > b.name.len()) {
-                    best = Some(Zone { id: id.to_string(), name: name.to_string() });
+                    best = Some(Zone {
+                        id: id.to_string(),
+                        name: name.to_string(),
+                    });
                 }
             }
             if zones.len() < 50 {
@@ -560,7 +689,11 @@ impl Cloudflare {
 
 /// [Claude] Returns the error messages of a reply of the API, on one line.
 fn errors_of(reply: &Value) -> String {
-    let errors = reply.get("errors").and_then(Value::as_array).cloned().unwrap_or_default();
+    let errors = reply
+        .get("errors")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
     let messages: Vec<String> = errors
         .iter()
         .map(|e| match (e.get("code"), e.get("message").and_then(Value::as_str)) {
@@ -569,7 +702,11 @@ fn errors_of(reply: &Value) -> String {
             _ => e.to_string(),
         })
         .collect();
-    if messages.is_empty() { reply.to_string() } else { messages.join("; ") }
+    if messages.is_empty() {
+        reply.to_string()
+    } else {
+        messages.join("; ")
+    }
 }
 
 #[cfg(test)]
@@ -586,22 +723,33 @@ mod tests {
 
     #[test]
     fn the_version_of_a_locked_package() {
-        let lock = "[[package]]\nname = \"wasm-bindgen\"\nversion = \"0.2.130\"\n\n[[package]]\nname = \"wasm-bindgen-cli\"\n";
+        let lock =
+            "[[package]]\nname = \"wasm-bindgen\"\nversion = \"0.2.130\"\n\n[[package]]\nname = \"wasm-bindgen-cli\"\n";
         assert_eq!(locked_version(lock, "wasm-bindgen").as_deref(), Some("0.2.130"));
         assert_eq!(locked_version(lock, "serde"), None);
     }
 
     #[test]
     fn the_account_is_the_only_one_that_the_token_reaches() {
-        assert_eq!(account_of(&json!([{ "id": "abc", "name": "Alex" }])).as_deref(), Ok("abc"));
+        assert_eq!(
+            account_of(&json!([{ "id": "abc", "name": "Alex" }])).as_deref(),
+            Ok("abc")
+        );
         assert!(account_of(&json!([])).unwrap_err().contains("no account"));
-        assert!(account_of(&json!([{ "id": "a" }, { "id": "b" }])).unwrap_err().contains("more than one"));
+        assert!(
+            account_of(&json!([{ "id": "a" }, { "id": "b" }]))
+                .unwrap_err()
+                .contains("more than one")
+        );
     }
 
     #[test]
     fn the_relay_is_declared_in_the_exports() {
         let metadata = metadata("x.example", &Config::default(), "kv");
-        assert_eq!(metadata["exports"], json!({ "Relay": { "type": "durable-object", "storage": "sqlite" } }));
+        assert_eq!(
+            metadata["exports"],
+            json!({ "Relay": { "type": "durable-object", "storage": "sqlite" } })
+        );
         assert!(metadata.get("migrations").is_none());
         assert_eq!(metadata["bindings"][2]["text"], "https://x.example");
     }
@@ -610,9 +758,14 @@ mod tests {
     fn the_multipart_body_names_each_part_by_its_path() {
         let modules = [Module::javascript("snippets/a/inline0.js", b"export {}".to_vec())];
         let body = multipart(&json!({}), &modules);
-        let boundary = body.content_type.strip_prefix("multipart/form-data; boundary=").unwrap();
+        let boundary = body
+            .content_type
+            .strip_prefix("multipart/form-data; boundary=")
+            .unwrap();
         let text = String::from_utf8(body.bytes).unwrap();
-        assert!(text.starts_with(&format!("--{boundary}\r\nContent-Disposition: form-data; name=\"metadata\"")));
+        assert!(text.starts_with(&format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"metadata\""
+        )));
         assert!(text.contains(
             "name=\"snippets/a/inline0.js\"; filename=\"snippets/a/inline0.js\"\r\nContent-Type: application/javascript+module\r\n\r\nexport {}\r\n"
         ));
@@ -634,7 +787,10 @@ mod tests {
     fn options() {
         let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         let o = parse_options(&args(&["--script", "t", "--domain", "t.example", "--dry-run"])).unwrap();
-        assert_eq!((o.script.as_str(), o.domain.as_deref(), o.dry_run), ("t", Some("t.example"), true));
+        assert_eq!(
+            (o.script.as_str(), o.domain.as_deref(), o.dry_run),
+            ("t", Some("t.example"), true)
+        );
         assert_eq!(parse_options(&[]).unwrap().script, "voice-control-mcp");
         assert!(parse_options(&args(&["--script"])).is_err());
         assert!(parse_options(&args(&["--bogus"])).is_err());

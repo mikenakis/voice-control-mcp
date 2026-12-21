@@ -17,13 +17,29 @@ pub fn temp_dir() -> PathBuf {
 pub fn git_repo(dir: &Path) -> PathBuf {
     std::fs::create_dir_all(dir).unwrap();
     let g = |args: &[&str]| {
-        let ok = Command::new("git").arg("-C").arg(dir).args(args).output().unwrap().status.success();
+        let ok = Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .output()
+            .unwrap()
+            .status
+            .success();
         assert!(ok, "git {args:?}");
     };
     g(&["init", "-q", "-b", "main"]);
     std::fs::write(dir.join("README.md"), "hi\n").unwrap();
     g(&["add", "."]);
-    g(&["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "first"]);
+    g(&[
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@example.com",
+        "commit",
+        "-q",
+        "-m",
+        "first",
+    ]);
     crate::files::real_path(dir).unwrap()
 }
 
@@ -100,7 +116,11 @@ pub fn fake_factory() -> (SessionFactory, Arc<Mutex<Vec<FakeSession>>>) {
     let recorded = sessions.clone();
     let factory: SessionFactory = Box::new(move |opts: SessionOptions, events: SessionEvents| {
         let state = Arc::new(Mutex::new(FakeState::default()));
-        recorded.lock().unwrap().push(FakeSession { opts, serial: events.serial, state: state.clone() });
+        recorded.lock().unwrap().push(FakeSession {
+            opts,
+            serial: events.serial,
+            state: state.clone(),
+        });
         Box::new(FakeHandle(state, events)) as Box<dyn SessionHandle>
     });
     (factory, sessions)

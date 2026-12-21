@@ -90,7 +90,10 @@ impl Config {
 
     /// [Claude] Returns how voice Claude names the default machine: "Orion", "the main machine".
     pub fn default_machine_name(&self) -> &str {
-        &self.machine(&self.default_machine).expect("the default machine is one of the machines").name
+        &self
+            .machine(&self.default_machine)
+            .expect("the default machine is one of the machines")
+            .name
     }
 
     /// [Claude] Returns the keys of the machines, in the order of the configuration.
@@ -123,7 +126,9 @@ impl Config {
             match raw.get(key) {
                 None => Ok(fallback.to_string()),
                 Some(Value::String(s)) if !s.trim().is_empty() => Ok(s.trim().to_string()),
-                Some(_) => Err(format!("Voice Control MCP configuration in {source} needs \"{key}\" as a text.")),
+                Some(_) => Err(format!(
+                    "Voice Control MCP configuration in {source} needs \"{key}\" as a text."
+                )),
             }
         };
         let user = text_of("user", "the user")?;
@@ -147,14 +152,24 @@ impl Config {
         let mut machines = Vec::new();
         for (key, value) in raw_machines {
             if machine_named(key).as_deref() != Some(key.as_str()) {
-                return fail(format!("names the machine \"{key}\", but a machine is a lowercase word, like \"desktop\"."));
+                return fail(format!(
+                    "names the machine \"{key}\", but a machine is a lowercase word, like \"desktop\"."
+                ));
             }
             let name = value.get("name").and_then(Value::as_str);
             let Some(name) = name.filter(|n| !n.trim().is_empty() && n.encode_utf16().count() <= 40) else {
-                return fail(format!("needs a \"name\" of at most 40 characters for the machine \"{key}\"."));
+                return fail(format!(
+                    "needs a \"name\" of at most 40 characters for the machine \"{key}\"."
+                ));
             };
-            let Some(prefix) = value.get("prefix").and_then(Value::as_str).filter(|p| PREFIX.is_match(p)) else {
-                return fail(format!("needs a \"prefix\" of one lowercase letter for the machine \"{key}\"."));
+            let Some(prefix) = value
+                .get("prefix")
+                .and_then(Value::as_str)
+                .filter(|p| PREFIX.is_match(p))
+            else {
+                return fail(format!(
+                    "needs a \"prefix\" of one lowercase letter for the machine \"{key}\"."
+                ));
             };
             let description = match value.get("description") {
                 None => None,
@@ -163,7 +178,11 @@ impl Config {
             };
             machines.push((
                 key.clone(),
-                MachineConfig { name: name.trim().to_string(), prefix: prefix.to_string(), description },
+                MachineConfig {
+                    name: name.trim().to_string(),
+                    prefix: prefix.to_string(),
+                    description,
+                },
             ));
         }
         if machines.is_empty() {
@@ -185,7 +204,14 @@ impl Config {
             Some(_) => return fail("needs \"remoteControl\" as true or false.".into()),
         };
         let server_subject = text_of("serverSubject", &format!("Claude Code on the machines of {user}"))?;
-        Ok(Config { domain, user, default_machine, machines, server_subject, remote_control })
+        Ok(Config {
+            domain,
+            user,
+            default_machine,
+            machines,
+            server_subject,
+            remote_control,
+        })
     }
 }
 
@@ -218,15 +244,22 @@ mod tests {
     fn no_configuration_gives_one_machine_and_names_nobody() {
         assert_eq!(Config::parse(None, "x").unwrap(), Config::default());
         assert_eq!(Config::parse(Some("  "), "x").unwrap(), Config::default());
-        let c = Config::parse(Some(r#"{"user": "Sam", "machines": {"box": {"name": "the box", "prefix": "b"}}}"#), "x")
-            .unwrap();
+        let c = Config::parse(
+            Some(r#"{"user": "Sam", "machines": {"box": {"name": "the box", "prefix": "b"}}}"#),
+            "x",
+        )
+        .unwrap();
         assert_eq!(c.default_machine, "box");
         assert_eq!(c.server_subject, "Claude Code on the machines of Sam");
         assert!(!c.remote_control);
         assert_eq!(c.domain, None);
         let d = Config::parse(Some(r#"{"domain": " voice-control-mcp.example.com "}"#), "x").unwrap();
         assert_eq!(d.domain.as_deref(), Some("voice-control-mcp.example.com"));
-        assert!(Config::parse(Some(r#"{"remoteControl": true}"#), "x").unwrap().remote_control);
+        assert!(
+            Config::parse(Some(r#"{"remoteControl": true}"#), "x")
+                .unwrap()
+                .remote_control
+        );
     }
 
     #[test]
@@ -234,12 +267,24 @@ mod tests {
         refused("{", "not JSON");
         refused("[]", "JSON object");
         refused(r#"{"machines": {}}"#, "no machine");
-        refused(r#"{"machines": {"Box": {"name": "b", "prefix": "b"}}}"#, "lowercase word");
-        refused(r#"{"machines": {"a": {"name": "a", "prefix": "x"}, "b": {"name": "b", "prefix": "x"}}}"#, "same \"prefix\"");
+        refused(
+            r#"{"machines": {"Box": {"name": "b", "prefix": "b"}}}"#,
+            "lowercase word",
+        );
+        refused(
+            r#"{"machines": {"a": {"name": "a", "prefix": "x"}, "b": {"name": "b", "prefix": "x"}}}"#,
+            "same \"prefix\"",
+        );
         refused(r#"{"machines": {"a": {"name": "a", "prefix": "ab"}}}"#, "\"prefix\"");
-        refused(r#"{"defaultMachine": "b", "machines": {"a": {"name": "a", "prefix": "a"}}}"#, "\"defaultMachine\"");
+        refused(
+            r#"{"defaultMachine": "b", "machines": {"a": {"name": "a", "prefix": "a"}}}"#,
+            "\"defaultMachine\"",
+        );
         refused(r#"{"remoteControl": "yes"}"#, "\"remoteControl\"");
-        refused(r#"{"domain": "https://voice-control-mcp.example.com/agent"}"#, "\"domain\"");
+        refused(
+            r#"{"domain": "https://voice-control-mcp.example.com/agent"}"#,
+            "\"domain\"",
+        );
         refused(r#"{"domain": 1}"#, "\"domain\"");
     }
 

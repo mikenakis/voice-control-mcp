@@ -42,7 +42,9 @@ pub fn object(entries: &[(&str, &JsValue)]) -> JsValue {
 
 /// [Claude] Returns `value` as a JavaScript value, with maps as plain objects, as JSON.parse would give it.
 pub fn to_js<T: Serialize + ?Sized>(value: &T) -> JsValue {
-    value.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).expect("JSON data converts to JavaScript")
+    value
+        .serialize(&serde_wasm_bindgen::Serializer::json_compatible())
+        .expect("JSON data converts to JavaScript")
 }
 
 /// [Claude] Returns the JavaScript value `value` as Rust data, or an error that says why it does not fit.
@@ -59,7 +61,11 @@ pub fn now() -> f64 {
 pub fn random_uuid() -> String {
     let crypto = get(&js_sys::global(), "crypto");
     let function: Function = get(&crypto, "randomUUID").unchecked_into();
-    function.call0(&crypto).expect("crypto.randomUUID() works").as_string().expect("a UUID is a string")
+    function
+        .call0(&crypto)
+        .expect("crypto.randomUUID() works")
+        .as_string()
+        .expect("a UUID is a string")
 }
 
 /// [Claude] Writes `line` to the logs of the Worker.

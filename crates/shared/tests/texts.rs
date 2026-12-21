@@ -14,6 +14,9 @@ fn the_texts_are_those_pinned() {
     assert_eq!(server_instructions(&c), expected["instructions"].as_str().unwrap());
     assert_eq!(server_title(&c), expected["title"].as_str().unwrap());
     // [Claude] Compare the tools as JSON text, because the order of the keys is part of what the client sees.
-    assert_eq!(serde_json::to_string(&tools()).unwrap(), serde_json::to_string(&expected["tools"]).unwrap());
+    assert_eq!(
+        serde_json::to_string(&tools()).unwrap(),
+        serde_json::to_string(&expected["tools"]).unwrap()
+    );
     assert_eq!(action_listing(&c), expected["listing"].as_str().unwrap());
 }

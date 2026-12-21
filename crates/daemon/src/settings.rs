@@ -40,7 +40,8 @@ pub fn from_file(file: &Path, name: &str) -> Result<Option<String>, String> {
         }
     };
     refuse_if_others_may_read(file, &metadata)?;
-    let text = std::fs::read_to_string(file).map_err(|e| format!("The settings file {} can't be read: {e}", file.display()))?;
+    let text = std::fs::read_to_string(file)
+        .map_err(|e| format!("The settings file {} can't be read: {e}", file.display()))?;
     Ok(parse(&text, name))
 }
 
@@ -65,7 +66,11 @@ fn refuse_if_others_may_read(_file: &Path, _metadata: &std::fs::Metadata) -> Res
 /// [Claude] blank lines, lines starting with `#`, and quotes around the value left out.
 fn parse(text: &str, name: &str) -> Option<String> {
     let mut found = None;
-    for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+    for line in text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+    {
         let Some((key, value)) = line.split_once('=') else {
             continue;
         };
@@ -73,7 +78,10 @@ fn parse(text: &str, name: &str) -> Option<String> {
             continue;
         }
         let value = value.trim();
-        let unquoted = ['"', '\''].iter().find_map(|q| value.strip_prefix(*q).and_then(|v| v.strip_suffix(*q))).unwrap_or(value);
+        let unquoted = ['"', '\'']
+            .iter()
+            .find_map(|q| value.strip_prefix(*q).and_then(|v| v.strip_suffix(*q)))
+            .unwrap_or(value);
         found = (!unquoted.is_empty()).then(|| unquoted.to_string());
     }
     found
@@ -104,7 +112,10 @@ mod tests {
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
         assert!(from_file(&path, AGENT_TOKEN).unwrap_err().contains("chmod 600"));
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
-        assert_eq!(from_file(&path, AGENT_TOKEN).unwrap().as_deref(), Some("abcdefghijklmnopqrstuvwxyz"));
+        assert_eq!(
+            from_file(&path, AGENT_TOKEN).unwrap().as_deref(),
+            Some("abcdefghijklmnopqrstuvwxyz")
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 }

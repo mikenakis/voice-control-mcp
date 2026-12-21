@@ -39,7 +39,10 @@ pub fn configure(env: &JsValue) -> Result<Rc<Config>, JsValue> {
     {
         return Ok(config);
     }
-    let config = Rc::new(Config::parse(text.as_deref(), "the variable VOICE_CONTROL_CONFIG of the Worker")?);
+    let config = Rc::new(Config::parse(
+        text.as_deref(),
+        "the variable VOICE_CONTROL_CONFIG of the Worker",
+    )?);
     CONFIG.set(Some((text, config.clone())));
     Ok(config)
 }
@@ -64,7 +67,10 @@ async fn relay_fetch(relay: &JsValue, request: &JsValue) -> Result<Response, JsV
 /// [Claude] Returns a request for the Durable Object Relay, to its internal `path`, with a JSON body if given.
 fn relay_request(path: &str, body: Option<&Value>) -> Result<JsValue, JsValue> {
     let init = match body {
-        Some(body) => object(&[("method", &"POST".into()), ("body", &JsValue::from_str(&body.to_string()))]),
+        Some(body) => object(&[
+            ("method", &"POST".into()),
+            ("body", &JsValue::from_str(&body.to_string())),
+        ]),
         None => object(&[]),
     };
     Ok(Request::new_with_str_and_init(&format!("https://relay{path}"), init.unchecked_ref())?.into())
@@ -90,7 +96,9 @@ async fn call_relay(relay: &JsValue, name: &str, args: &Map<String, Value>) -> R
 
 /// [Claude] Returns `message` of an error that JavaScript threw, or the error as text.
 fn error_message(error: &JsValue) -> String {
-    get_string(error, "message").or_else(|| error.as_string()).unwrap_or_else(|| format!("{error:?}"))
+    get_string(error, "message")
+        .or_else(|| error.as_string())
+        .unwrap_or_else(|| format!("{error:?}"))
 }
 
 /// [Claude] Returns an HTML response, with the headers given (for example the cookies of the OAuth library).
@@ -137,7 +145,11 @@ pub async fn mcp(req: Request, env: JsValue, props: JsValue) -> Result<Response,
     }
     let relay = relay_of(&env)?;
     let method = req.method();
-    let body = if method == "POST" { text_of(&req).await? } else { String::new() };
+    let body = if method == "POST" {
+        text_of(&req).await?
+    } else {
+        String::new()
+    };
     let public_url = get_string(&env, "PUBLIC_URL").unwrap_or_default();
     let run_tool = async |name: &'static str, args: Map<String, Value>| {
         let t0 = interop::now();
@@ -175,10 +187,17 @@ pub async fn site(req: Request, env: JsValue) -> Result<Response, JsValue> {
                     return Response::redirect_with_status(&redirect_to, 302);
                 }
                 let message = get_string(&error, "description").unwrap_or_else(|| "The request is not valid.".into());
-                html(&message_page("Sign-in stopped", &format!("{message} Start again from Claude.")), 400, None)
+                html(
+                    &message_page("Sign-in stopped", &format!("{message} Start again from Claude.")),
+                    400,
+                    None,
+                )
             }
             Some("CimdFetchError") => html(
-                &message_page("Sign-in stopped", "This app could not be verified. Start again from Claude."),
+                &message_page(
+                    "Sign-in stopped",
+                    "This app could not be verified. Start again from Claude.",
+                ),
                 400,
                 None,
             ),
@@ -242,21 +261,31 @@ async fn authorize(req: &Request, env: &JsValue) -> Result<Response, JsValue> {
     let request = call(&oauth, "parseAuthRequest", &[req]).await?;
     let redirect_uri = get_string(&request, "redirectUri").unwrap_or_default();
     if !redirect_host_allowed(&redirect_uri, get_string(env, "ALLOWED_REDIRECT_HOSTS").as_deref()) {
-        let host = url::Url::parse(&redirect_uri).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_default();
-        let message = format!("Voice Control MCP only signs in for Claude. This request wants to send access to {host}.");
+        let host = url::Url::parse(&redirect_uri)
+            .ok()
+            .and_then(|u| u.host_str().map(str::to_string))
+            .unwrap_or_default();
+        let message =
+            format!("Voice Control MCP only signs in for Claude. This request wants to send access to {host}.");
         return html(&message_page("Not allowed", &message), 400, None);
     }
     let details: ConsentDetails = from_js(call(&oauth, "describeConsent", &[&request]).await?)?;
     let consent = call(&oauth, "beginConsent", &[&request]).await?;
     let handle = get_string(&consent, "handle").unwrap_or_default();
-    html(&consent_page(&details, &handle), 200, Some(interop::headers_or_new(get(&consent, "headers"))?))
+    html(
+        &consent_page(&details, &handle),
+        200,
+        Some(interop::headers_or_new(get(&consent, "headers"))?),
+    )
 }
 
 /// [Claude] Takes the answer of the consent page: a denial goes back to the client, an approval goes on to GitHub
 /// [Claude] sign-in.
 async fn consent(req: &Request, env: &JsValue) -> Result<Response, JsValue> {
     let oauth = oauth(env);
-    let form: FormData = wasm_bindgen_futures::JsFuture::from(req.form_data()?).await?.dyn_into()?;
+    let form: FormData = wasm_bindgen_futures::JsFuture::from(req.form_data()?)
+        .await?
+        .dyn_into()?;
     let handle = JsValue::from_str(&form.get("handle").as_string().unwrap_or_default());
     if form.get("decision").as_string().as_deref() != Some("approve") {
         let denied = call(&oauth, "denyConsent", &[req, &handle]).await?;
@@ -265,8 +294,16 @@ async fn consent(req: &Request, env: &JsValue) -> Result<Response, JsValue> {
     let options = to_js(&json!({ "scope": [SCOPE] }));
     let approved = call(&oauth, "approveConsent", &[req, &handle, &options]).await?;
     let verifier = interop::random_uuid() + &interop::random_uuid();
-    let upstream_options = object(&[("data", &to_js(&json!({ "verifier": verifier }))), ("headers", &get(&approved, "headers"))]);
-    let upstream = call(&oauth, "beginUpstream", &[&get(&approved, "request"), &upstream_options]).await?;
+    let upstream_options = object(&[
+        ("data", &to_js(&json!({ "verifier": verifier }))),
+        ("headers", &get(&approved, "headers")),
+    ]);
+    let upstream = call(
+        &oauth,
+        "beginUpstream",
+        &[&get(&approved, "request"), &upstream_options],
+    )
+    .await?;
     let state = get_string(&upstream, "state").unwrap_or_default();
     let client_id = get_string(env, "GITHUB_CLIENT_ID").unwrap_or_default();
     let public_url = get_string(env, "PUBLIC_URL").unwrap_or_default();
@@ -289,7 +326,14 @@ async fn callback(req: &Request, env: &JsValue, url: &url::Url) -> Result<Respon
     };
     let verifier = get_string(&get(&finished, "data"), "verifier").unwrap_or_default();
     let Some((id, login)) = github_user(env, &code, &verifier).await else {
-        return html(&message_page("GitHub sign-in failed", "GitHub did not confirm who you are. Try again."), 502, Some(headers));
+        return html(
+            &message_page(
+                "GitHub sign-in failed",
+                "GitHub did not confirm who you are. Try again.",
+            ),
+            502,
+            Some(headers),
+        );
     };
     if !is_allowed(Some(&json!(id)), get_string(env, "ALLOWED_GITHUB_IDS").as_deref()) {
         interop::log(&json!({ "refused": login, "id": id }).to_string());
@@ -318,17 +362,27 @@ async fn github_user(env: &JsValue, code: &str, verifier: &str) -> Option<(i64, 
     });
     let token_init = object(&[
         ("method", &"POST".into()),
-        ("headers", &to_js(&json!({ "Accept": "application/json", "Content-Type": "application/json" }))),
+        (
+            "headers",
+            &to_js(&json!({ "Accept": "application/json", "Content-Type": "application/json" })),
+        ),
         ("body", &JsValue::from_str(&body.to_string())),
     ]);
     let token = fetch_json("https://github.com/login/oauth/access_token", &token_init).await;
-    let access_token = token.get("access_token").and_then(Value::as_str).filter(|t| !t.is_empty())?;
+    let access_token = token
+        .get("access_token")
+        .and_then(Value::as_str)
+        .filter(|t| !t.is_empty())?;
     let user_headers = json!({
         "Authorization": format!("Bearer {access_token}"),
         "Accept": "application/vnd.github+json",
         "User-Agent": "voice-control-mcp",
     });
-    let user = fetch_json("https://api.github.com/user", &object(&[("headers", &to_js(&user_headers))])).await;
+    let user = fetch_json(
+        "https://api.github.com/user",
+        &object(&[("headers", &to_js(&user_headers))]),
+    )
+    .await;
     let id = user.get("id").filter(|id| id.is_number()).and_then(Value::as_f64)?;
     let login = user.get("login").and_then(Value::as_str).filter(|l| !l.is_empty())?;
     Some((id as i64, login.to_string()))

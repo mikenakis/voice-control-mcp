@@ -62,7 +62,9 @@ pub struct HookEvent {
 impl HookEvent {
     /// [Claude] Returns the hook input in `line`, or nothing when it is not a JSON object with a `hook_event_name`.
     pub fn parse(line: &str) -> Option<HookEvent> {
-        let Ok(Value::Object(fields)) = serde_json::from_str::<Value>(line) else { return None };
+        let Ok(Value::Object(fields)) = serde_json::from_str::<Value>(line) else {
+            return None;
+        };
         let name = fields.get("hook_event_name")?.as_str()?.to_string();
         Some(HookEvent { name, fields })
     }
@@ -189,7 +191,10 @@ pub fn event_hook(events_file: &Path, windows: bool) -> HookCommand {
     let file = events_file.to_string_lossy();
     if windows {
         let exe = crate::paths::exe().to_string_lossy().into_owned();
-        return HookCommand::Exec { command: exe, args: vec!["append-event".into(), file.into_owned()] };
+        return HookCommand::Exec {
+            command: exe,
+            args: vec!["append-event".into(), file.into_owned()],
+        };
     }
     let q = shell_quote(&file);
     HookCommand::Shell(format!("cat >> {q}; echo >> {q}"))
@@ -229,7 +234,10 @@ pub fn claude_settings(o: &SessionOptions, windows: bool) -> Value {
 /// The claude command line for a session. Pure, so tests can check it.
 /// [Claude] With `settings_file`, --settings names that file, which the caller writes, instead of carrying the settings.
 pub fn claude_args(o: &SessionOptions, windows: bool, settings_file: Option<&Path>) -> Vec<String> {
-    let mut args = vec![if o.remote_control { "--remote-control" } else { "--name" }.to_string(), o.name.clone()];
+    let mut args = vec![
+        if o.remote_control { "--remote-control" } else { "--name" }.to_string(),
+        o.name.clone(),
+    ];
     args.push("--dangerously-skip-permissions".into());
     args.push("--settings".into());
     args.push(match settings_file {
@@ -294,7 +302,11 @@ pub fn screen_text(screen: &str) -> String {
 pub fn find_claude(home: &Path) -> PathBuf {
     if !cfg!(windows) {
         let native = home.join(".local/bin/claude");
-        return if native.exists() { native } else { PathBuf::from("claude") };
+        return if native.exists() {
+            native
+        } else {
+            PathBuf::from("claude")
+        };
     }
     let path = std::env::var_os("PATH").unwrap_or_default();
     std::iter::once(home.join(".local").join("bin"))
@@ -335,7 +347,10 @@ impl Shared {
         let _ = file.write_all(bytes);
         self.screen_bytes += bytes.len() as u64;
         if self.screen_bytes >= SCREEN_FILE_MAX_BYTES {
-            let _ = write!(file, "\r\n=== screen file full ({SCREEN_FILE_MAX_BYTES} bytes): nothing more is written ===\r\n");
+            let _ = write!(
+                file,
+                "\r\n=== screen file full ({SCREEN_FILE_MAX_BYTES} bytes): nothing more is written ===\r\n"
+            );
         }
     }
 
@@ -400,7 +415,10 @@ impl PtySession {
         // [Claude] their JSON, and a Windows command line holds at most 32,767 characters.
         let settings_file = windows.then(|| {
             let name = o.events_file.to_string_lossy();
-            PathBuf::from(format!("{}.settings.json", name.strip_suffix(".jsonl").unwrap_or(&name)))
+            PathBuf::from(format!(
+                "{}.settings.json",
+                name.strip_suffix(".jsonl").unwrap_or(&name)
+            ))
         });
         if let Some(file) = &settings_file {
             let text = serde_json::to_string_pretty(&claude_settings(&o, windows)).expect("settings always serialize");
@@ -408,7 +426,12 @@ impl PtySession {
         }
 
         let pty = portable_pty::native_pty_system()
-            .openpty(portable_pty::PtySize { rows: ROWS, cols: COLUMNS, pixel_width: 0, pixel_height: 0 })
+            .openpty(portable_pty::PtySize {
+                rows: ROWS,
+                cols: COLUMNS,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
             .map_err(std::io::Error::other)?;
         let mut command = portable_pty::CommandBuilder::new(claude);
         command.args(claude_args(&o, windows, settings_file.as_deref()));
@@ -426,8 +449,11 @@ impl PtySession {
         let mut child = match pty.slave.spawn_command(command) {
             Ok(child) => child,
             Err(e) => {
-                let reason =
-                    if o.cwd.exists() { e.to_string() } else { format!("the working folder {} does not exist", o.cwd.display()) };
+                let reason = if o.cwd.exists() {
+                    e.to_string()
+                } else {
+                    format!("the working folder {} does not exist", o.cwd.display())
+                };
                 let text = format!("\r\nCould not start {}: {reason}\r\n", claude.display());
                 events.send(SessionEvent::Exit(None, screen_text(&text)));
                 return Err(std::io::Error::other(text.trim().to_string()));
@@ -452,7 +478,10 @@ impl PtySession {
             writer,
         }));
         let what = if o.resume { "resumed" } else { "started" };
-        shared.lock().unwrap().write_screen_file(format!("\r\n=== {} {what} {} ===\r\n", timestamp(), o.name).as_bytes());
+        shared
+            .lock()
+            .unwrap()
+            .write_screen_file(format!("\r\n=== {} {what} {} ===\r\n", timestamp(), o.name).as_bytes());
 
         // [Claude] Read what the terminal shows, keep its end, and notice the question whether to trust the folder.
         let reading = {
@@ -575,14 +604,19 @@ impl PtySession {
                 events.send(SessionEvent::Exit(code, tail));
             });
         }
-        Ok(PtySession { shared, killer: Mutex::new(killer) })
+        Ok(PtySession {
+            shared,
+            killer: Mutex::new(killer),
+        })
     }
 }
 
 /// [Claude] Reads the lines added to the events file since the last read and reports them.
 fn poll(s: &mut Shared, file: &Path, events: &SessionEvents) {
     let Ok(mut f) = File::open(file) else { return };
-    let Ok(size) = f.metadata().map(|m| m.len()) else { return };
+    let Ok(size) = f.metadata().map(|m| m.len()) else {
+        return;
+    };
     if size <= s.offset {
         return;
     }
@@ -591,7 +625,9 @@ fn poll(s: &mut Shared, file: &Path, events: &SessionEvents) {
         return;
     }
     // [Claude] Wait for a whole line.
-    let Some(end) = buf.iter().rposition(|b| *b == b'\n') else { return };
+    let Some(end) = buf.iter().rposition(|b| *b == b'\n') else {
+        return;
+    };
     s.offset += end as u64 + 1;
     let text = String::from_utf8_lossy(&buf[..end]).into_owned();
     for line in text.split('\n') {
@@ -687,7 +723,10 @@ impl SessionHandle for PtySession {
 pub fn pty_session_factory(home: &Path) -> SessionFactory {
     let claude = find_claude(home);
     Box::new(move |o, events| {
-        let report = SessionEvents { serial: events.serial, tx: events.tx.clone() };
+        let report = SessionEvents {
+            serial: events.serial,
+            tx: events.tx.clone(),
+        };
         match PtySession::start(o, events, &claude) {
             Ok(session) => Box::new(session),
             Err(e) => {
@@ -751,7 +790,10 @@ mod tests {
         let a = claude_args(&base, false, None);
         assert_eq!(a[..3], ["--name", "j1: x", "--dangerously-skip-permissions"]);
         assert!(!a.contains(&"--permission-mode".to_string()));
-        let remote = SessionOptions { remote_control: true, ..options() };
+        let remote = SessionOptions {
+            remote_control: true,
+            ..options()
+        };
         assert_eq!(claude_args(&remote, false, None)[..2], ["--remote-control", "j1: x"]);
         // [Claude] The warning of --dangerously-skip-permissions would wait for an answer in the terminal.
         assert_eq!(settings_of(&a)["skipDangerousModePermissionPrompt"], json!(true));
@@ -760,10 +802,23 @@ mod tests {
         assert_eq!(settings["hooks"]["PermissionRequest"][0]["hooks"][0]["command"], "hook");
         assert_eq!(settings["hooks"]["SessionStart"], settings["hooks"]["Stop"]);
         assert_eq!(settings["hooks"]["StopFailure"], settings["hooks"]["Stop"]);
-        assert_eq!(settings["hooks"]["Stop"][0]["hooks"][0]["command"], r#"cat >> '/s/it'\''s.jsonl'; echo >> '/s/it'\''s.jsonl'"#);
+        assert_eq!(
+            settings["hooks"]["Stop"][0]["hooks"][0]["command"],
+            r#"cat >> '/s/it'\''s.jsonl'; echo >> '/s/it'\''s.jsonl'"#
+        );
         assert_eq!(settings.get("permissions"), None);
-        assert_eq!(settings["hooks"]["PreToolUse"], json!([{ "matcher": "*", "hooks": settings["hooks"]["Stop"][0]["hooks"] }]));
-        let r = claude_args(&SessionOptions { resume: true, ..options() }, false, None);
+        assert_eq!(
+            settings["hooks"]["PreToolUse"],
+            json!([{ "matcher": "*", "hooks": settings["hooks"]["Stop"][0]["hooks"] }])
+        );
+        let r = claude_args(
+            &SessionOptions {
+                resume: true,
+                ..options()
+            },
+            false,
+            None,
+        );
         assert_eq!(r[r.len() - 4..], ["--resume", "abc", "--", "do it"]);
     }
 
@@ -793,7 +848,10 @@ mod tests {
 
     #[test]
     fn terminal_text() {
-        assert_eq!(flat_text("\x1b]0;title\x07Do you \x1b[1mtrust\x1b[0m this\r\n folder?"), "Doyoutrustthisfolder?");
+        assert_eq!(
+            flat_text("\x1b]0;title\x07Do you \x1b[1mtrust\x1b[0m this\r\n folder?"),
+            "Doyoutrustthisfolder?"
+        );
         assert_eq!(screen_text("a\r\n\r\nb\x1b[2K"), "a\nb");
     }
 

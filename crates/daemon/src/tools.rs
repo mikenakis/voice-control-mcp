@@ -58,7 +58,11 @@ pub fn spoken_duration(ms: u64) -> String {
         return count(minutes, "minute");
     }
     let (hours, rest) = (minutes / 60, minutes % 60);
-    if rest == 0 { count(hours, "hour") } else { format!("{} and {}", count(hours, "hour"), count(rest, "minute")) }
+    if rest == 0 {
+        count(hours, "hour")
+    } else {
+        format!("{} and {}", count(hours, "hour"), count(rest, "minute"))
+    }
 }
 
 /// [Claude] "4", "step 4", 4 → 4; anything else → nothing.
@@ -73,7 +77,9 @@ pub fn step_number(raw: Option<&Value>) -> Option<u64> {
 /// [Claude] An automatic step older than the latest note is left out, because a later note already says more.
 /// [Claude] Without `after`, only the latest step.
 pub fn new_steps(job: &Job, after: Option<u64>) -> Vec<ProgressStep> {
-    let Some(after) = after else { return latest_step(job).into_iter().collect() };
+    let Some(after) = after else {
+        return latest_step(job).into_iter().collect();
+    };
     let mut steps: Vec<ProgressStep> = job.notes.iter().flatten().filter(|s| s.n > after).cloned().collect();
     let newest_note = steps.last().map_or(0, |s| s.n);
     if let Some(auto) = job.auto_step.as_ref().filter(|a| a.n > after && a.n > newest_note) {
@@ -112,7 +118,12 @@ fn heard_marker(job: &Job) -> String {
 /// [Claude] it last showed signs of life.
 pub fn activity(job: &Job, now: u64, after: Option<u64>) -> String {
     let since = job.activity_at.unwrap_or(job.updated_at);
-    format!("{} Last activity {} ago.{}", spoken_steps(job, after), spoken_duration(now.saturating_sub(since)), heard_marker(job))
+    format!(
+        "{} Last activity {} ago.{}",
+        spoken_steps(job, after),
+        spoken_duration(now.saturating_sub(since)),
+        heard_marker(job)
+    )
 }
 
 fn ref_of(job: &Job) -> String {
@@ -145,8 +156,12 @@ pub fn describe(job: &Job, now: u64, after: Option<u64>) -> String {
                 format!("{subject} wrote: {explanation}\n\nThen it {asked}")
             }
         }
-        Status::Done => format!("{subject} finished. {}", job.last_reply.as_deref().unwrap_or("")).trim().to_string(),
-        Status::Failed => format!("{subject} failed. {}", job.error.as_deref().unwrap_or("")).trim().to_string(),
+        Status::Done => format!("{subject} finished. {}", job.last_reply.as_deref().unwrap_or(""))
+            .trim()
+            .to_string(),
+        Status::Failed => format!("{subject} failed. {}", job.error.as_deref().unwrap_or(""))
+            .trim()
+            .to_string(),
         Status::Stopped => format!("{subject} was stopped."),
         Status::Held => format!(
             "{subject} holds this until Voice Control MCP has restarted to apply an update. It starts by itself as soon as \
@@ -155,8 +170,10 @@ pub fn describe(job: &Job, now: u64, after: Option<u64>) -> String {
     }
 }
 
-static YES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(yes|yeah|yep|yup|sure|ok(ay)?|allow|approve|go ahead|do it)\b").unwrap());
-static NO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(no|nope|nah|deny|don'?t|do not|stop|cancel)\b").unwrap());
+static YES: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)^(yes|yeah|yep|yup|sure|ok(ay)?|allow|approve|go ahead|do it)\b").unwrap());
+static NO: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)^(no|nope|nah|deny|don'?t|do not|stop|cancel)\b").unwrap());
 
 /// Wait while the job works, up to `seconds`; then the job as it is.
 /// [Claude] Progress steps do not end the wait, because a result that arrives in the background can cut voice Claude
@@ -189,7 +206,11 @@ fn nothing_sent() -> String {
 }
 
 fn current(runner: &Mutex<JobRunner>) -> Result<Job> {
-    runner.lock().unwrap().current().ok_or_else(|| VoiceControlError::new(nothing_sent()))
+    runner
+        .lock()
+        .unwrap()
+        .current()
+        .ok_or_else(|| VoiceControlError::new(nothing_sent()))
 }
 
 fn run(runner: &Mutex<JobRunner>, name: &str, args: &Map<String, Value>, waits: &Waits) -> Result<ToolResult> {
@@ -199,7 +220,10 @@ fn run(runner: &Mutex<JobRunner>, name: &str, args: &Map<String, Value>, waits: 
         "send_to_claude_code" => {
             let message = js::text(args.get("message"));
             let wait = waits(name);
-            let folder = args.get("folder").filter(|v| !js::text(Some(v)).is_empty()).map(|v| js::text(Some(v)));
+            let folder = args
+                .get("folder")
+                .filter(|v| !js::text(Some(v)).is_empty())
+                .map(|v| js::text(Some(v)));
             let latest = runner.lock().unwrap().current();
             // [Claude] Start new work in another folder than that of the current work, because Claude Code fixes the
             // [Claude] folder of a session when it starts.
@@ -227,7 +251,11 @@ fn run(runner: &Mutex<JobRunner>, name: &str, args: &Map<String, Value>, waits: 
                     format!("Sent to {machine_name}.")
                 };
                 let text = if job.status == Status::Working {
-                    format!("{how} It's working on it.{}{}", spoken_steps(&job, Some(before)), heard_marker(&job))
+                    format!(
+                        "{how} It's working on it.{}{}",
+                        spoken_steps(&job, Some(before)),
+                        heard_marker(&job)
+                    )
                 } else if queued {
                     format!("{how} {}", describe(&job, now_ms(), None))
                 } else {
@@ -237,7 +265,10 @@ fn run(runner: &Mutex<JobRunner>, name: &str, args: &Map<String, Value>, waits: 
             }
             let started = runner.lock().unwrap().start(&message, folder.as_deref(), false)?;
             let job = settle(runner, &started.id, wait)?;
-            let (home, jobs_dir) = { let runner = runner.lock().unwrap(); (runner.home().to_path_buf(), runner.jobs_dir()) };
+            let (home, jobs_dir) = {
+                let runner = runner.lock().unwrap();
+                (runner.home().to_path_buf(), runner.jobs_dir())
+            };
             let text = if job.status == Status::Working {
                 format!(
                     "Sent to {machine_name} as new work, in {}. It's working on it.{}{}",
@@ -264,7 +295,11 @@ fn run(runner: &Mutex<JobRunner>, name: &str, args: &Map<String, Value>, waits: 
             Ok(ToolResult::ok(describe(&job, now_ms(), None)))
         }
 
-        "get_status" => Ok(ToolResult::ok(describe(&current(runner)?, now_ms(), step_number(args.get("after"))))),
+        "get_status" => Ok(ToolResult::ok(describe(
+            &current(runner)?,
+            now_ms(),
+            step_number(args.get("after")),
+        ))),
 
         "anything_waiting" => {
             let (notices, job) = {
@@ -278,7 +313,11 @@ fn run(runner: &Mutex<JobRunner>, name: &str, args: &Map<String, Value>, waits: 
                 }
                 Some(job) => format!("Nothing needs you right now. {}", describe(&job, now_ms(), None)),
             };
-            Ok(ToolResult::ok(if notices.is_empty() { text } else { format!("{notices} {text}") }))
+            Ok(ToolResult::ok(if notices.is_empty() {
+                text
+            } else {
+                format!("{notices} {text}")
+            }))
         }
 
         "answer" => {
@@ -320,7 +359,11 @@ fn run(runner: &Mutex<JobRunner>, name: &str, args: &Map<String, Value>, waits: 
                 let told = format!("Told {machine_name} {decision}.");
                 let text = if after.status == Status::Working {
                     let next = if yes { "It's carrying on." } else { "It won't do that." };
-                    format!("{told} {next}{}{}", spoken_steps(&after, Some(before)), heard_marker(&after))
+                    format!(
+                        "{told} {next}{}{}",
+                        spoken_steps(&after, Some(before)),
+                        heard_marker(&after)
+                    )
                 } else {
                     format!("{told} {}", describe(&after, now_ms(), None))
                 };
@@ -329,7 +372,11 @@ fn run(runner: &Mutex<JobRunner>, name: &str, args: &Map<String, Value>, waits: 
             runner.lock().unwrap().send(&job.id, &answer)?;
             let after = settle(runner, &job.id, waits(name))?;
             let text = if after.status == Status::Working {
-                format!("Sent your answer to {machine_name}. It's working on it.{}{}", spoken_steps(&after, Some(before)), heard_marker(&after))
+                format!(
+                    "Sent your answer to {machine_name}. It's working on it.{}{}",
+                    spoken_steps(&after, Some(before)),
+                    heard_marker(&after)
+                )
             } else {
                 describe(&after, now_ms(), None)
             };
@@ -343,8 +390,11 @@ fn run(runner: &Mutex<JobRunner>, name: &str, args: &Map<String, Value>, waits: 
             if job.as_ref().is_some_and(|j| j.status == Status::Stopped) {
                 return Ok(ToolResult::ok(format!("{subject} is already stopped.")));
             }
-            let Some(job) = job.filter(|j| matches!(j.status, Status::Working | Status::Permission | Status::Held)) else {
-                return Ok(ToolResult::ok(format!("{subject} isn't working on anything, so there is nothing to stop.")));
+            let Some(job) = job.filter(|j| matches!(j.status, Status::Working | Status::Permission | Status::Held))
+            else {
+                return Ok(ToolResult::ok(format!(
+                    "{subject} isn't working on anything, so there is nothing to stop."
+                )));
             };
             r.stop(Some(&job.id))?;
             Ok(ToolResult::ok(format!(

@@ -23,7 +23,9 @@ pub const RESTART_POLL_MS: u64 = 500;
 // [Claude] reconnect.
 // [Claude] The work on the machines is not affected, so voice Claude only needs to ask again.
 pub fn relay_restarting() -> ToolResult {
-    ToolResult::error("Voice Control MCP is restarting. Try again in a few seconds; the work on the machine keeps running.")
+    ToolResult::error(
+        "Voice Control MCP is restarting. Try again in a few seconds; the work on the machine keeps running.",
+    )
 }
 
 pub fn late() -> ToolResult {
@@ -65,8 +67,13 @@ pub type Machines = IndexMap<String, SeenMachine>;
 /// [Claude] Returns the record of the machines in `stored`, leaving out any entry that is not a machine, so that an
 /// [Claude] entry written by an older version never locks the Durable Object out of the other machines.
 pub fn machines_from(stored: Value) -> Machines {
-    let Value::Object(entries) = stored else { return Machines::new() };
-    entries.into_iter().filter_map(|(key, entry)| Some((key, serde_json::from_value(entry).ok()?))).collect()
+    let Value::Object(entries) = stored else {
+        return Machines::new();
+    };
+    entries
+        .into_iter()
+        .filter_map(|(key, entry)| Some((key, serde_json::from_value(entry).ok()?)))
+        .collect()
 }
 
 /// [Claude] Returns how long a call of the action `name` waits for the answer of the machine.
@@ -79,7 +86,9 @@ pub fn call_timeout_ms(name: &str) -> u64 {
 
 /// [Claude] Returns how voice Claude names `machine`, falling back to the machine itself for one never seen.
 pub fn name_of(machines: &Machines, machine: &str) -> String {
-    machines.get(machine).map_or_else(|| capital(machine), |m| m.known.name.clone())
+    machines
+        .get(machine)
+        .map_or_else(|| capital(machine), |m| m.known.name.clone())
 }
 
 /// [Claude] Returns what voice Claude hears about `machine`, which is not connected, at the time `now`.
@@ -88,7 +97,10 @@ pub fn offline(config: &Config, machines: &Machines, machine: &str, now: f64) ->
     let ago = match known.map(|k| k.last_seen).filter(|last| *last != 0.0) {
         Some(last) => {
             let mins = ((now - last) / 60_000.0).round().max(1.0) as i64;
-            format!(" It was last connected {mins} minute{} ago.", if mins == 1 { "" } else { "s" })
+            format!(
+                " It was last connected {mins} minute{} ago.",
+                if mins == 1 { "" } else { "s" }
+            )
         }
         None => String::new(),
     };
@@ -140,8 +152,19 @@ mod tests {
     }
 
     fn seen(machine: &str, name: &str, last_seen: f64) -> (String, SeenMachine) {
-        let known = KnownMachine { machine: machine.into(), prefix: "m".into(), name: name.into() };
-        (machine.to_string(), SeenMachine { known, last_seen, restarting_at: None })
+        let known = KnownMachine {
+            machine: machine.into(),
+            prefix: "m".into(),
+            name: name.into(),
+        };
+        (
+            machine.to_string(),
+            SeenMachine {
+                known,
+                last_seen,
+                restarting_at: None,
+            },
+        )
     }
 
     #[test]

@@ -54,7 +54,10 @@ fn name(socket: &str) -> io::Result<interprocess::local_socket::Name<'_>> {
 fn read_head(reader: &mut impl BufRead) -> io::Result<(String, Option<usize>)> {
     let mut first = String::new();
     if reader.read_line(&mut first)? == 0 {
-        return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "the connection closed before a request"));
+        return Err(io::Error::new(
+            io::ErrorKind::UnexpectedEof,
+            "the connection closed before a request",
+        ));
     }
     let mut length = None;
     loop {
@@ -166,10 +169,16 @@ fn serve_one(conn: Stream, handler: &Handler) -> io::Result<()> {
     let method = parts.next().unwrap_or("").to_string();
     let path = parts.next().unwrap_or("/").to_string();
     let reply = match read_body(&mut reader, length, false) {
-        Err(e) if e.to_string() == "Request too large." => Reply::new(413, serde_json::json!({ "error": "Request too large." })),
+        Err(e) if e.to_string() == "Request too large." => {
+            Reply::new(413, serde_json::json!({ "error": "Request too large." }))
+        }
         Err(e) => return Err(e),
         Ok(bytes) => {
-            let body = if bytes.is_empty() { Ok(Value::Object(Default::default())) } else { serde_json::from_slice(&bytes) };
+            let body = if bytes.is_empty() {
+                Ok(Value::Object(Default::default()))
+            } else {
+                serde_json::from_slice(&bytes)
+            };
             match body {
                 Err(_) => Reply::new(400, serde_json::json!({ "error": "The request is not JSON." })),
                 Ok(body) => {
@@ -220,14 +229,28 @@ pub fn call(socket: &str, method: &str, path: &str, body: Option<&Value>) -> Res
         "{method} {path} HTTP/1.1\r\nHost: voice-control-mcp\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         text.len()
     );
-    conn.write_all(head.as_bytes()).and_then(|_| conn.write_all(text.as_bytes())).and_then(|_| conn.flush()).map_err(CallError::Io)?;
+    conn.write_all(head.as_bytes())
+        .and_then(|_| conn.write_all(text.as_bytes()))
+        .and_then(|_| conn.flush())
+        .map_err(CallError::Io)?;
     let mut reader = BufReader::new(conn);
     let (first, length) = read_head(&mut reader).map_err(CallError::Io)?;
-    let status: u16 = first.split_whitespace().nth(1).and_then(|s| s.parse().ok()).unwrap_or(500);
+    let status: u16 = first
+        .split_whitespace()
+        .nth(1)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(500);
     let bytes = read_body(&mut reader, length, true).map_err(CallError::Io)?;
-    let parsed: Value = if bytes.is_empty() { Value::Object(Default::default()) } else { serde_json::from_slice(&bytes).unwrap_or(Value::Null) };
+    let parsed: Value = if bytes.is_empty() {
+        Value::Object(Default::default())
+    } else {
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null)
+    };
     if status >= 400 {
-        let message = parsed.get("error").and_then(Value::as_str).map_or(format!("HTTP {status}"), str::to_string);
+        let message = parsed
+            .get("error")
+            .and_then(Value::as_str)
+            .map_or(format!("HTTP {status}"), str::to_string);
         return Err(CallError::Refused(status, message));
     }
     Ok(parsed)

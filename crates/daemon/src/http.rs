@@ -16,5 +16,8 @@ pub fn install_crypto() {
 /// [Claude] Returns an HTTP client that gives up on a request after 30 s.
 pub fn agent() -> ureq::Agent {
     install_crypto();
-    ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(30))).build().new_agent()
+    ureq::Agent::config_builder()
+        .timeout_global(Some(std::time::Duration::from_secs(30)))
+        .build()
+        .new_agent()
 }

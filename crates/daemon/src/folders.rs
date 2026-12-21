@@ -18,7 +18,10 @@ use std::process::{Command, Stdio};
 pub fn resolve_folder(input: Option<&str>, home: &Path, jobs_dir: &Path, outside_home: bool) -> Result<PathBuf> {
     let Some(raw) = input.map(str::trim).filter(|s| !s.is_empty()) else {
         std::fs::create_dir_all(jobs_dir).map_err(|e| {
-            VoiceControlError::new(format!("Voice Control MCP could not create the jobs folder {}: {e}", jobs_dir.display()))
+            VoiceControlError::new(format!(
+                "Voice Control MCP could not create the jobs folder {}: {e}",
+                jobs_dir.display()
+            ))
         })?;
         return Ok(real_path(jobs_dir).unwrap_or_else(|_| jobs_dir.to_path_buf()));
     };
@@ -92,7 +95,10 @@ fn git_or_nothing(cwd: &Path, args: &[&str]) -> Option<String> {
 /// [Claude] Claude Code must trust `folder` or a folder above it; `trust_folder` sees to that.
 pub fn prepare_workplace(folder: &Path) -> Workplace {
     let repo = repo_root(folder);
-    let mut place = Workplace { cwd: folder.to_path_buf(), ..Default::default() };
+    let mut place = Workplace {
+        cwd: folder.to_path_buf(),
+        ..Default::default()
+    };
     if let Some(repo) = &repo {
         place.branch = git_or_nothing(repo, &["branch", "--show-current"]);
         place.start_commit = git_or_nothing(repo, &["rev-parse", "--verify", "--quiet", "HEAD"]);
@@ -109,7 +115,11 @@ pub fn prepare_workplace(folder: &Path) -> Workplace {
 /// [Claude] session only.
 pub fn trust_folder(config: &Path, folder: &Path, home: &Path) -> Result<()> {
     let fail = |what: &dyn std::fmt::Display| {
-        VoiceControlError::new(format!("Voice Control MCP could not mark {} as trusted in {}: {what}", folder.display(), config.display()))
+        VoiceControlError::new(format!(
+            "Voice Control MCP could not mark {} as trusted in {}: {what}",
+            folder.display(),
+            config.display()
+        ))
     };
     // [Claude] Write through a link to the file, if `config` is one, instead of replacing the link with a file.
     let config = real_path(config).unwrap_or_else(|_| config.to_path_buf());
@@ -118,11 +128,17 @@ pub fn trust_folder(config: &Path, folder: &Path, home: &Path) -> Result<()> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => json!({}),
         Err(e) => return Err(fail(&e)),
     };
-    let top = root.as_object_mut().ok_or_else(|| fail(&"the file does not hold a JSON object"))?;
+    let top = root
+        .as_object_mut()
+        .ok_or_else(|| fail(&"the file does not hold a JSON object"))?;
     let projects = top.entry("projects").or_insert_with(|| json!({}));
-    let projects = projects.as_object_mut().ok_or_else(|| fail(&"its \"projects\" is not a JSON object"))?;
+    let projects = projects
+        .as_object_mut()
+        .ok_or_else(|| fail(&"its \"projects\" is not a JSON object"))?;
     let trusted = |dir: &Path| {
-        projects.iter().any(|(key, entry)| same_path(Path::new(key), dir) && entry["hasTrustDialogAccepted"] == json!(true))
+        projects
+            .iter()
+            .any(|(key, entry)| same_path(Path::new(key), dir) && entry["hasTrustDialogAccepted"] == json!(true))
     };
     if folder.ancestors().filter(|dir| !same_path(dir, home)).any(trusted) {
         return Ok(());
@@ -148,7 +164,8 @@ pub fn trust_folder(config: &Path, folder: &Path, home: &Path) -> Result<()> {
 fn write_replacing(file: &Path, text: &str) -> std::io::Result<()> {
     let temp = file.with_file_name(format!(
         "{}.voice-control-{}.tmp",
-        file.file_name().map_or_else(Default::default, |n| n.to_string_lossy().into_owned()),
+        file.file_name()
+            .map_or_else(Default::default, |n| n.to_string_lossy().into_owned()),
         std::process::id()
     ));
     let mut options = fs::OpenOptions::new();
@@ -187,8 +204,14 @@ mod tests {
         fs::create_dir_all(home.join("projects/x")).unwrap();
         assert_eq!(resolve_folder(None, &home, &jobs, false).unwrap(), jobs);
         assert!(jobs.is_dir());
-        assert_eq!(resolve_folder(Some("~/projects/x"), &home, &jobs, false).unwrap(), home.join("projects/x"));
-        assert_eq!(resolve_folder(Some("projects/x"), &home, &jobs, false).unwrap(), home.join("projects/x"));
+        assert_eq!(
+            resolve_folder(Some("~/projects/x"), &home, &jobs, false).unwrap(),
+            home.join("projects/x")
+        );
+        assert_eq!(
+            resolve_folder(Some("projects/x"), &home, &jobs, false).unwrap(),
+            home.join("projects/x")
+        );
     }
 
     #[test]
@@ -196,13 +219,20 @@ mod tests {
         let (home, outside) = (temp_dir(), temp_dir());
         let jobs = home.join("jobs");
         fs::write(home.join("f"), "").unwrap();
-        let error = |input: &Path| resolve_folder(Some(&input.to_string_lossy()), &home, &jobs, false).unwrap_err().message;
+        let error = |input: &Path| {
+            resolve_folder(Some(&input.to_string_lossy()), &home, &jobs, false)
+                .unwrap_err()
+                .message
+        };
         assert!(error(Path::new("nope")).contains("There is no folder"));
         assert!(error(Path::new("f")).contains("not a folder"));
         assert!(error(&home).contains("Jobs can't run in the home folder"));
         assert!(error(Path::new("~")).contains("Jobs can't run in the home folder"));
         assert!(error(&outside).contains("outside the home folder"));
-        assert_eq!(resolve_folder(Some(&outside.to_string_lossy()), &home, &jobs, true).unwrap(), outside);
+        assert_eq!(
+            resolve_folder(Some(&outside.to_string_lossy()), &home, &jobs, true).unwrap(),
+            outside
+        );
         // a symlink inside home that points outside is still outside
         #[cfg(unix)]
         {
@@ -216,7 +246,13 @@ mod tests {
         let home = temp_dir();
         let docs = home.join("Documents");
         fs::create_dir(&docs).unwrap();
-        assert_eq!(prepare_workplace(&docs), Workplace { cwd: docs.clone(), ..Default::default() });
+        assert_eq!(
+            prepare_workplace(&docs),
+            Workplace {
+                cwd: docs.clone(),
+                ..Default::default()
+            }
+        );
     }
 
     #[test]
@@ -226,7 +262,12 @@ mod tests {
         fs::create_dir(repo.join("src")).unwrap();
         let head = git_out(&repo, &["rev-parse", "HEAD"]);
         let w = prepare_workplace(&repo.join("src"));
-        let expected = Workplace { cwd: repo.join("src"), repo: Some(repo.clone()), branch: Some("main".into()), start_commit: Some(head) };
+        let expected = Workplace {
+            cwd: repo.join("src"),
+            repo: Some(repo.clone()),
+            branch: Some("main".into()),
+            start_commit: Some(head),
+        };
         assert_eq!(w, expected);
         // no worktrees, no new branches
         assert_eq!(git_out(&repo, &["worktree", "list"]).lines().count(), 1);
@@ -238,8 +279,21 @@ mod tests {
         let home = temp_dir();
         let repo = home.join("empty");
         fs::create_dir(&repo).unwrap();
-        assert!(Command::new("git").arg("-C").arg(&repo).args(["init", "-q", "-b", "main"]).status().unwrap().success());
-        let expected = Workplace { cwd: repo.clone(), repo: Some(repo.clone()), branch: Some("main".into()), ..Default::default() };
+        assert!(
+            Command::new("git")
+                .arg("-C")
+                .arg(&repo)
+                .args(["init", "-q", "-b", "main"])
+                .status()
+                .unwrap()
+                .success()
+        );
+        let expected = Workplace {
+            cwd: repo.clone(),
+            repo: Some(repo.clone()),
+            branch: Some("main".into()),
+            ..Default::default()
+        };
         assert_eq!(prepare_workplace(&repo), expected);
     }
 
@@ -252,7 +306,11 @@ mod tests {
         let home = temp_dir();
         let config = home.join(".claude.json");
         let docs = home.join("Documents");
-        fs::write(&config, r#"{"oauthAccount":{"x":1},"projects":{"/elsewhere":{"hasTrustDialogAccepted":true,"n":2}}}"#).unwrap();
+        fs::write(
+            &config,
+            r#"{"oauthAccount":{"x":1},"projects":{"/elsewhere":{"hasTrustDialogAccepted":true,"n":2}}}"#,
+        )
+        .unwrap();
         trust_folder(&config, &docs, &home).unwrap();
         let key = docs.to_string_lossy().replace('\\', "/");
         let expected = json!({
@@ -281,7 +339,10 @@ mod tests {
         trust_folder(&config, &home.join("a/b"), &home).unwrap();
         assert_eq!(read_json(&config), original);
         trust_folder(&config, &home.join("c"), &home).unwrap();
-        assert_eq!(read_json(&config)["projects"][key(&home.join("c"))], json!({ "hasTrustDialogAccepted": true }));
+        assert_eq!(
+            read_json(&config)["projects"][key(&home.join("c"))],
+            json!({ "hasTrustDialogAccepted": true })
+        );
     }
 
     #[test]

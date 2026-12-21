@@ -15,7 +15,10 @@ pub struct Folders {
 impl Folders {
     pub fn find() -> Self {
         let state = paths::state_dir();
-        Self { repository: paths::repo_root(), state: std::path::absolute(&state).unwrap_or(state) }
+        Self {
+            repository: paths::repo_root(),
+            state: std::path::absolute(&state).unwrap_or(state),
+        }
     }
 
     pub fn log_file(&self) -> PathBuf {

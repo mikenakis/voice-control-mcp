@@ -61,9 +61,15 @@ fn embed_resources(out_dir: &Path, ico_path: &Path) {
     // [Claude] Its icon has the lowest ID of the icons of the program, so that Windows shows it as the program icon.
     // [Claude] The manifest is resource 1 of type 24 (RT_MANIFEST), where Windows looks for the manifest of a program.
     let rc_path = out_dir.join("VoiceMcp.rc");
-    let manifest_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets").join("voice-control-mcp.manifest");
+    let manifest_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("assets")
+        .join("voice-control-mcp.manifest");
     let literal = |path: &Path| path.display().to_string().replace('\\', "\\\\");
-    let script = format!("1 ICON \"{}\"\n1 24 \"{}\"\n", literal(ico_path), literal(&manifest_path));
+    let script = format!(
+        "1 ICON \"{}\"\n1 24 \"{}\"\n",
+        literal(ico_path),
+        literal(&manifest_path)
+    );
     fs::write(&rc_path, script).unwrap_or_else(|error| panic!("{} can't be written: {error}", rc_path.display()));
     let result = embed_resource::compile(&rc_path, embed_resource::NONE);
     // [Claude] Require the resource compiler on a Windows host, so that a program without its icon and manifest is

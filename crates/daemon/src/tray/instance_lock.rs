@@ -14,10 +14,7 @@ impl InstanceLock {
         // [Claude] Mutex names may not contain backslashes, and the same folder may be spelled in different cases.
         let name = format!(
             "VoiceControlMcp-{}",
-            state_folder
-                .to_string_lossy()
-                .to_lowercase()
-                .replace('\\', "/")
+            state_folder.to_string_lossy().to_lowercase().replace('\\', "/")
         );
         let name = super::wide(name);
         // SAFETY: [Claude] The name is null-terminated and outlives the call.

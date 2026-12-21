@@ -24,7 +24,11 @@ pub struct Notice {
 
 impl Notice {
     pub fn new(title: impl Into<String>, message: impl Into<String>, priority: u8) -> Notice {
-        Notice { title: title.into(), message: message.into(), priority }
+        Notice {
+            title: title.into(),
+            message: message.into(),
+            priority,
+        }
     }
 }
 
@@ -33,11 +37,19 @@ pub type Notifier = Arc<dyn Fn(Notice) + Send + Sync>;
 /// [Claude] Returns the topic in `file`, nothing when notifications aren't set up, or an error when the file holds no
 /// [Claude] valid topic.
 pub fn read_topic(file: &Path) -> Result<Option<String>, String> {
-    let Ok(text) = std::fs::read_to_string(file) else { return Ok(None) };
+    let Ok(text) = std::fs::read_to_string(file) else {
+        return Ok(None);
+    };
     let topic = text.trim();
-    let valid = (20..=64).contains(&topic.len()) && topic.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+    let valid = (20..=64).contains(&topic.len())
+        && topic
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
     if !valid {
-        return Err(format!("The ntfy topic in {} is not a valid topic name.", file.display()));
+        return Err(format!(
+            "The ntfy topic in {} is not a valid topic name.",
+            file.display()
+        ));
     }
     Ok(Some(topic.to_string()))
 }
@@ -52,7 +64,10 @@ pub fn ensure_topic(file: &Path) -> Result<String, String> {
     }
     let mut bytes = [0u8; 18];
     getrandom::fill(&mut bytes).map_err(|e| e.to_string())?;
-    let topic = format!("voice-control-{}", base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes));
+    let topic = format!(
+        "voice-control-{}",
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+    );
     crate::files::write_private(file, format!("{topic}\n").as_bytes()).map_err(|e| e.to_string())?;
     Ok(topic)
 }
@@ -104,7 +119,10 @@ pub fn truncate_utf8(s: &str, max_bytes: usize) -> &str {
 
 /// [Claude] Returns a header value as ASCII, because HTTP headers carry no other characters reliably.
 fn ascii_header(s: &str) -> String {
-    s.chars().map(|c| if (' '..='~').contains(&c) { c } else { '?' }).take(200).collect()
+    s.chars()
+        .map(|c| if (' '..='~').contains(&c) { c } else { '?' })
+        .take(200)
+        .collect()
 }
 
 #[cfg(test)]

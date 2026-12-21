@@ -54,12 +54,25 @@ pub fn show() {
     config.pszContent = content.as_ptr();
     config.pfCallback = Some(callback);
     // SAFETY: [Claude] The strings are null-terminated and outlive the call, which returns when the window closes.
-    unsafe { TaskDialogIndirect(&config, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()) };
+    unsafe {
+        TaskDialogIndirect(
+            &config,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
     OPEN.store(false, Ordering::SeqCst);
 }
 
 /// [Claude] Opens a link of the About window in the default browser.
-unsafe extern "system" fn callback(_window: HWND, message: u32, _wparam: WPARAM, lparam: LPARAM, _data: isize) -> HRESULT {
+unsafe extern "system" fn callback(
+    _window: HWND,
+    message: u32,
+    _wparam: WPARAM,
+    lparam: LPARAM,
+    _data: isize,
+) -> HRESULT {
     if message == TDN_HYPERLINK_CLICKED as u32 {
         let operation = wide("open");
         // SAFETY: [Claude] For TDN_HYPERLINK_CLICKED, `lparam` is the null-terminated target of the link; the strings

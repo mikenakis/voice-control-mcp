@@ -27,7 +27,11 @@ impl LogFile {
     pub fn new(file: impl Into<PathBuf>, max_bytes: u64) -> LogFile {
         let file = file.into();
         let size = fs::metadata(&file).map_or(0, |m| m.len());
-        LogFile { file, max_bytes, size: Mutex::new(size) }
+        LogFile {
+            file,
+            max_bytes,
+            size: Mutex::new(size),
+        }
     }
 
     pub fn append(&self, line: &str) {
@@ -37,7 +41,11 @@ impl LogFile {
             *size = 0;
         }
         let text = format!("{line}\n");
-        let written = OpenOptions::new().create(true).append(true).open(&self.file).and_then(|mut f| f.write_all(text.as_bytes()));
+        let written = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.file)
+            .and_then(|mut f| f.write_all(text.as_bytes()));
         if written.is_ok() {
             *size += text.len() as u64;
         }

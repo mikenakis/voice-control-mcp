@@ -37,7 +37,9 @@ const PREDECESSOR_VARIABLE: &str = "VOICE_CONTROL_PREDECESSOR_PID";
 /// [Claude] Runs the daemon until it is stopped; returns only when it can't run.
 /// [Claude] `start_daemon` starts the daemon itself, once the code is up to date.
 pub fn run_daemon(machine: Option<String>, start_daemon: StartDaemon) -> Result<(), String> {
-    let predecessor = env::var(PREDECESSOR_VARIABLE).ok().and_then(|pid| pid.parse::<u32>().ok());
+    let predecessor = env::var(PREDECESSOR_VARIABLE)
+        .ok()
+        .and_then(|pid| pid.parse::<u32>().ok());
     // SAFETY: [Claude] No other thread runs yet, so none reads the environment while it changes.
     unsafe {
         env::remove_var(PREDECESSOR_VARIABLE);
@@ -68,7 +70,11 @@ pub fn run_daemon(machine: Option<String>, start_daemon: StartDaemon) -> Result<
     let _lock = match InstanceLock::acquire(&folders.state) {
         Ok(Some(lock)) => lock,
         Ok(None) => return Err(report_error("The Voice Control MCP daemon is already running.")),
-        Err(error) => return Err(report_error(&format!("The Voice Control MCP daemon can't create its mutex: {error}"))),
+        Err(error) => {
+            return Err(report_error(&format!(
+                "The Voice Control MCP daemon can't create its mutex: {error}"
+            )));
+        }
     };
     // [Claude] Delete the copy that the previous instance renamed when it replaced itself; a copy that is still running
     // [Claude] is deleted by the next start.
@@ -139,4 +145,3 @@ fn is_same_file(a: &Path, b: &Path) -> bool {
 fn wide(text: impl AsRef<OsStr>) -> Vec<u16> {
     text.as_ref().encode_wide().chain(std::iter::once(0)).collect()
 }
-

@@ -16,7 +16,8 @@ use tungstenite::protocol::frame::coding::CloseCode;
 use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{Message, WebSocket};
 use voice_control_shared::protocol::{
-    AgentToServer, JOB_PREFIX_HEADER, MACHINE_HEADER, MACHINE_NAME_HEADER, ServerToAgent, ToolResult, encode_uri_component,
+    AgentToServer, JOB_PREFIX_HEADER, MACHINE_HEADER, MACHINE_NAME_HEADER, ServerToAgent, ToolResult,
+    encode_uri_component,
 };
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -55,7 +56,10 @@ impl ServerLink {
         crate::http::install_crypto();
         let (commands, inbox) = channel();
         let connected = Arc::new(AtomicBool::new(false));
-        let link = ServerLink { commands: commands.clone(), connected: connected.clone() };
+        let link = ServerLink {
+            commands: commands.clone(),
+            connected: connected.clone(),
+        };
         std::thread::spawn(move || run(o, inbox, commands, connected));
         link
     }
@@ -69,7 +73,11 @@ impl ServerLink {
     /// [Claude] after.
     pub fn stop(&self, code: u16, reason: &str) {
         let (done, wait) = channel();
-        if self.commands.send(Command::Stop(code, reason.to_string(), done)).is_ok() {
+        if self
+            .commands
+            .send(Command::Stop(code, reason.to_string(), done))
+            .is_ok()
+        {
             let _ = wait.recv_timeout(Duration::from_millis(1500));
         }
     }
@@ -96,8 +104,13 @@ fn run(o: ServerLinkOptions, inbox: Receiver<Command>, outbox: Sender<Command>, 
                 failure_logged = false;
                 retry = Duration::from_secs(1);
                 (o.log)(&format!("server link connected to {}", o.url));
-                let hello = AgentToServer::Hello { version: VERSION.into(), host: host_name() };
-                let _ = ws.send(Message::text(serde_json::to_string(&hello).expect("a message always serializes")));
+                let hello = AgentToServer::Hello {
+                    version: VERSION.into(),
+                    host: host_name(),
+                };
+                let _ = ws.send(Message::text(
+                    serde_json::to_string(&hello).expect("a message always serializes"),
+                ));
                 let why = serve(&o, &mut ws, &inbox, &outbox);
                 connected.store(false, Ordering::SeqCst);
                 match why {
@@ -111,7 +124,10 @@ fn run(o: ServerLinkOptions, inbox: Receiver<Command>, outbox: Sender<Command>, 
             Err(why) => {
                 if !failure_logged {
                     failure_logged = true;
-                    (o.log)(&format!("server link can't connect to {} (connection error): {why}; trying again until it connects", o.url));
+                    (o.log)(&format!(
+                        "server link can't connect to {} (connection error): {why}; trying again until it connects",
+                        o.url
+                    ));
                 }
             }
         }
@@ -135,7 +151,11 @@ fn host_name() -> String {
     std::env::var("HOSTNAME")
         .or_else(|_| std::env::var("COMPUTERNAME"))
         .ok()
-        .or_else(|| std::fs::read_to_string("/etc/hostname").ok().map(|h| h.trim().to_string()))
+        .or_else(|| {
+            std::fs::read_to_string("/etc/hostname")
+                .ok()
+                .map(|h| h.trim().to_string())
+        })
         .unwrap_or_default()
 }
 
@@ -143,7 +163,11 @@ fn host_name() -> String {
 /// [Claude] server answers when it refuses the upgrade.
 fn connect(o: &ServerLinkOptions) -> Result<Socket, String> {
     let me = identity();
-    let mut request = o.url.as_str().into_client_request().map_err(|e| format!("the MCP server can't be reached ({e})"))?;
+    let mut request = o
+        .url
+        .as_str()
+        .into_client_request()
+        .map_err(|e| format!("the MCP server can't be reached ({e})"))?;
     // [Claude] Every machine shows the same token, so the headers after it tell the MCP server which machine this is.
     let headers = request.headers_mut();
     let mut put = |name: &'static str, value: String| {
@@ -162,10 +186,22 @@ fn connect(o: &ServerLinkOptions) -> Result<Socket, String> {
         }
         Err(tungstenite::Error::Http(response)) => {
             let status = response.status().as_u16();
-            let body = response.body().as_deref().map(String::from_utf8_lossy).unwrap_or_default();
+            let body = response
+                .body()
+                .as_deref()
+                .map(String::from_utf8_lossy)
+                .unwrap_or_default();
             let body = voice_control_shared::js::take_chars(body.trim(), 200);
-            let shown = if body.is_empty() { String::new() } else { format!(" {}", Value::String(body)) };
-            let refused = if status == 401 { ", so it refuses the agent token" } else { "" };
+            let shown = if body.is_empty() {
+                String::new()
+            } else {
+                format!(" {}", Value::String(body))
+            };
+            let refused = if status == 401 {
+                ", so it refuses the agent token"
+            } else {
+                ""
+            };
             Err(format!("the MCP server answers {status}{shown}{refused}"))
         }
         Err(e) => Err(format!("the MCP server can't be reached ({e})")),
@@ -198,7 +234,10 @@ fn serve(o: &ServerLinkOptions, ws: &mut Socket, inbox: &Receiver<Command>, outb
                     let _ = ws.send(Message::text(text));
                 }
                 Command::Stop(code, reason, done) => {
-                    let frame = CloseFrame { code: CloseCode::from(code), reason: reason.into() };
+                    let frame = CloseFrame {
+                        code: CloseCode::from(code),
+                        reason: reason.into(),
+                    };
                     let _ = ws.close(Some(frame));
                     // [Claude] Wait up to a second for the MCP server to acknowledge the close.
                     let until = Instant::now() + Duration::from_secs(1);
@@ -216,7 +255,10 @@ fn serve(o: &ServerLinkOptions, ws: &mut Socket, inbox: &Receiver<Command>, outb
         let now = Instant::now();
         if pong_due.is_some_and(|due| now >= due) {
             (o.log)("server link: no pong, reconnecting");
-            let _ = ws.close(Some(CloseFrame { code: CloseCode::from(4000), reason: "no pong".into() }));
+            let _ = ws.close(Some(CloseFrame {
+                code: CloseCode::from(4000),
+                reason: "no pong".into(),
+            }));
             return Ended::Closed("no pong".into());
         }
         if now >= next_ping {
@@ -239,7 +281,9 @@ fn serve(o: &ServerLinkOptions, ws: &mut Socket, inbox: &Receiver<Command>, outb
             Ok(Message::Close(frame)) => return Ended::Closed(closed_text(frame.as_ref())),
             Ok(_) => {}
             Err(tungstenite::Error::Io(e)) if is_timeout(&e) => {}
-            Err(tungstenite::Error::ConnectionClosed | tungstenite::Error::AlreadyClosed) => return Ended::Closed("closed 1006".into()),
+            Err(tungstenite::Error::ConnectionClosed | tungstenite::Error::AlreadyClosed) => {
+                return Ended::Closed("closed 1006".into());
+            }
             Err(_) => return Ended::Closed("connection error".into()),
         }
     }
@@ -255,18 +299,31 @@ fn call(o: &ServerLinkOptions, id: String, tool: String, args: Map<String, Value
     std::thread::spawn(move || {
         // [Claude] Log the call in full, with its text JSON-encoded, so that each log entry stays on one line.
         let t0 = Instant::now();
-        log(&format!("server link call {id} arrived: {tool} {}", Value::Object(args.clone())));
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_tool(&tool, &args))).unwrap_or_else(|_| {
-            ToolResult::error(format!("Something went wrong on {}: an internal error.", identity().machine_name))
-        });
+        log(&format!(
+            "server link call {id} arrived: {tool} {}",
+            Value::Object(args.clone())
+        ));
+        let result =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_tool(&tool, &args))).unwrap_or_else(|_| {
+                ToolResult::error(format!(
+                    "Something went wrong on {}: an internal error.",
+                    identity().machine_name
+                ))
+            });
         let error = if result.is_error { "error " } else { "" };
         log(&format!(
             "server link call {id} finished in {} ms: {tool} -> {error}{}",
             t0.elapsed().as_millis(),
             Value::String(result.text.clone())
         ));
-        let message = AgentToServer::Result { id, text: result.text, is_error: result.is_error };
-        let _ = outbox.send(Command::Send(serde_json::to_string(&message).expect("a message always serializes")));
+        let message = AgentToServer::Result {
+            id,
+            text: result.text,
+            is_error: result.is_error,
+        };
+        let _ = outbox.send(Command::Send(
+            serde_json::to_string(&message).expect("a message always serializes"),
+        ));
     });
 }
 

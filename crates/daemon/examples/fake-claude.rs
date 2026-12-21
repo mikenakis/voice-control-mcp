@@ -18,7 +18,9 @@ impl Fake {
         if let (Some(input), Some(fields)) = (input.as_object_mut(), fields.as_object()) {
             input.extend(fields.clone());
         }
-        let Some(matchers) = self.hooks.get(event).and_then(Value::as_array) else { return };
+        let Some(matchers) = self.hooks.get(event).and_then(Value::as_array) else {
+            return;
+        };
         for m in matchers {
             let matcher = m.get("matcher").and_then(Value::as_str).unwrap_or("");
             if let Some(tool) = tool
@@ -42,15 +44,24 @@ impl Fake {
                         c
                     }
                 };
-                let child = cmd.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn();
+                let child = cmd
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::piped())
+                    .spawn();
                 let Ok(mut child) = child else {
                     print!("hook {event} failed to start\r\n");
                     continue;
                 };
-                let _ = child.stdin.take().map(|mut s| s.write_all(input.to_string().as_bytes()));
+                let _ = child
+                    .stdin
+                    .take()
+                    .map(|mut s| s.write_all(input.to_string().as_bytes()));
                 let out = child.wait_with_output();
                 if !out.as_ref().is_ok_and(|o| o.status.success()) {
-                    let err = out.map(|o| String::from_utf8_lossy(&o.stderr).into_owned()).unwrap_or_default();
+                    let err = out
+                        .map(|o| String::from_utf8_lossy(&o.stderr).into_owned())
+                        .unwrap_or_default();
                     print!("hook {event} failed: {err}\r\n");
                 }
             }
@@ -59,8 +70,16 @@ impl Fake {
 
     fn turn(&self, prompt: &str) {
         self.fire("UserPromptSubmit", json!({ "prompt": prompt }), None);
-        self.fire("PreToolUse", json!({ "tool_name": "Read", "tool_input": { "file_path": "notes.txt" } }), Some("Read"));
-        self.fire("Stop", json!({ "last_assistant_message": format!("echo: {prompt}") }), None);
+        self.fire(
+            "PreToolUse",
+            json!({ "tool_name": "Read", "tool_input": { "file_path": "notes.txt" } }),
+            Some("Read"),
+        );
+        self.fire(
+            "Stop",
+            json!({ "last_assistant_message": format!("echo: {prompt}") }),
+            None,
+        );
     }
 }
 
@@ -87,18 +106,34 @@ fn raw_mode() {
         let input = GetStdHandle(STD_INPUT_HANDLE);
         let mut mode = 0;
         if GetConsoleMode(input, &mut mode) != 0 {
-            SetConsoleMode(input, mode & !(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT | ENABLE_PROCESSED_INPUT));
+            SetConsoleMode(
+                input,
+                mode & !(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT | ENABLE_PROCESSED_INPUT),
+            );
         }
     }
 }
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let after = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).cloned().unwrap_or_default();
+    let after = |flag: &str| {
+        args.iter()
+            .position(|a| a == flag)
+            .and_then(|i| args.get(i + 1))
+            .cloned()
+            .unwrap_or_default()
+    };
     let raw = after("--settings");
-    let text = if raw.trim().starts_with('{') { raw } else { std::fs::read_to_string(&raw).unwrap_or_default() };
+    let text = if raw.trim().starts_with('{') {
+        raw
+    } else {
+        std::fs::read_to_string(&raw).unwrap_or_default()
+    };
     let settings: Value = serde_json::from_str(&text).unwrap_or_default();
-    let fake = Fake { hooks: settings["hooks"].clone(), session_id: after("--session-id") };
+    let fake = Fake {
+        hooks: settings["hooks"].clone(),
+        session_id: after("--session-id"),
+    };
 
     let prompt = args.iter().any(|a| a == "--").then(|| after("--"));
     // [Claude] Given the prompt "ask whether to trust", ask that question and start no session, as Claude Code does in a

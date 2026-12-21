@@ -36,11 +36,17 @@ pub fn is_allowed(github_id: Option<&Value>, allowlist: Option<&str>) -> bool {
 pub const DEFAULT_REDIRECT_HOSTS: &str = "claude.ai,claude.com";
 
 pub fn redirect_host_allowed(redirect_uri: &str, hosts: Option<&str>) -> bool {
-    let Some(host) = Url::parse(redirect_uri).ok().and_then(|u| u.host_str().map(str::to_lowercase)) else {
+    let Some(host) = Url::parse(redirect_uri)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_lowercase))
+    else {
         return false;
     };
     let hosts = hosts.filter(|h| !h.is_empty()).unwrap_or(DEFAULT_REDIRECT_HOSTS);
-    hosts.split(|c: char| c.is_whitespace() || c == ',').map(str::to_lowercase).any(|h| !h.is_empty() && h == host)
+    hosts
+        .split(|c: char| c.is_whitespace() || c == ',')
+        .map(str::to_lowercase)
+        .any(|h| !h.is_empty() && h == host)
 }
 
 pub fn escape_html(value: &str) -> String {
@@ -112,7 +118,10 @@ pub fn consent_page(d: &ConsentDetails, handle: &str) -> String {
 }
 
 pub fn message_page(title: &str, message: &str) -> String {
-    page(title, &format!("<h1>{}</h1><p>{}</p>", escape_html(title), escape_html(message)))
+    page(
+        title,
+        &format!("<h1>{}</h1><p>{}</p>", escape_html(title), escape_html(message)),
+    )
 }
 
 pub fn refused_page(login: &str, id: i64) -> String {
@@ -140,7 +149,11 @@ pub struct RedirectTarget {
 /// [Claude] `error_description`, the `state` of the client, and `iss` (RFC 9207).
 /// [Claude] It does what `authorizationErrorRedirect` of @cloudflare/workers-oauth-provider does, so that the Rust code
 /// [Claude] needs no call into the library for it.
-pub fn authorization_error_redirect(request: &RedirectTarget, code: &str, description: Option<&str>) -> Result<String, String> {
+pub fn authorization_error_redirect(
+    request: &RedirectTarget,
+    code: &str,
+    description: Option<&str>,
+) -> Result<String, String> {
     const ERROR_RESPONSE_PARAMETERS: [&str; 5] = ["error", "error_description", "error_uri", "state", "iss"];
     let mut redirect = Url::parse(&request.redirect_uri).map_err(|e| format!("Invalid redirect URI: {e}"))?;
     let kept: Vec<(String, String)> = redirect
@@ -158,7 +171,11 @@ pub fn authorization_error_redirect(request: &RedirectTarget, code: &str, descri
     if let Some(issuer) = request.issuer.as_deref().filter(|i| !i.is_empty()) {
         added.push(("iss", issuer));
     }
-    redirect.query_pairs_mut().clear().extend_pairs(&kept).extend_pairs(added);
+    redirect
+        .query_pairs_mut()
+        .clear()
+        .extend_pairs(&kept)
+        .extend_pairs(added);
     Ok(redirect.to_string())
 }
 
@@ -187,7 +204,9 @@ pub fn github_authorize_url(client_id: &str, public_url: &str, state: &str, veri
 /// [Claude] an empty string.
 pub fn bearer_token(header: Option<&str>) -> &str {
     let Some(header) = header else { return "" };
-    let Some(prefix) = header.get(..6).filter(|p| p.eq_ignore_ascii_case("bearer")) else { return "" };
+    let Some(prefix) = header.get(..6).filter(|p| p.eq_ignore_ascii_case("bearer")) else {
+        return "";
+    };
     let rest = &header[prefix.len()..];
     let token = rest.trim_start();
     if token.len() == rest.len() || token.is_empty() || token.contains(char::is_whitespace) {
@@ -216,11 +235,17 @@ mod tests {
     #[test]
     fn redirect_hosts_claude_ai_and_claude_com_by_default_exact_host_match() {
         assert!(redirect_host_allowed("https://claude.ai/api/mcp/auth_callback", None));
-        assert!(redirect_host_allowed("https://claude.com/api/mcp/auth_callback", Some("")));
+        assert!(redirect_host_allowed(
+            "https://claude.com/api/mcp/auth_callback",
+            Some("")
+        ));
         assert!(!redirect_host_allowed("https://evil.example/cb", None));
         assert!(!redirect_host_allowed("https://claude.ai.evil.example/cb", None));
         assert!(!redirect_host_allowed("http://localhost:8976/callback", None));
-        assert!(redirect_host_allowed("http://localhost:8976/callback", Some("claude.ai, localhost")));
+        assert!(redirect_host_allowed(
+            "http://localhost:8976/callback",
+            Some("claude.ai, localhost")
+        ));
         assert!(!redirect_host_allowed("not a url", None));
     }
 
@@ -251,7 +276,10 @@ mod tests {
             authorization_error_redirect(&request, "access_denied", None).unwrap(),
             "https://claude.ai/cb?a=1&error=access_denied&state=s+1&iss=https%3A%2F%2Fx.example"
         );
-        let bare = RedirectTarget { redirect_uri: "https://claude.ai/cb".into(), ..Default::default() };
+        let bare = RedirectTarget {
+            redirect_uri: "https://claude.ai/cb".into(),
+            ..Default::default()
+        };
         assert_eq!(
             authorization_error_redirect(&bare, "access_denied", Some("No.")).unwrap(),
             "https://claude.ai/cb?error=access_denied&error_description=No."
@@ -260,8 +288,16 @@ mod tests {
 
     #[test]
     fn pkce_s256_matches_rfc_7636() {
-        assert_eq!(s256("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"), "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
-        let url = github_authorize_url("id", "https://x.example", "st", "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk");
+        assert_eq!(
+            s256("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"),
+            "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+        );
+        let url = github_authorize_url(
+            "id",
+            "https://x.example",
+            "st",
+            "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",
+        );
         assert_eq!(
             url,
             "https://github.com/login/oauth/authorize?client_id=id&redirect_uri=https%3A%2F%2Fx.example%2Fcallback&state=st&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256&allow_signup=false"

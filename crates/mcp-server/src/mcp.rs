@@ -48,7 +48,9 @@ where
         if name == WAIT_TOOL || name == WAIT_ACTION {
             return ToolResult::error(format!("To wait, call the tool {WAIT_TOOL}, not an action of {tool}."));
         }
-        let names: Vec<&str> = std::iter::once(LISTING_ACTION).chain(all.iter().map(|a| a.name)).collect();
+        let names: Vec<&str> = std::iter::once(LISTING_ACTION)
+            .chain(all.iter().map(|a| a.name))
+            .collect();
         return ToolResult::error(format!(
             "There is no action \"{name}\". The actions of {tool} are: {}. Call \"{LISTING_ACTION}\" to see the actions and their parameters.",
             names.join(", ")
@@ -95,7 +97,9 @@ where
         Some(Value::Object(reply))
     };
     let fail = |code: i64, text: String| {
-        Some(json!({ "jsonrpc": "2.0", "id": id.cloned().unwrap_or(Value::Null), "error": { "code": code, "message": text } }))
+        Some(
+            json!({ "jsonrpc": "2.0", "id": id.cloned().unwrap_or(Value::Null), "error": { "code": code, "message": text } }),
+        )
     };
     let params = message.get("params");
     let param = |key: &str| params.and_then(|p| p.get(key));
@@ -103,7 +107,10 @@ where
     match method.and_then(Value::as_str) {
         Some("initialize") => {
             let asked = js::text(param("protocolVersion"));
-            let version = PROTOCOL_VERSIONS.iter().find(|v| **v == asked).unwrap_or(&PROTOCOL_VERSIONS[0]);
+            let version = PROTOCOL_VERSIONS
+                .iter()
+                .find(|v| **v == asked)
+                .unwrap_or(&PROTOCOL_VERSIONS[0]);
             ok(json!({
                 "protocolVersion": version,
                 "capabilities": { "tools": { "listChanged": false } },
@@ -163,7 +170,11 @@ pub struct HttpReply {
 
 impl HttpReply {
     pub fn json(body: &Value, status: u16) -> HttpReply {
-        HttpReply { status, headers: vec![("Content-Type", "application/json")], body: Some(body.to_string()) }
+        HttpReply {
+            status,
+            headers: vec![("Content-Type", "application/json")],
+            body: Some(body.to_string()),
+        }
     }
 }
 
@@ -190,16 +201,30 @@ where
         };
     }
     let Ok(body) = serde_json::from_str::<Value>(body) else {
-        return HttpReply::json(&json!({ "jsonrpc": "2.0", "id": null, "error": { "code": -32700, "message": "Parse error" } }), 400);
+        return HttpReply::json(
+            &json!({ "jsonrpc": "2.0", "id": null, "error": { "code": -32700, "message": "Parse error" } }),
+            400,
+        );
     };
     let messages = match &body {
         Value::Array(messages) => messages.iter().collect(),
         single => vec![single],
     };
-    let replies: Vec<Value> =
-        join_all(messages.into_iter().map(|m| handle_rpc(config, public_url, m, run_tool))).await.into_iter().flatten().collect();
+    let replies: Vec<Value> = join_all(
+        messages
+            .into_iter()
+            .map(|m| handle_rpc(config, public_url, m, run_tool)),
+    )
+    .await
+    .into_iter()
+    .flatten()
+    .collect();
     match (replies.is_empty(), body.is_array()) {
-        (true, _) => HttpReply { status: 202, headers: vec![], body: None },
+        (true, _) => HttpReply {
+            status: 202,
+            headers: vec![],
+            body: None,
+        },
         (false, true) => HttpReply::json(&Value::Array(replies), 200),
         (false, false) => HttpReply::json(&replies[0], 200),
     }
@@ -235,55 +260,122 @@ mod tests {
     fn mcp_initialize_tools_list_tools_call_notifications_unknown_tool() {
         let c = sample();
         let rpc = |m: Value| block_on(handle_rpc(&c, "https://mcp.example.com", &m, &ran));
-        let init = rpc(json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}})).unwrap();
+        let init = rpc(
+            json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}),
+        )
+        .unwrap();
         assert_eq!(init["result"]["protocolVersion"], "2025-06-18");
-        assert_eq!(init["result"]["serverInfo"]["icons"][1]["src"], "https://mcp.example.com/favicon.ico");
+        assert_eq!(
+            init["result"]["serverInfo"]["icons"][1]["src"],
+            "https://mcp.example.com/favicon.ico"
+        );
         let instructions = init["result"]["instructions"].as_str().unwrap();
         assert!(instructions.contains("call `multitool` with action \"list_actions\""));
         assert!(!regex::Regex::new(r"\bjobs?\b").unwrap().is_match(instructions));
-        let old = rpc(json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "1999"}})).unwrap();
+        let old =
+            rpc(json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "1999"}}))
+                .unwrap();
         assert_eq!(old["result"]["protocolVersion"], "2025-11-25");
         let list = rpc(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})).unwrap();
-        let names: Vec<&str> = list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+        let names: Vec<&str> = list["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap())
+            .collect();
         assert_eq!(names, ["multitool", "wait"]);
         let call = |args: Value, tool: &str| {
-            rpc(json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": tool, "arguments": args}})).unwrap()["result"].clone()
+            rpc(json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": tool, "arguments": args}}))
+                .unwrap()["result"]
+                .clone()
         };
-        assert_eq!(call(json!({"action": "anything_waiting"}), "multitool")["content"], json!([{"type": "text", "text": "ran anything_waiting {}"}]));
         assert_eq!(
-            call(json!({"action": "get_status", "parameters": {"machine": "orion", "after": 0}}), "multitool")["content"][0]["text"],
+            call(json!({"action": "anything_waiting"}), "multitool")["content"],
+            json!([{"type": "text", "text": "ran anything_waiting {}"}])
+        );
+        assert_eq!(
+            call(
+                json!({"action": "get_status", "parameters": {"machine": "orion", "after": 0}}),
+                "multitool"
+            )["content"][0]["text"],
             "ran get_status {\"machine\":\"orion\",\"after\":0}"
         );
-        assert_eq!(call(json!({"action": "stop", "parameters": "{\"machine\":\"orion\"}"}), "multitool")["content"][0]["text"], "ran stop {\"machine\":\"orion\"}");
-        assert_eq!(call(json!({}), "wait")["content"][0]["text"], "ran wait_for_machine {}");
-        assert_eq!(call(json!({"machine": "vega"}), "wait")["content"][0]["text"], "ran wait_for_machine {\"machine\":\"vega\"}");
         assert_eq!(
-            call(json!({"action": "wait_for_machine", "parameters": {"machine": "orion"}}), "wait")["content"][0]["text"],
+            call(
+                json!({"action": "stop", "parameters": "{\"machine\":\"orion\"}"}),
+                "multitool"
+            )["content"][0]["text"],
+            "ran stop {\"machine\":\"orion\"}"
+        );
+        assert_eq!(call(json!({}), "wait")["content"][0]["text"], "ran wait_for_machine {}");
+        assert_eq!(
+            call(json!({"machine": "vega"}), "wait")["content"][0]["text"],
+            "ran wait_for_machine {\"machine\":\"vega\"}"
+        );
+        assert_eq!(
+            call(
+                json!({"action": "wait_for_machine", "parameters": {"machine": "orion"}}),
+                "wait"
+            )["content"][0]["text"],
             "ran wait_for_machine {\"machine\":\"orion\"}"
         );
-        assert_eq!(call(json!({"action": "wait_for_machine"}), "wait")["content"][0]["text"], "ran wait_for_machine {}");
-        assert!(call(json!({"action": "list_actions"}), "wait")["content"][0]["text"].as_str().unwrap().contains("## The tool wait"));
+        assert_eq!(
+            call(json!({"action": "wait_for_machine"}), "wait")["content"][0]["text"],
+            "ran wait_for_machine {}"
+        );
+        assert!(
+            call(json!({"action": "list_actions"}), "wait")["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("## The tool wait")
+        );
         let action_on_wait = call(json!({"action": "get_status"}), "wait");
         assert_eq!(action_on_wait["isError"], true);
-        assert!(action_on_wait["content"][0]["text"].as_str().unwrap().contains("There is no parameter \"action\""));
-        assert!(call(json!({"action": "list_actions"}), "multitool")["content"][0]["text"].as_str().unwrap().contains("## The tool wait (no actions)"));
+        assert!(
+            action_on_wait["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("There is no parameter \"action\"")
+        );
+        assert!(
+            call(json!({"action": "list_actions"}), "multitool")["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("## The tool wait (no actions)")
+        );
         for name in ["wait", "wait_for_machine"] {
             let wrong_tool = call(json!({"action": name}), "multitool");
             assert_eq!(wrong_tool["isError"], true);
-            assert_eq!(wrong_tool["content"][0]["text"], "To wait, call the tool wait, not an action of multitool.");
+            assert_eq!(
+                wrong_tool["content"][0]["text"],
+                "To wait, call the tool wait, not an action of multitool."
+            );
         }
         let old_name = rpc(json!({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "claude_code", "arguments": {}}})).unwrap();
         assert_eq!(old_name["error"]["code"], -32602);
-        assert_eq!(rpc(json!({"jsonrpc": "2.0", "method": "notifications/initialized"})), None);
+        assert_eq!(
+            rpc(json!({"jsonrpc": "2.0", "method": "notifications/initialized"})),
+            None
+        );
         let bad = rpc(json!({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "rm_rf"}})).unwrap();
         assert_eq!(bad["error"]["code"], -32602);
         let unknown = rpc(json!({"jsonrpc": "2.0", "id": 6, "method": "resources/list"})).unwrap();
-        assert_eq!(unknown, json!({"jsonrpc": "2.0", "id": 6, "error": {"code": -32601, "message": "Method not found: resources/list"}}));
-        let http = |method: &str, body: &str| block_on(handle_mcp_http(&c, "https://mcp.example.com", method, body, &ran));
-        assert_eq!(http("POST", r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).status, 202);
+        assert_eq!(
+            unknown,
+            json!({"jsonrpc": "2.0", "id": 6, "error": {"code": -32601, "message": "Method not found: resources/list"}})
+        );
+        let http =
+            |method: &str, body: &str| block_on(handle_mcp_http(&c, "https://mcp.example.com", method, body, &ran));
+        assert_eq!(
+            http("POST", r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).status,
+            202
+        );
         assert_eq!(http("POST", "{").status, 400);
         assert_eq!(http("GET", "").status, 405);
-        let batch = http("POST", r#"[{"jsonrpc":"2.0","id":1,"method":"ping"},{"jsonrpc":"2.0","method":"ping"}]"#);
+        let batch = http(
+            "POST",
+            r#"[{"jsonrpc":"2.0","id":1,"method":"ping"},{"jsonrpc":"2.0","method":"ping"}]"#,
+        );
         assert_eq!(batch.body.as_deref(), Some(r#"[{"jsonrpc":"2.0","id":1,"result":{}}]"#));
         assert!(same_secret("abc", "abc") && !same_secret("abc", "abd") && !same_secret("", ""));
     }
@@ -305,9 +397,11 @@ mod tests {
             r.text
         };
         assert!(refused(json!({"action": "send_to_claude_code"})).contains("\"message\" is missing"));
-        assert!(refused(json!({"action": "send_to_claude_code", "parameters": {}})).starts_with(
-            "Wrong parameters for \"send_to_claude_code\": \"message\" is missing.\n\nIts parameters: {"
-        ));
+        assert!(
+            refused(json!({"action": "send_to_claude_code", "parameters": {}})).starts_with(
+                "Wrong parameters for \"send_to_claude_code\": \"message\" is missing.\n\nIts parameters: {"
+            )
+        );
         assert!(refused(json!({"action": "stop", "parameters": "{machine"})).contains("not a string that is not JSON"));
         assert!(refused(json!({"action": "get_job_status"})).starts_with(
             "There is no action \"get_job_status\". The actions of multitool are: list_actions, send_to_claude_code, get_status, "

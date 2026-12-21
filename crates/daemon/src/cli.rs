@@ -164,7 +164,10 @@ fn parse(args: &[String]) -> Result<Args, String> {
             _ => (word.as_str(), None),
         };
         let mut value = |option: &str| -> Result<String, String> {
-            inline.clone().or_else(|| words.next().cloned()).ok_or_else(|| format!("Option '{option}' needs a value."))
+            inline
+                .clone()
+                .or_else(|| words.next().cloned())
+                .ok_or_else(|| format!("Option '{option}' needs a value."))
         };
         match name {
             "-f" | "--folder" => a.folder = Some(value("-f, --folder <value>")?),
@@ -188,7 +191,9 @@ fn socket() -> String {
 
 fn call(method: &str, path: &str, body: Option<Value>) -> Result<Value, String> {
     ipc::call(&socket(), method, path, body.as_ref()).map_err(|e| match e {
-        CallError::NotRunning => "The Voice Control MCP daemon is not running. Start it with: voice-control-mcp daemon".to_string(),
+        CallError::NotRunning => {
+            "The Voice Control MCP daemon is not running. Start it with: voice-control-mcp daemon".to_string()
+        }
         CallError::Refused(_, message) => message,
         CallError::Io(e) => e.to_string(),
     })
@@ -218,7 +223,10 @@ fn show(job: &Job, full: bool, json_output: bool) {
         return;
     }
     let home = paths::home();
-    let in_home_repo = job.repo.as_deref().is_some_and(|r| crate::files::same_path(Path::new(r), &home));
+    let in_home_repo = job
+        .repo
+        .as_deref()
+        .is_some_and(|r| crate::files::same_path(Path::new(r), &home));
     let branch = match &job.branch {
         Some(b) if !in_home_repo => format!(" (branch {b})"),
         _ => String::new(),
@@ -267,20 +275,32 @@ fn follow(id: &str, json_output: bool) -> Result<(), String> {
     let path = format!("/jobs/{}", encode_uri_component(id));
     loop {
         let job = call_job("GET", &path, None)?;
-        let key = format!("{}|{}", job.status.as_str(), job.permission.as_ref().map_or(String::new(), |p| p.asked_at.to_string()));
+        let key = format!(
+            "{}|{}",
+            job.status.as_str(),
+            job.permission
+                .as_ref()
+                .map_or(String::new(), |p| p.asked_at.to_string())
+        );
         if key != last {
             last = key;
             if job.status == Status::Working {
                 println!("{} working...", job.id);
             }
         }
-        if matches!(job.status, Status::Done | Status::Question | Status::Failed | Status::Stopped | Status::Held) {
+        if matches!(
+            job.status,
+            Status::Done | Status::Question | Status::Failed | Status::Stopped | Status::Held
+        ) {
             show(&job, true, json_output);
             return Ok(());
         }
         if let (Status::Permission, Some(p)) = (job.status, &job.permission) {
             if !std::io::stdin().is_terminal() {
-                println!("{} waits for a yes or no: {}  (voice-control-mcp answer yes|no)", job.id, p.summary);
+                println!(
+                    "{} waits for a yes or no: {}  (voice-control-mcp answer yes|no)",
+                    job.id, p.summary
+                );
                 std::thread::sleep(Duration::from_secs(1));
                 continue;
             }
@@ -301,7 +321,9 @@ fn follow(id: &str, json_output: bool) -> Result<(), String> {
                     }
                     Err(_) => {
                         let now = call_job("GET", &path, None).ok();
-                        if now.is_some_and(|j| j.status != Status::Permission || j.permission.map(|p| p.asked_at) != Some(asked_at)) {
+                        if now.is_some_and(|j| {
+                            j.status != Status::Permission || j.permission.map(|p| p.asked_at) != Some(asked_at)
+                        }) {
                             println!("\n  answered elsewhere");
                             break;
                         }
@@ -316,7 +338,9 @@ fn follow(id: &str, json_output: bool) -> Result<(), String> {
 
 fn latest_id() -> Result<String, String> {
     let jobs: Vec<Job> = serde_json::from_value(call("GET", "/jobs", None)?).map_err(|e| e.to_string())?;
-    jobs.first().map(|j| j.id.clone()).ok_or_else(|| "There are no jobs yet.".to_string())
+    jobs.first()
+        .map(|j| j.id.clone())
+        .ok_or_else(|| "There are no jobs yet.".to_string())
 }
 
 /// [Claude] Runs the command line `args` (without the name of the program) and returns the exit code.
@@ -335,10 +359,16 @@ fn run(raw: Vec<String>) -> Result<(), String> {
     // [Claude] command-line tool.
     match raw.first().map(String::as_str) {
         Some("permission-hook") => {
-            let (socket, job) = (raw.get(1).cloned().unwrap_or_default(), raw.get(2).cloned().unwrap_or_default());
+            let (socket, job) = (
+                raw.get(1).cloned().unwrap_or_default(),
+                raw.get(2).cloned().unwrap_or_default(),
+            );
             let mut input = String::new();
             let _ = std::io::Read::read_to_string(&mut std::io::stdin(), &mut input);
-            println!("{}", crate::hooks::permission_hook(&socket, &job, if input.is_empty() { "{}" } else { &input }));
+            println!(
+                "{}",
+                crate::hooks::permission_hook(&socket, &job, if input.is_empty() { "{}" } else { &input })
+            );
             return Ok(());
         }
         Some("append-event") => {
@@ -373,10 +403,19 @@ fn run(raw: Vec<String>) -> Result<(), String> {
         "ntfy" => {
             // [Claude] Create the topic if needed and send a test notification straight to ntfy, not through the daemon.
             let topic = crate::notify::ensure_topic(&paths::state_dir().join("ntfy-topic"))?;
-            println!("Subscribe to this in the ntfy app: {}/{topic}", crate::notify::NTFY_SERVER);
-            let test = crate::notify::Notice::new("Voice Control MCP test", "Notifications from Voice Control MCP arrive here.", 3);
+            println!(
+                "Subscribe to this in the ntfy app: {}/{topic}",
+                crate::notify::NTFY_SERVER
+            );
+            let test = crate::notify::Notice::new(
+                "Voice Control MCP test",
+                "Notifications from Voice Control MCP arrive here.",
+                3,
+            );
             match crate::notify::post(&topic, &test) {
-                Ok(()) => println!("Test notification sent. Restart the daemon (voice-control-mcp restart) if it ran without a topic."),
+                Ok(()) => println!(
+                    "Test notification sent. Restart the daemon (voice-control-mcp restart) if it ran without a topic."
+                ),
                 Err(why) => println!("ntfy could not send \"{}\": {why}", test.title),
             }
             Ok(())
@@ -387,7 +426,11 @@ fn run(raw: Vec<String>) -> Result<(), String> {
                 return Err("What should the job do? voice-control-mcp send <message>".into());
             }
             let reply = match &opt.job {
-                Some(job) => call("POST", &format!("/jobs/{}/messages", encode_uri_component(job)), Some(json!({ "message": message })))?,
+                Some(job) => call(
+                    "POST",
+                    &format!("/jobs/{}/messages", encode_uri_component(job)),
+                    Some(json!({ "message": message })),
+                )?,
                 None => {
                     let body = json!({ "message": message, "folder": opt.folder, "outsideHome": opt.outside_home });
                     call("POST", "/jobs", Some(body))?
@@ -411,7 +454,11 @@ fn run(raw: Vec<String>) -> Result<(), String> {
             if opt.wait {
                 return follow(&id, opt.json);
             }
-            show(&call_job("GET", &format!("/jobs/{}", encode_uri_component(&id)), None)?, true, opt.json);
+            show(
+                &call_job("GET", &format!("/jobs/{}", encode_uri_component(&id)), None)?,
+                true,
+                opt.json,
+            );
             Ok(())
         }
         "list" => {
@@ -434,7 +481,15 @@ fn run(raw: Vec<String>) -> Result<(), String> {
             let Some(decision) = decision.filter(|d| d == "yes" || d == "no") else {
                 return Err("voice-control-mcp answer yes|no [job]".into());
             };
-            show(&call_job("POST", "/answer", Some(json!({ "decision": decision, "job": rest.get(1) })))?, false, opt.json);
+            show(
+                &call_job(
+                    "POST",
+                    "/answer",
+                    Some(json!({ "decision": decision, "job": rest.get(1) })),
+                )?,
+                false,
+                opt.json,
+            );
             Ok(())
         }
         "stop" => {
@@ -442,7 +497,11 @@ fn run(raw: Vec<String>) -> Result<(), String> {
                 Some(id) => id.clone(),
                 None => latest_id()?,
             };
-            show(&call_job("POST", &format!("/jobs/{}/stop", encode_uri_component(&id)), None)?, false, opt.json);
+            show(
+                &call_job("POST", &format!("/jobs/{}/stop", encode_uri_component(&id)), None)?,
+                false,
+                opt.json,
+            );
             Ok(())
         }
         "progress" => {
@@ -454,7 +513,11 @@ fn run(raw: Vec<String>) -> Result<(), String> {
             if note.is_empty() {
                 return Err("What was done? voice-control-mcp progress <short note>".into());
             }
-            call("POST", &format!("/jobs/{}/progress", encode_uri_component(&id)), Some(json!({ "note": note })))?;
+            call(
+                "POST",
+                &format!("/jobs/{}/progress", encode_uri_component(&id)),
+                Some(json!({ "note": note })),
+            )?;
             Ok(())
         }
         "restart" => {
@@ -498,7 +561,10 @@ fn build() -> Result<(), String> {
 
 fn run_daemon(opt: &Args, rest: &[String]) -> Result<(), String> {
     if rest.len() > 1 {
-        return Err(format!("Too many arguments.\n{}", help("daemon").expect("the daemon has a help")));
+        return Err(format!(
+            "Too many arguments.\n{}",
+            help("daemon").expect("the daemon has a help")
+        ));
     }
     let machine = rest.first().cloned();
     if let Some(machine) = &machine {
@@ -508,10 +574,7 @@ fn run_daemon(opt: &Args, rest: &[String]) -> Result<(), String> {
     let server = opt.server.clone();
     #[cfg(windows)]
     {
-        crate::tray::run_daemon(
-            machine,
-            Box::new(move |log, exit| start(server.clone(), log, exit)),
-        )
+        crate::tray::run_daemon(machine, Box::new(move |log, exit| start(server.clone(), log, exit)))
     }
     #[cfg(unix)]
     {
@@ -542,7 +605,11 @@ fn run_daemon(opt: &Args, rest: &[String]) -> Result<(), String> {
 
 /// [Claude] Starts the daemon with `log` and `exit`, through which the daemon ends the program.
 /// [Claude] A failed start is reported in the error only, which systemd logs on Linux, and the program logs on Windows.
-fn start(server: Option<String>, log: crate::log_file::Log, exit: Arc<dyn Fn(i32) + Send + Sync>) -> Result<crate::daemon::Daemon, String> {
+fn start(
+    server: Option<String>,
+    log: crate::log_file::Log,
+    exit: Arc<dyn Fn(i32) + Send + Sync>,
+) -> Result<crate::daemon::Daemon, String> {
     // [Claude] Check the configuration and the machine here, where an error can be reported, because `identity` panics on
     // [Claude] them.
     crate::identity::install(crate::identity::Identity::from_environment()?);
@@ -554,7 +621,8 @@ fn start(server: Option<String>, log: crate::log_file::Log, exit: Arc<dyn Fn(i32
     crate::files::create_private_dir(&state_dir).map_err(|e| e.to_string())?;
     let home = paths::home();
     // [Claude] Turn on push notifications when `voice-control-mcp ntfy` has created a topic.
-    let notify = crate::notify::read_topic(&state_dir.join("ntfy-topic"))?.map(|t| crate::notify::ntfy_notifier(t, log.clone()));
+    let notify =
+        crate::notify::read_topic(&state_dir.join("ntfy-topic"))?.map(|t| crate::notify::ntfy_notifier(t, log.clone()));
     let claude = crate::session::find_claude(&home);
     start_daemon(DaemonOptions {
         state_dir,
@@ -572,7 +640,6 @@ fn start(server: Option<String>, log: crate::log_file::Log, exit: Arc<dyn Fn(i32
     })
     .map_err(|e| e.message)
 }
-
 
 /// [Claude] Waiting for SIGINT and SIGTERM on a thread of its own, without a handler that runs in the middle of
 /// [Claude] whatever another thread does.
@@ -611,14 +678,23 @@ mod tests {
         assert_eq!((a.folder.as_deref(), a.outside_home, a.wait), (Some("~/x"), true, true));
         assert_eq!(a.positionals, words("send fix the bug"));
         assert_eq!(parse(&words("send --job=j3 more")).unwrap().job.as_deref(), Some("j3"));
-        assert!(parse(&words("send --frobnicate x")).unwrap_err().contains("Unknown option '--frobnicate'"));
+        assert!(
+            parse(&words("send --frobnicate x"))
+                .unwrap_err()
+                .contains("Unknown option '--frobnicate'")
+        );
         assert!(parse(&words("send -j")).unwrap_err().contains("needs a value"));
     }
 
     #[test]
     fn every_command_has_help() {
-        for command in ["daemon", "ntfy", "send", "status", "list", "answer", "stop", "progress", "restart", "deploy"] {
-            assert!(help(command).is_some_and(|h| h.starts_with(&format!("voice-control-mcp {command}"))), "{command}");
+        for command in [
+            "daemon", "ntfy", "send", "status", "list", "answer", "stop", "progress", "restart", "deploy",
+        ] {
+            assert!(
+                help(command).is_some_and(|h| h.starts_with(&format!("voice-control-mcp {command}"))),
+                "{command}"
+            );
             assert!(USAGE.contains(&format!("  {command} ")), "{command}");
         }
     }

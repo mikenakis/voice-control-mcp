@@ -9,7 +9,12 @@ use std::sync::LazyLock;
 /// "2.1.325 (Claude Code)" → "2.1.325"; nothing if claude can't be run.
 pub fn claude_version(claude: &Path) -> Option<String> {
     static VERSION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d+\.\d+\.\d+\S*").unwrap());
-    let out = Command::new(claude).arg("--version").stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
+    let out = Command::new(claude)
+        .arg("--version")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
     if !out.status.success() {
         return None;
     }
@@ -48,7 +53,11 @@ mod tests {
         let file = crate::test_support::temp_dir().join("claude-version");
         assert_eq!(check_version(&file, Some("2.1.1")), None);
         assert_eq!(check_version(&file, Some("2.1.1")), None);
-        assert!(check_version(&file, Some("2.1.2")).unwrap().starts_with("Claude Code was updated from 2.1.1 to 2.1.2."));
+        assert!(
+            check_version(&file, Some("2.1.2"))
+                .unwrap()
+                .starts_with("Claude Code was updated from 2.1.1 to 2.1.2.")
+        );
         assert_eq!(check_version(&file, None), None);
     }
 }

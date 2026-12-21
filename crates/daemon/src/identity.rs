@@ -36,7 +36,13 @@ impl Identity {
         };
         let m = config.machine(&key).expect("checked above");
         let (machine_name, job_prefix) = (m.name.clone(), m.prefix.clone());
-        Ok(Identity { machine_subject: capital(&machine_name), machine_name, job_prefix, machine: key, config })
+        Ok(Identity {
+            machine_subject: capital(&machine_name),
+            machine_name,
+            job_prefix,
+            machine: key,
+            config,
+        })
     }
 
     /// [Claude] Returns the identity that the environment gives: the configuration file and VOICE_CONTROL_MACHINE.
@@ -49,8 +55,11 @@ impl Identity {
 
     /// [Claude] Returns the identity that the tests use: machine orion of the sample configuration, whose owner is Alex.
     pub fn sample() -> Identity {
-        let config = Config::parse(Some(include_str!("../../shared/sample-config.json")), "sample-config.json")
-            .expect("the sample configuration is valid");
+        let config = Config::parse(
+            Some(include_str!("../../shared/sample-config.json")),
+            "sample-config.json",
+        )
+        .expect("the sample configuration is valid");
         Identity::new(config, None).expect("the default machine exists")
     }
 

@@ -18,7 +18,11 @@ fn the_agent_token_is_read_from_the_settings_file() {
     let dir = temp_dir();
     assert!(agent_token(&dir).unwrap_err().to_string().contains("is not set"));
     let file = dir.join("settings.env");
-    std::fs::write(&file, "# The settings\nVOICE_CONTROL_AGENT_TOKEN=abcdefghijklmnopqrstuvwxyz\n").unwrap();
+    std::fs::write(
+        &file,
+        "# The settings\nVOICE_CONTROL_AGENT_TOKEN=abcdefghijklmnopqrstuvwxyz\n",
+    )
+    .unwrap();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
@@ -33,12 +37,23 @@ fn the_agent_token_is_read_from_the_settings_file() {
 
 #[test]
 fn with_path_first_keeps_the_name_the_path_variable_has() {
-    let pairs = |p: &[(&str, &str)]| p.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<Vec<_>>();
+    let pairs = |p: &[(&str, &str)]| {
+        p.iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect::<Vec<_>>()
+    };
     assert_eq!(
-        with_path_first(pairs(&[("Path", r"C:\Windows"), ("X", "1")]), Path::new(r"C:\voice-control-mcp\bin"), ';'),
+        with_path_first(
+            pairs(&[("Path", r"C:\Windows"), ("X", "1")]),
+            Path::new(r"C:\voice-control-mcp\bin"),
+            ';'
+        ),
         pairs(&[("Path", r"C:\voice-control-mcp\bin;C:\Windows"), ("X", "1")])
     );
-    assert_eq!(with_path_first(pairs(&[("PATH", "/usr/bin")]), Path::new("/b"), ':'), pairs(&[("PATH", "/b:/usr/bin")]));
+    assert_eq!(
+        with_path_first(pairs(&[("PATH", "/usr/bin")]), Path::new("/b"), ':'),
+        pairs(&[("PATH", "/b:/usr/bin")])
+    );
     assert_eq!(with_path_first(vec![], Path::new("/b"), ':'), pairs(&[("PATH", "/b:")]));
 }
 
@@ -47,7 +62,12 @@ fn with_path_first_keeps_the_name_the_path_variable_has() {
 fn on_windows_the_daemon_listens_on_a_named_pipe_made_from_the_state_folder() {
     use voice_control::paths::socket_path;
     let a = socket_path(Path::new(r"C:\Users\m\.voice-control-mcp"));
-    assert!(regex::Regex::new(r"^\\\\\.\\pipe\\voice-control-mcp-[0-9a-f]{16}$").unwrap().is_match(&a), "{a}");
+    assert!(
+        regex::Regex::new(r"^\\\\\.\\pipe\\voice-control-mcp-[0-9a-f]{16}$")
+            .unwrap()
+            .is_match(&a),
+        "{a}"
+    );
     assert_eq!(socket_path(Path::new(r"c:\users\M\.voice-control-mcp")), a);
     assert_ne!(socket_path(Path::new(r"C:\Temp\state")), a);
 }

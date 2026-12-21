@@ -10,11 +10,10 @@ use windows_sys::Win32::UI::Shell::{
     Shell_NotifyIconW, ShellExecuteW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
-    DispatchMessageW, GetCursorPos, GetMessageW, GetSystemMetrics, MF_GRAYED, MF_SEPARATOR,
-    MF_STRING, MSG, PostMessageW, RegisterClassW, RegisterWindowMessageW,
-    SM_MENUDROPALIGNMENT, SW_SHOWNORMAL, SetForegroundWindow, SetMenuDefaultItem, TPM_LEFTALIGN,
-    TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTALIGN, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage,
+    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DispatchMessageW, GetCursorPos,
+    GetMessageW, GetSystemMetrics, MF_GRAYED, MF_SEPARATOR, MF_STRING, MSG, PostMessageW, RegisterClassW,
+    RegisterWindowMessageW, SM_MENUDROPALIGNMENT, SW_SHOWNORMAL, SetForegroundWindow, SetMenuDefaultItem,
+    TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTALIGN, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage,
     WM_APP, WM_LBUTTONDBLCLK, WM_NULL, WM_RBUTTONUP, WNDCLASSW, WS_OVERLAPPED,
 };
 
@@ -83,12 +82,18 @@ pub fn run(folders: &Folders, machine: Option<String>, file_log: Log, start_daem
         log: host.log(),
         host,
         statuses,
-        status: DaemonStatus { state: DaemonState::Updating, text: "starting".to_owned() },
+        status: DaemonStatus {
+            state: DaemonState::Updating,
+            text: "starting".to_owned(),
+        },
     };
     tray.add_icon();
     TRAY.with_borrow_mut(|cell| *cell = Some(tray));
 
-    log(&format!("started, running Voice Control MCP from {}", folders.repository.display()));
+    log(&format!(
+        "started, running Voice Control MCP from {}",
+        folders.repository.display()
+    ));
     with_tray(|tray| tray.host.start(start_daemon));
     run_message_loop();
     // [Claude] Wait for the host to end the program, because the message loop ends only when Windows ends the session.
@@ -246,10 +251,7 @@ fn create_window() -> HWND {
     // [Claude] windows receive the TaskbarCreated broadcast.
     // SAFETY: [Claude] The strings are null-terminated and outlive the calls; RegisterClassW copies the class.
     let window = unsafe {
-        TASKBAR_CREATED.store(
-            RegisterWindowMessageW(taskbar_created.as_ptr()),
-            Ordering::Relaxed,
-        );
+        TASKBAR_CREATED.store(RegisterWindowMessageW(taskbar_created.as_ptr()), Ordering::Relaxed);
         RegisterClassW(&class);
         CreateWindowExW(
             0,
@@ -285,12 +287,7 @@ fn run_message_loop() {
     }
 }
 
-unsafe extern "system" fn window_procedure(
-    window: HWND,
-    message: u32,
-    wparam: WPARAM,
-    lparam: LPARAM,
-) -> LRESULT {
+unsafe extern "system" fn window_procedure(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match message {
         STATUS_CHANGED => {
             with_tray(Tray::show_statuses);
@@ -368,8 +365,6 @@ fn show_menu(window: HWND, restart_enabled: bool) -> Option<usize> {
         let command = TrackPopupMenu(menu, flags, cursor.x, cursor.y, 0, window, std::ptr::null());
         PostMessageW(window, WM_NULL, 0, 0);
         DestroyMenu(menu);
-        usize::try_from(command)
-            .ok()
-            .filter(|&command| command != 0)
+        usize::try_from(command).ok().filter(|&command| command != 0)
     }
 }

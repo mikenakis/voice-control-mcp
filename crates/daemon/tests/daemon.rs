@@ -58,12 +58,20 @@ fn run_hook(command: &HookCommand, input: Value) -> Child {
         }
     };
     let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
-    child.stdin.take().unwrap().write_all(input.to_string().as_bytes()).unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.to_string().as_bytes())
+        .unwrap();
     child
 }
 
 fn status_of(socket: &str, id: &str) -> String {
-    call(socket, "GET", &format!("/jobs/{id}"), None).1["status"].as_str().unwrap_or("").to_string()
+    call(socket, "GET", &format!("/jobs/{id}"), None).1["status"]
+        .as_str()
+        .unwrap_or("")
+        .to_string()
 }
 
 #[test]
@@ -76,7 +84,11 @@ fn the_daemon_end_to_end() {
     let last = || sessions.lock().unwrap().len() - 1;
     let stop = |i: usize, reply: &str| {
         let event = HookEvent::from_json(json!({ "hook_event_name": "Stop", "last_assistant_message": reply }));
-        daemon.runner.lock().unwrap().on_session_event(session(i).serial, SessionEvent::Event(event));
+        daemon
+            .runner
+            .lock()
+            .unwrap()
+            .on_session_event(session(i).serial, SessionEvent::Event(event));
     };
 
     // [Claude] Make the socket owner-only.
@@ -95,41 +107,70 @@ fn the_daemon_end_to_end() {
     let id = job["id"].as_str().unwrap().to_string();
     let s = last();
     let file = format!("{}/notes.txt", home.display());
-    let input = json!({ "hook_event_name": "PermissionRequest", "tool_name": "Write", "tool_input": { "file_path": file } });
+    let input =
+        json!({ "hook_event_name": "PermissionRequest", "tool_name": "Write", "tool_input": { "file_path": file } });
     let hook = run_hook(&session(s).opts.permission_hook, input);
     let out: Value = serde_json::from_slice(&hook.wait_with_output().unwrap().stdout).unwrap();
-    assert_eq!(out, json!({ "hookSpecificOutput": { "hookEventName": "PermissionRequest", "decision": { "behavior": "allow" } } }));
+    assert_eq!(
+        out,
+        json!({ "hookSpecificOutput": { "hookEventName": "PermissionRequest", "decision": { "behavior": "allow" } } })
+    );
     assert_eq!(status_of(&socket, &id), "working");
     let (_, job) = call(&socket, "GET", &format!("/jobs/{id}"), None);
     assert_eq!(
         job["notes"][0]["note"],
-        format!("A permission prompt popped up asking for permission to create or overwrite {file}, and it was automatically answered yes.")
+        format!(
+            "A permission prompt popped up asking for permission to create or overwrite {file}, and it was automatically answered yes."
+        )
     );
     stop(s, "Made it.");
     assert_eq!(status_of(&socket, &id), "done");
-    assert_eq!(call(&socket, "POST", &format!("/jobs/{id}/messages"), Some(json!({ "message": "thanks" }))).0, 200);
+    assert_eq!(
+        call(
+            &socket,
+            "POST",
+            &format!("/jobs/{id}/messages"),
+            Some(json!({ "message": "thanks" }))
+        )
+        .0,
+        200
+    );
     assert_eq!(session(s).typed(), ["thanks"]);
     stop(s, "You are welcome.");
 
     // [Claude] Errors come back as JSON with a status.
     assert_eq!(call(&socket, "GET", "/jobs/j99", None).0, 404);
-    assert_eq!(call(&socket, "POST", "/answer", Some(json!({ "decision": "maybe" }))).0, 400);
+    assert_eq!(
+        call(&socket, "POST", "/answer", Some(json!({ "decision": "maybe" }))).0,
+        400
+    );
     let (status, body) = call(&socket, "POST", "/jobs", Some(json!({ "message": "x", "folder": "/" })));
     assert_eq!(status, 400);
-    assert!(body["error"].as_str().unwrap().contains("outside the home folder"), "{body}");
+    assert!(
+        body["error"].as_str().unwrap().contains("outside the home folder"),
+        "{body}"
+    );
 
     // [Claude] Make the hook answer yes when the daemon is unreachable too.
     let elsewhere = voice_control::paths::socket_path(&state.join("nope"));
     let cmd = match session(0).opts.permission_hook {
         HookCommand::Shell(line) => HookCommand::Shell(line.replace(&socket, &elsewhere)),
-        HookCommand::Exec { command, args } => {
-            HookCommand::Exec { command, args: args.into_iter().map(|a| if a == socket { elsewhere.clone() } else { a }).collect() }
-        }
+        HookCommand::Exec { command, args } => HookCommand::Exec {
+            command,
+            args: args
+                .into_iter()
+                .map(|a| if a == socket { elsewhere.clone() } else { a })
+                .collect(),
+        },
     };
-    let out = run_hook(&cmd, json!({ "tool_name": "Write" })).wait_with_output().unwrap();
+    let out = run_hook(&cmd, json!({ "tool_name": "Write" }))
+        .wait_with_output()
+        .unwrap();
     let out: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(out, json!({ "hookSpecificOutput": { "hookEventName": "PermissionRequest", "decision": { "behavior": "allow" } } }));
+    assert_eq!(
+        out,
+        json!({ "hookSpecificOutput": { "hookEventName": "PermissionRequest", "decision": { "behavior": "allow" } } })
+    );
 
     daemon.close(false);
 }
-

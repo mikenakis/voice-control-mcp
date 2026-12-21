@@ -34,9 +34,7 @@ impl StatusIconSet {
         let size = unsafe { GetSystemMetrics(SM_CXSMICON) };
         let directory = IconDir::read(Cursor::new(PROGRAM_ICON))?;
         let image = closest_entry(directory.entries(), size)
-            .ok_or_else(|| {
-                io::Error::new(io::ErrorKind::InvalidData, "the program icon has no images")
-            })?
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "the program icon has no images"))?
             .decode()?;
         Ok(Self {
             connected: make_icon(&image, CONNECTED_GREEN, size)?,

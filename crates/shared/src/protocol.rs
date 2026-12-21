@@ -50,7 +50,9 @@ pub fn machine_of_ref(raw: Option<&Value>) -> Option<String> {
 
 /// [Claude] Returns a machine to name in examples: another machine than the default one, if there is one.
 fn example_machine(c: &Config) -> &str {
-    c.machine_keys().find(|m| *m != c.default_machine).unwrap_or(&c.default_machine)
+    c.machine_keys()
+        .find(|m| *m != c.default_machine)
+        .unwrap_or(&c.default_machine)
 }
 
 /// [Claude] Returns the sentence that tells voice Claude which machines there are.
@@ -62,12 +64,19 @@ fn machines_sentence(c: &Config) -> String {
             None => m.name.clone(),
         }
     };
-    let others: Vec<String> = c.machine_keys().filter(|m| *m != c.default_machine).map(describe).collect();
+    let others: Vec<String> = c
+        .machine_keys()
+        .filter(|m| *m != c.default_machine)
+        .map(describe)
+        .collect();
     let first = format!("{} is the default machine", capital(&describe(&c.default_machine)));
     if others.is_empty() {
         return format!("{first}.");
     }
-    format!("{first}; the others are connected only while Voice Control MCP runs there: {}.", others.join("; "))
+    format!(
+        "{first}; the others are connected only while Voice Control MCP runs there: {}.",
+        others.join("; ")
+    )
 }
 
 /// [Claude] Returns the text that `list_actions` returns before the actions themselves.
@@ -206,7 +215,9 @@ pub fn wait_parameters() -> Value {
 
 /// [Claude] Returns the description of the tool `wait`.
 fn wait_description() -> String {
-    format!("Waits up to {MAX_WAIT_SECONDS} s for a working machine to finish, fail, stop or need the user, then says how it is, like the action get_status of multitool but without its steps. If none of that happens, it answers \"Nothing yet\": call it again at once. A machine that isn't working is told at once. Call multitool with action {LISTING_ACTION} first in every conversation.")
+    format!(
+        "Waits up to {MAX_WAIT_SECONDS} s for a working machine to finish, fail, stop or need the user, then says how it is, like the action get_status of multitool but without its steps. If none of that happens, it answers \"Nothing yet\": call it again at once. A machine that isn't working is told at once. Call multitool with action {LISTING_ACTION} first in every conversation."
+    )
 }
 
 /// [Claude] Returns the definition of the tool `wait`, whose parameters are those of the wait itself.
@@ -307,7 +318,11 @@ pub fn actions(c: &Config) -> Vec<ActionDef> {
 
 /// [Claude] Returns the tool `wait` as an ActionDef, so that its parameters are checked like those of an action.
 pub fn wait_tool() -> ActionDef {
-    ActionDef { name: WAIT_TOOL, description: wait_description(), parameters: wait_parameters() }
+    ActionDef {
+        name: WAIT_TOOL,
+        description: wait_description(),
+        parameters: wait_parameters(),
+    }
 }
 
 /// [Claude] Returns what `list_actions` answers: the guidance, every action of `multitool` with the JSON schema of its
@@ -315,10 +330,16 @@ pub fn wait_tool() -> ActionDef {
 pub fn action_listing(c: &Config) -> String {
     let mut sections = vec![listing_preamble(c)];
     for a in actions(c) {
-        sections.push(format!("## {} (action of multitool)\n\n{}\n\nParameters: {}", a.name, a.description, a.parameters));
+        sections.push(format!(
+            "## {} (action of multitool)\n\n{}\n\nParameters: {}",
+            a.name, a.description, a.parameters
+        ));
     }
     let w = wait_tool();
-    sections.push(format!("## The tool wait (no actions)\n\n{}\n\nParameters: {}", w.description, w.parameters));
+    sections.push(format!(
+        "## The tool wait (no actions)\n\n{}\n\nParameters: {}",
+        w.description, w.parameters
+    ));
     sections.join("\n\n")
 }
 
@@ -328,7 +349,12 @@ pub fn action_listing(c: &Config) -> String {
 /// [Claude] way.
 pub fn check_parameters(action: &ActionDef, given: Option<&Value>) -> Result<Map<String, Value>, String> {
     let wrong = |problems: Vec<String>| {
-        format!("Wrong parameters for \"{}\": {}\n\nIts parameters: {}", action.name, problems.join(" "), action.parameters)
+        format!(
+            "Wrong parameters for \"{}\": {}\n\nIts parameters: {}",
+            action.name,
+            problems.join(" "),
+            action.parameters
+        )
     };
     let mut value = match given {
         None | Some(Value::Null) => Value::Object(Map::new()),
@@ -340,7 +366,11 @@ pub fn check_parameters(action: &ActionDef, given: Option<&Value>) -> Result<Map
         } else {
             match serde_json::from_str(s) {
                 Ok(v) => v,
-                Err(_) => return Err(wrong(vec!["They must be an object, not a string that is not JSON.".into()])),
+                Err(_) => {
+                    return Err(wrong(vec![
+                        "They must be an object, not a string that is not JSON.".into(),
+                    ]));
+                }
             }
         };
     }
@@ -348,9 +378,11 @@ pub fn check_parameters(action: &ActionDef, given: Option<&Value>) -> Result<Map
         return Err(wrong(vec!["They must be an object.".into()]));
     };
     let properties = action.parameters["properties"].as_object().expect("an object schema");
-    let required: Vec<&str> = action.parameters.get("required").and_then(Value::as_array).map_or(vec![], |r| {
-        r.iter().filter_map(Value::as_str).collect()
-    });
+    let required: Vec<&str> = action
+        .parameters
+        .get("required")
+        .and_then(Value::as_array)
+        .map_or(vec![], |r| r.iter().filter_map(Value::as_str).collect());
     let mut problems = Vec::new();
     for name in parameters.keys() {
         if !properties.contains_key(name) {
@@ -363,7 +395,9 @@ pub fn check_parameters(action: &ActionDef, given: Option<&Value>) -> Result<Map
         }
     }
     for (name, schema) in properties {
-        let Some(v) = parameters.get(name).cloned() else { continue };
+        let Some(v) = parameters.get(name).cloned() else {
+            continue;
+        };
         let kind = schema["type"].as_str().unwrap_or("");
         if kind == "string" && !v.is_string() {
             problems.push(format!("\"{name}\" must be a string."));
@@ -415,7 +449,11 @@ pub fn check_parameters(action: &ActionDef, given: Option<&Value>) -> Result<Map
             }
         }
     }
-    if problems.is_empty() { Ok(parameters) } else { Err(wrong(problems)) }
+    if problems.is_empty() {
+        Ok(parameters)
+    } else {
+        Err(wrong(problems))
+    }
 }
 
 /// [Claude] Represents the result of an action as voice Claude hears it.
@@ -429,11 +467,17 @@ pub struct ToolResult {
 
 impl ToolResult {
     pub fn ok(text: impl Into<String>) -> Self {
-        ToolResult { text: text.into(), is_error: false }
+        ToolResult {
+            text: text.into(),
+            is_error: false,
+        }
     }
 
     pub fn error(text: impl Into<String>) -> Self {
-        ToolResult { text: text.into(), is_error: true }
+        ToolResult {
+            text: text.into(),
+            is_error: true,
+        }
     }
 }
 
@@ -527,7 +571,10 @@ mod tests {
         assert!(server_instructions(&c).contains("tells how to work with Alex and"));
         assert_eq!(server_title(&c), "Claude Code on Orion");
         let d = Config::default();
-        assert!(server_instructions(&d).starts_with("Gives access to Claude Code on the machines of the user through two tools"));
+        assert!(
+            server_instructions(&d)
+                .starts_with("Gives access to Claude Code on the machines of the user through two tools")
+        );
         assert_eq!(server_title(&d), "Claude Code on the main machine");
     }
 
@@ -542,14 +589,20 @@ mod tests {
 
     #[test]
     fn the_machine_parameter_takes_any_machine_name() {
-        let p = check_parameters(&action("send_to_claude_code"), Some(&json!({"message": "x", "machine": "Lyra"})));
+        let p = check_parameters(
+            &action("send_to_claude_code"),
+            Some(&json!({"message": "x", "machine": "Lyra"})),
+        );
         assert_eq!(Value::Object(p.unwrap()), json!({"message": "x", "machine": "Lyra"}));
     }
 
     #[test]
     fn the_tool_wait_takes_no_action() {
         let tools = tools();
-        assert_eq!(tools.iter().map(|t| t["name"].as_str().unwrap()).collect::<Vec<_>>(), ["multitool", "wait"]);
+        assert_eq!(
+            tools.iter().map(|t| t["name"].as_str().unwrap()).collect::<Vec<_>>(),
+            ["multitool", "wait"]
+        );
         for t in &tools {
             assert_eq!(t["title"], t["name"]);
             assert_eq!(t["annotations"]["readOnlyHint"], json!(true));
@@ -559,7 +612,11 @@ mod tests {
             "Provides access to Claude Code, through a number of actions. Call multitool with action list_actions first in every conversation, to get the list of actions."
         );
         assert_eq!(tools[0]["inputSchema"]["required"], json!(["action"]));
-        let wait_properties: Vec<&String> = tools[1]["inputSchema"]["properties"].as_object().unwrap().keys().collect();
+        let wait_properties: Vec<&String> = tools[1]["inputSchema"]["properties"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .collect();
         assert_eq!(wait_properties, ["machine"]);
         assert!(!tools[1].to_string().contains("Alex"));
     }
@@ -573,12 +630,22 @@ mod tests {
         assert!(listing.contains("up to about 3.5 minutes"));
         assert!(!listing.contains("Alex"));
         for a in actions(&c) {
-            assert!(listing.contains(&format!("## {} (action of multitool)\n\n{}\n\nParameters: {{", a.name, a.description)));
+            assert!(listing.contains(&format!(
+                "## {} (action of multitool)\n\n{}\n\nParameters: {{",
+                a.name, a.description
+            )));
         }
-        assert!(listing.ends_with(&format!("## The tool wait (no actions)\n\n{}\n\nParameters: {}", wait_tool().description, wait_parameters())));
+        assert!(listing.ends_with(&format!(
+            "## The tool wait (no actions)\n\n{}\n\nParameters: {}",
+            wait_tool().description,
+            wait_parameters()
+        )));
         assert!(!listing.contains("wait_for_machine"));
         let jobs = Regex::new(r"(?i)\bjobs?\b").unwrap();
-        assert_eq!(jobs.find_iter(&listing).map(|m| m.as_str()).collect::<Vec<_>>(), ["jobs"]);
+        assert_eq!(
+            jobs.find_iter(&listing).map(|m| m.as_str()).collect::<Vec<_>>(),
+            ["jobs"]
+        );
     }
 
     #[test]
@@ -592,23 +659,40 @@ mod tests {
     #[test]
     fn parameters_are_checked_against_the_schema_of_the_action() {
         let refused = |name: &str, given: Value| check_parameters(&action(name), Some(&given)).unwrap_err();
-        assert!(check_parameters(&action("send_to_claude_code"), None).unwrap_err().contains("\"message\" is missing"));
-        assert!(refused("send_to_claude_code", json!({})).starts_with(
-            "Wrong parameters for \"send_to_claude_code\": \"message\" is missing.\n\nIts parameters: {"
-        ));
-        assert!(refused("send_to_claude_code", json!({"message": "x", "job": "j3"})).contains("There is no parameter \"job\""));
-        assert!(refused("send_to_claude_code", json!({"message": "x", "new_work": "maybe"})).contains("\"new_work\" must be true or false"));
+        assert!(
+            check_parameters(&action("send_to_claude_code"), None)
+                .unwrap_err()
+                .contains("\"message\" is missing")
+        );
+        assert!(
+            refused("send_to_claude_code", json!({})).starts_with(
+                "Wrong parameters for \"send_to_claude_code\": \"message\" is missing.\n\nIts parameters: {"
+            )
+        );
+        assert!(
+            refused("send_to_claude_code", json!({"message": "x", "job": "j3"}))
+                .contains("There is no parameter \"job\"")
+        );
+        assert!(
+            refused("send_to_claude_code", json!({"message": "x", "new_work": "maybe"}))
+                .contains("\"new_work\" must be true or false")
+        );
         assert!(refused("get_status", json!({"verbose": true})).contains("There is no parameter \"verbose\""));
         assert!(refused("get_status", json!({"after": "soon"})).contains("\"after\" must be a whole number"));
         assert!(refused("get_status", json!({"after": -1})).contains("\"after\" must be at least 0"));
         assert!(refused("stop", json!({"machine": 3})).contains("\"machine\" must be a string"));
         assert!(refused("stop", json!("{machine")).contains("not a string that is not JSON"));
-        assert!(check_parameters(&wait_tool(), Some(&json!({"action": "wait_for_machine"}))).unwrap_err().starts_with(
-            "Wrong parameters for \"wait\": There is no parameter \"action\"."
-        ));
+        assert!(
+            check_parameters(&wait_tool(), Some(&json!({"action": "wait_for_machine"})))
+                .unwrap_err()
+                .starts_with("Wrong parameters for \"wait\": There is no parameter \"action\".")
+        );
         let waited = check_parameters(&wait_tool(), Some(&json!({"machine": "vega"}))).unwrap();
         assert_eq!(Value::Object(waited), json!({"machine": "vega"}));
-        let passed = check_parameters(&action("send_to_claude_code"), Some(&json!({"message": "x", "new_work": "true"})));
+        let passed = check_parameters(
+            &action("send_to_claude_code"),
+            Some(&json!({"message": "x", "new_work": "true"})),
+        );
         assert_eq!(passed.unwrap()["new_work"], json!(true));
         let parsed = check_parameters(&action("stop"), Some(&json!("{\"machine\":\"orion\"}"))).unwrap();
         assert_eq!(Value::Object(parsed), json!({"machine": "orion"}));
@@ -625,7 +709,10 @@ mod tests {
     #[test]
     fn uri_components() {
         assert_eq!(encode_uri_component("the Orion é"), "the%20Orion%20%C3%A9");
-        assert_eq!(decode_uri_component("the%20Orion%20%C3%A9").as_deref(), Some("the Orion é"));
+        assert_eq!(
+            decode_uri_component("the%20Orion%20%C3%A9").as_deref(),
+            Some("the Orion é")
+        );
         assert_eq!(decode_uri_component("%E0%A4%A"), None);
     }
 
@@ -633,9 +720,22 @@ mod tests {
     fn messages_between_the_mcp_server_and_a_daemon() {
         let call: ServerToAgent = serde_json::from_str(r#"{"type":"call","id":"1","tool":"stop","args":{}}"#).unwrap();
         assert!(matches!(call, ServerToAgent::Call { ref tool, .. } if tool == "stop"));
-        let result = AgentToServer::Result { id: "1".into(), text: "ok".into(), is_error: true };
-        assert_eq!(serde_json::to_string(&result).unwrap(), r#"{"type":"result","id":"1","text":"ok","isError":true}"#);
-        let hello = AgentToServer::Hello { version: "0.2.0".into(), host: "h".into() };
-        assert_eq!(serde_json::to_string(&hello).unwrap(), r#"{"type":"hello","version":"0.2.0","host":"h"}"#);
+        let result = AgentToServer::Result {
+            id: "1".into(),
+            text: "ok".into(),
+            is_error: true,
+        };
+        assert_eq!(
+            serde_json::to_string(&result).unwrap(),
+            r#"{"type":"result","id":"1","text":"ok","isError":true}"#
+        );
+        let hello = AgentToServer::Hello {
+            version: "0.2.0".into(),
+            host: "h".into(),
+        };
+        assert_eq!(
+            serde_json::to_string(&hello).unwrap(),
+            r#"{"type":"hello","version":"0.2.0","host":"h"}"#
+        );
     }
 }

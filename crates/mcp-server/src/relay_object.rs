@@ -20,7 +20,9 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
-use voice_control_shared::protocol::{AgentToServer, RESTART_CLOSE_CODE, RESTART_HOLD_SECONDS, ServerToAgent, ToolResult};
+use voice_control_shared::protocol::{
+    AgentToServer, RESTART_CLOSE_CODE, RESTART_HOLD_SECONDS, ServerToAgent, ToolResult,
+};
 use voice_control_shared::{Config, capital};
 use worker::{
     Delay, DurableObject, Env, Request, Response, Result, State, WebSocket, WebSocketIncomingMessage, WebSocketPair,
@@ -50,7 +52,11 @@ impl DurableObject for Relay {
             Ok(pair) => state.set_websocket_auto_response(&pair),
             Err(error) => interop::log(&format!("The ping auto-response could not be set: {error:?}")),
         }
-        Relay { state, env, pending: RefCell::new(HashMap::new()) }
+        Relay {
+            state,
+            env,
+            pending: RefCell::new(HashMap::new()),
+        }
     }
 
     async fn fetch(&self, mut req: Request) -> Result<Response> {
@@ -73,7 +79,9 @@ impl DurableObject for Relay {
             WebSocketIncomingMessage::String(text) => text,
             WebSocketIncomingMessage::Binary(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
         };
-        let Ok(message) = serde_json::from_str::<AgentToServer>(&text) else { return Ok(()) };
+        let Ok(message) = serde_json::from_str::<AgentToServer>(&text) else {
+            return Ok(());
+        };
         match message {
             AgentToServer::Result { id, text, is_error } => {
                 let sender = self.pending.borrow_mut().remove(&id);
@@ -118,7 +126,9 @@ impl Relay {
     /// [Claude] Records that `machine` was seen connected just now, and whether its daemon is exiting for a restart.
     async fn seen(&self, machine: &str, restarting: bool) -> Result<()> {
         let mut machines = self.machines().await?;
-        let Some(seen) = machines.get_mut(machine) else { return Ok(()) };
+        let Some(seen) = machines.get_mut(machine) else {
+            return Ok(());
+        };
         seen.last_seen = interop::now();
         if restarting {
             seen.restarting_at = Some(interop::now());
@@ -139,7 +149,13 @@ impl Relay {
     /// [Claude] Returns the machines that have an open socket.
     fn online(&self) -> Vec<String> {
         let mut online: Vec<String> = Vec::new();
-        for machine in self.state.get_websockets().iter().filter(|ws| is_open(ws)).filter_map(|ws| self.machine_of(ws)) {
+        for machine in self
+            .state
+            .get_websockets()
+            .iter()
+            .filter(|ws| is_open(ws))
+            .filter_map(|ws| self.machine_of(ws))
+        {
             if !online.contains(&machine) {
                 online.push(machine);
             }
@@ -162,7 +178,14 @@ impl Relay {
         let pair = WebSocketPair::new()?;
         self.state.accept_websocket_with_tags(&pair.server, &[&agent.machine]);
         let machine = agent.machine.clone();
-        machines.insert(machine, SeenMachine { known: agent, last_seen: interop::now(), restarting_at: None });
+        machines.insert(
+            machine,
+            SeenMachine {
+                known: agent,
+                last_seen: interop::now(),
+                restarting_at: None,
+            },
+        );
         self.save_machines(&machines).await?;
         Response::from_websocket(pair.client)
     }
@@ -194,19 +217,32 @@ impl Relay {
         let replies = join_all(online.iter().map(async |machine| -> Result<WaitingReply> {
             let name = name_of(&self.machines().await?, machine);
             let result = self.call_on(machine, "anything_waiting", args.clone()).await?;
-            Ok(WaitingReply { machine: machine.clone(), name, result })
+            Ok(WaitingReply {
+                machine: machine.clone(),
+                name,
+                result,
+            })
         }))
         .await
         .into_iter()
         .collect::<Result<Vec<_>>>()?;
-        let default_offline = if online.contains(main) { None } else { Some(self.offline(main).await?) };
+        let default_offline = if online.contains(main) {
+            None
+        } else {
+            Some(self.offline(main).await?)
+        };
         Ok(join_waiting(&config, replies, default_offline))
     }
 
     /// [Claude] Returns the open socket of `machine`, waiting for its daemon to connect again while it restarts (up to
     /// [Claude] RESTART_HOLD_SECONDS after it exited), so that a call made during a restart is held instead of refused.
     async fn agent_after_restart(&self, machine: &str) -> Result<Option<WebSocket>> {
-        let restarting_at = self.machines().await?.get(machine).and_then(|m| m.restarting_at).unwrap_or(0.0);
+        let restarting_at = self
+            .machines()
+            .await?
+            .get(machine)
+            .and_then(|m| m.restarting_at)
+            .unwrap_or(0.0);
         let until = restarting_at + (RESTART_HOLD_SECONDS * 1000) as f64;
         let mut ws = self.agent(machine);
         while ws.is_none() && interop::now() < until {
@@ -224,8 +260,14 @@ impl Relay {
         let id = interop::random_uuid();
         let (sender, receiver) = oneshot::channel();
         self.pending.borrow_mut().insert(id.clone(), sender);
-        let call = ServerToAgent::Call { id: id.clone(), tool: name.to_string(), args };
-        let sent = serde_json::to_string(&call).map_err(worker::Error::from).and_then(|text| ws.send_with_str(text));
+        let call = ServerToAgent::Call {
+            id: id.clone(),
+            tool: name.to_string(),
+            args,
+        };
+        let sent = serde_json::to_string(&call)
+            .map_err(worker::Error::from)
+            .and_then(|text| ws.send_with_str(text));
         if sent.is_err() {
             self.pending.borrow_mut().remove(&id);
             return self.offline(machine).await;

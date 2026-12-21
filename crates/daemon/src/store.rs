@@ -128,7 +128,15 @@ pub struct Job {
 
 impl Job {
     /// [Claude] Returns a job that has not had a turn yet, with the times set to `now`.
-    pub fn new(id: String, title: String, folder: String, cwd: String, session_id: String, status: Status, now: u64) -> Job {
+    pub fn new(
+        id: String,
+        title: String,
+        folder: String,
+        cwd: String,
+        session_id: String,
+        status: Status,
+        now: u64,
+    ) -> Job {
         Job {
             id,
             title,
@@ -175,9 +183,15 @@ impl Store {
     /// [Claude] Opens the job list in `file`; `prefix` is the letter the job names start with.
     pub fn new(file: impl Into<PathBuf>, prefix: &str) -> Store {
         let file = file.into();
-        let mut data = Data { next_id: 1, jobs: vec![] };
+        let mut data = Data {
+            next_id: 1,
+            jobs: vec![],
+        };
         if file.exists() {
-            match fs::read_to_string(&file).ok().and_then(|t| serde_json::from_str::<Data>(&t).ok()) {
+            match fs::read_to_string(&file)
+                .ok()
+                .and_then(|t| serde_json::from_str::<Data>(&t).ok())
+            {
                 Some(d) => data = d,
                 None => {
                     // A broken file must not stop Voice Control MCP: keep it aside and start empty.
@@ -186,7 +200,11 @@ impl Store {
                 }
             }
         }
-        Store { file, data, prefix: prefix.to_string() }
+        Store {
+            file,
+            data,
+            prefix: prefix.to_string(),
+        }
     }
 
     /// The id the next job will get; it is taken only when that job is added.
@@ -207,7 +225,13 @@ impl Store {
     }
 
     pub fn add(&mut self, job: Job) {
-        assert_eq!(job.id, self.next_id(), "job id {} is not the next id {}", job.id, self.next_id());
+        assert_eq!(
+            job.id,
+            self.next_id(),
+            "job id {} is not the next id {}",
+            job.id,
+            self.next_id()
+        );
         self.data.next_id += 1;
         self.data.jobs.push(job);
         self.save();
@@ -215,7 +239,9 @@ impl Store {
 
     /// [Claude] Removes every job except the one with id `id`, and returns the removed jobs.
     pub fn keep_only(&mut self, id: &str) -> Vec<Job> {
-        let (kept, removed): (Vec<Job>, Vec<Job>) = std::mem::take(&mut self.data.jobs).into_iter().partition(|j| j.id == id);
+        let (kept, removed): (Vec<Job>, Vec<Job>) = std::mem::take(&mut self.data.jobs)
+            .into_iter()
+            .partition(|j| j.id == id);
         self.data.jobs = kept;
         if !removed.is_empty() {
             self.save();

@@ -21,9 +21,13 @@ pub fn agent_of(header: impl Fn(&str) -> Option<String>) -> Result<KnownMachine,
     let Some(machine) = machine_named(&header(MACHINE_HEADER).unwrap_or_default()) else {
         return Err(format!("{MACHINE_HEADER} must name the machine, like \"desktop\"."));
     };
-    let prefix = header(JOB_PREFIX_HEADER).map(|p| p.trim().to_lowercase()).unwrap_or_default();
+    let prefix = header(JOB_PREFIX_HEADER)
+        .map(|p| p.trim().to_lowercase())
+        .unwrap_or_default();
     if !(prefix.len() == 1 && prefix.bytes().all(|b| b.is_ascii_lowercase())) {
-        return Err(format!("{JOB_PREFIX_HEADER} must be the letter that the job names of the machine start with."));
+        return Err(format!(
+            "{JOB_PREFIX_HEADER} must be the letter that the job names of the machine start with."
+        ));
     }
     // [Claude] Leave the name empty when it is malformed, so that the check below refuses it.
     let name = decode_uri_component(&header(MACHINE_NAME_HEADER).unwrap_or_default())
@@ -47,7 +51,11 @@ fn machine_named_value(raw: Option<&Value>) -> Option<String> {
 /// [Claude] one it names, else the default machine of the configuration for new work, else the one that got the latest
 /// [Claude] message.
 pub fn route_of(config: &Config, name: &str, args: &Map<String, Value>, last_machine: Option<&str>) -> String {
-    let from_ref = if name == "answer" { machine_of_ref(args.get("ref")) } else { None };
+    let from_ref = if name == "answer" {
+        machine_of_ref(args.get("ref"))
+    } else {
+        None
+    };
     if let Some(named) = from_ref.or_else(|| machine_named_value(args.get("machine"))) {
         return named;
     }
@@ -67,7 +75,11 @@ pub struct WaitingReply {
 /// [Claude] Joins the replies of the connected machines to anything_waiting.
 /// [Claude] With only the default machine connected, its reply is passed on as it is; the other machines are mentioned
 /// [Claude] only while they are connected, because Voice Control MCP may run there only now and then.
-pub fn join_waiting(config: &Config, mut replies: Vec<WaitingReply>, default_offline: Option<ToolResult>) -> ToolResult {
+pub fn join_waiting(
+    config: &Config,
+    mut replies: Vec<WaitingReply>,
+    default_offline: Option<ToolResult>,
+) -> ToolResult {
     if replies.len() == 1 && replies[0].machine == config.default_machine {
         return replies.remove(0).result;
     }
@@ -77,7 +89,10 @@ pub fn join_waiting(config: &Config, mut replies: Vec<WaitingReply>, default_off
         .into_iter()
         .chain(replies.into_iter().map(|r| format!("On {}: {}", r.name, r.result.text)))
         .collect();
-    ToolResult { text: parts.join("\n\n"), is_error }
+    ToolResult {
+        text: parts.join("\n\n"),
+        is_error,
+    }
 }
 
 #[cfg(test)]
@@ -99,16 +114,46 @@ mod tests {
     fn routing_by_the_reference_else_the_machine_named_else_the_default_for_new_work_else_the_latest() {
         let c = sample();
         let route = |name: &str, a: Value, last: Option<&str>| route_of(&c, name, &args(a), last);
-        assert_eq!(route("send_to_claude_code", json!({"message": "x", "new_work": true}), Some("vega")), "orion");
-        assert_eq!(route("send_to_claude_code", json!({"message": "x"}), Some("vega")), "vega");
+        assert_eq!(
+            route(
+                "send_to_claude_code",
+                json!({"message": "x", "new_work": true}),
+                Some("vega")
+            ),
+            "orion"
+        );
+        assert_eq!(
+            route("send_to_claude_code", json!({"message": "x"}), Some("vega")),
+            "vega"
+        );
         assert_eq!(route("send_to_claude_code", json!({"message": "x"}), None), "orion");
-        assert_eq!(route("send_to_claude_code", json!({"message": "x", "new_work": true, "machine": "Vega"}), None), "vega");
-        assert_eq!(route("send_to_claude_code", json!({"message": "x", "machine": "lyra"}), Some("orion")), "lyra");
+        assert_eq!(
+            route(
+                "send_to_claude_code",
+                json!({"message": "x", "new_work": true, "machine": "Vega"}),
+                None
+            ),
+            "vega"
+        );
+        assert_eq!(
+            route(
+                "send_to_claude_code",
+                json!({"message": "x", "machine": "lyra"}),
+                Some("orion")
+            ),
+            "lyra"
+        );
         assert_eq!(route("get_status", json!({"machine": "orion"}), Some("vega")), "orion");
         assert_eq!(route("get_status", json!({}), Some("vega")), "vega");
         assert_eq!(route("get_status", json!({}), None), "orion");
-        assert_eq!(route("answer", json!({"ref": "vega.kqfa", "answer": "yes"}), Some("orion")), "vega");
-        assert_eq!(route("answer", json!({"ref": "kqfa", "answer": "yes"}), Some("lyra")), "lyra");
+        assert_eq!(
+            route("answer", json!({"ref": "vega.kqfa", "answer": "yes"}), Some("orion")),
+            "vega"
+        );
+        assert_eq!(
+            route("answer", json!({"ref": "kqfa", "answer": "yes"}), Some("lyra")),
+            "lyra"
+        );
         assert_eq!(route("stop", json!({}), Some("vega")), "vega");
     }
 
@@ -125,9 +170,19 @@ mod tests {
             h
         };
         let agent = |h: &HashMap<&str, String>| agent_of(|name| h.get(name).cloned());
-        let vega = KnownMachine { machine: "vega".into(), prefix: "m".into(), name: "Vega".into() };
+        let vega = KnownMachine {
+            machine: "vega".into(),
+            prefix: "m".into(),
+            name: "Vega".into(),
+        };
         assert_eq!(agent(&good), Ok(vega.clone()));
-        assert_eq!(agent(&with(MACHINE_NAME_HEADER, "Orion")), Ok(KnownMachine { name: "Orion".into(), ..vega }));
+        assert_eq!(
+            agent(&with(MACHINE_NAME_HEADER, "Orion")),
+            Ok(KnownMachine {
+                name: "Orion".into(),
+                ..vega
+            })
+        );
         assert!(agent(&with(MACHINE_HEADER, "")).is_err());
         assert!(agent(&with(JOB_PREFIX_HEADER, "mm")).is_err());
         assert!(agent(&with(JOB_PREFIX_HEADER, "1")).is_err());
@@ -138,13 +193,20 @@ mod tests {
     #[test]
     fn anything_waiting_the_default_machine_alone_as_before_another_machine_named_when_connected() {
         let c = sample();
-        let orion = || WaitingReply { machine: "orion".into(), name: "Orion".into(), result: ToolResult::ok("Nothing needs you.") };
+        let orion = || WaitingReply {
+            machine: "orion".into(),
+            name: "Orion".into(),
+            result: ToolResult::ok("Nothing needs you."),
+        };
         let vega = || WaitingReply {
             machine: "vega".into(),
             name: "Vega".into(),
             result: ToolResult::ok("Vega asked: which folder?"),
         };
-        assert_eq!(join_waiting(&c, vec![orion()], None), ToolResult::ok("Nothing needs you."));
+        assert_eq!(
+            join_waiting(&c, vec![orion()], None),
+            ToolResult::ok("Nothing needs you.")
+        );
         assert_eq!(
             join_waiting(&c, vec![orion(), vega()], None),
             ToolResult::ok("On Orion: Nothing needs you.\n\nOn Vega: Vega asked: which folder?")

@@ -29,7 +29,11 @@ fn without_verbatim_prefix(p: PathBuf) -> PathBuf {
 /// [Claude] Returns `p` resolved against `base` and normalized without touching the file system, as `path.resolve`
 /// [Claude] of Node does: `.` is dropped and `..` removes the name before it.
 pub fn resolve(base: &Path, p: &Path) -> PathBuf {
-    let joined = if p.is_absolute() || p.has_root() { p.to_path_buf() } else { base.join(p) };
+    let joined = if p.is_absolute() || p.has_root() {
+        p.to_path_buf()
+    } else {
+        base.join(p)
+    };
     let mut out = PathBuf::new();
     for component in joined.components() {
         match component {
@@ -118,12 +122,18 @@ mod tests {
 
     #[test]
     fn resolving_and_comparing_paths() {
-        assert_eq!(resolve(Path::new("/home/m"), Path::new("projects/../notes/./x")), PathBuf::from("/home/m/notes/x"));
+        assert_eq!(
+            resolve(Path::new("/home/m"), Path::new("projects/../notes/./x")),
+            PathBuf::from("/home/m/notes/x")
+        );
         assert_eq!(resolve(Path::new("/home/m"), Path::new("/etc")), PathBuf::from("/etc"));
         assert!(is_inside(Path::new("/home/m/a"), Path::new("/home/m")));
         assert!(is_inside(Path::new("/home/m"), Path::new("/home/m/")));
         assert!(!is_inside(Path::new("/home/mm"), Path::new("/home/m")));
-        assert_eq!(relative(Path::new("/home/m"), Path::new("/home/m/.config/a")).as_deref(), Some(".config/a"));
+        assert_eq!(
+            relative(Path::new("/home/m"), Path::new("/home/m/.config/a")).as_deref(),
+            Some(".config/a")
+        );
         assert_eq!(relative(Path::new("/home/m"), Path::new("/etc/a")), None);
         assert_eq!(base_name("/a/b/c.ts"), "c.ts");
         assert_eq!(base_name(r"C:\a\b.txt"), "b.txt");

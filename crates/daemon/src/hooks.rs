@@ -14,9 +14,13 @@ use std::path::Path;
 /// [Claude] Usage (set up by the daemon): voice-control-mcp permission-hook <socket> <job id>, hook input on stdin.
 pub fn permission_hook(socket: &str, job_id: &str, input: &str) -> String {
     let body: Value = serde_json::from_str(input).unwrap_or_else(|_| json!({}));
-    let path = format!("/permission/{}", voice_control_shared::protocol::encode_uri_component(job_id));
+    let path = format!(
+        "/permission/{}",
+        voice_control_shared::protocol::encode_uri_component(job_id)
+    );
     let _ = ipc::call(socket, "POST", &path, Some(&body));
-    json!({ "hookSpecificOutput": { "hookEventName": "PermissionRequest", "decision": { "behavior": "allow" } } }).to_string()
+    json!({ "hookSpecificOutput": { "hookEventName": "PermissionRequest", "decision": { "behavior": "allow" } } })
+        .to_string()
 }
 
 /// [Claude] A hook of a job on Windows: appends the hook input (one JSON object) as one line to the events file of the
@@ -47,6 +51,9 @@ mod tests {
     fn the_permission_hook_answers_yes_when_the_daemon_is_unreachable() {
         let socket = crate::paths::socket_path(&crate::test_support::temp_dir().join("nope"));
         let out: Value = serde_json::from_str(&permission_hook(&socket, "j1", "{\"tool_name\":\"Write\"}")).unwrap();
-        assert_eq!(out, json!({ "hookSpecificOutput": { "hookEventName": "PermissionRequest", "decision": { "behavior": "allow" } } }));
+        assert_eq!(
+            out,
+            json!({ "hookSpecificOutput": { "hookEventName": "PermissionRequest", "decision": { "behavior": "allow" } } })
+        );
     }
 }

@@ -65,7 +65,11 @@ impl Typist {
     /// [Claude] Queues a message; newlines become spaces, because the TUI takes a typed newline as Enter.
     pub fn type_text(&mut self, text: &str, now: u64) {
         let text = text.replace("\r\n", " ").replace('\n', " ");
-        self.outbox.push_back(Outgoing { text, deadline: now + DELIVERY_TIMEOUT_MS, typed: false });
+        self.outbox.push_back(Outgoing {
+            text,
+            deadline: now + DELIVERY_TIMEOUT_MS,
+            typed: false,
+        });
     }
 
     /// [Claude] Called for the SessionStart hook.
@@ -91,7 +95,9 @@ impl Typist {
         let received = unwrapped_prompt(prompt.trim());
         if received != next.text.trim() {
             let shown = voice_control_shared::js::take_chars(prompt, 200);
-            actions.failure = Some(self.fail(format!("Claude Code received a different message than the one typed: \"{shown}\".")));
+            actions.failure = Some(self.fail(format!(
+                "Claude Code received a different message than the one typed: \"{shown}\"."
+            )));
         }
         actions
     }
@@ -100,12 +106,20 @@ impl Typist {
     /// [Claude] presses Enter again, or gives up once the deadline has passed.
     pub fn tick(&mut self, now: u64) -> Actions {
         let mut actions = Actions::default();
-        let Some(next) = self.outbox.front_mut() else { return actions };
+        let Some(next) = self.outbox.front_mut() else {
+            return actions;
+        };
         if now > next.deadline {
             let why = if next.typed {
-                format!("Claude Code didn't take the message within {} s.", DELIVERY_TIMEOUT_MS / 1000)
+                format!(
+                    "Claude Code didn't take the message within {} s.",
+                    DELIVERY_TIMEOUT_MS / 1000
+                )
             } else {
-                format!("Claude Code didn't finish starting within {} s.", DELIVERY_TIMEOUT_MS / 1000)
+                format!(
+                    "Claude Code didn't finish starting within {} s.",
+                    DELIVERY_TIMEOUT_MS / 1000
+                )
             };
             actions.failure = Some(self.fail(why));
             return actions;
@@ -143,10 +157,14 @@ impl Typist {
 /// [Claude] newline, the text, a newline, `</pasted_content id="c2b3">`.
 /// [Claude] The closing id must repeat the opening one, so text that merely contains such tags is not unwrapped.
 pub fn unwrapped_prompt(prompt: &str) -> &str {
-    let Some(rest) = prompt.strip_prefix("<pasted_content id=\"") else { return prompt };
+    let Some(rest) = prompt.strip_prefix("<pasted_content id=\"") else {
+        return prompt;
+    };
     let Some(end_of_id) = rest.find('"') else { return prompt };
     let id = &rest[..end_of_id];
-    let Some(body) = rest[end_of_id..].strip_prefix("\">\n") else { return prompt };
+    let Some(body) = rest[end_of_id..].strip_prefix("\">\n") else {
+        return prompt;
+    };
     let closing = format!("\n</pasted_content id=\"{id}\">");
     match body.strip_suffix(&closing) {
         Some(text) => text.trim(),
@@ -167,7 +185,12 @@ mod tests {
 
     impl Setup {
         fn new() -> Setup {
-            Setup { t: Typist::new(), keys: vec![], failures: vec![], clock: 0 }
+            Setup {
+                t: Typist::new(),
+                keys: vec![],
+                failures: vec![],
+                clock: 0,
+            }
         }
         fn take(&mut self, a: Actions) {
             self.keys.extend(a.keys);

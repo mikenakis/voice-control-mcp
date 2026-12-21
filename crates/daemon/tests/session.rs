@@ -6,7 +6,9 @@ use std::process::Command;
 use std::sync::OnceLock;
 use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
-use voice_control::session::{HookCommand, HookEvent, PtySession, SessionEvent, SessionEvents, SessionHandle, SessionOptions};
+use voice_control::session::{
+    HookCommand, HookEvent, PtySession, SessionEvent, SessionEvents, SessionHandle, SessionOptions,
+};
 use voice_control::test_support::temp_dir;
 
 /// [Claude] Returns the path of the fake Claude Code, next to voice-control-mcp, building it first if needed, because
@@ -15,15 +17,32 @@ fn fake_claude() -> PathBuf {
     static BUILT: OnceLock<PathBuf> = OnceLock::new();
     BUILT
         .get_or_init(|| {
-            let dir = Path::new(env!("CARGO_BIN_EXE_voice-control-mcp")).parent().unwrap().join("examples");
-            let fake = dir.join(if cfg!(windows) { "fake-claude.exe" } else { "fake-claude" });
+            let dir = Path::new(env!("CARGO_BIN_EXE_voice-control-mcp"))
+                .parent()
+                .unwrap()
+                .join("examples");
+            let fake = dir.join(if cfg!(windows) {
+                "fake-claude.exe"
+            } else {
+                "fake-claude"
+            });
             if !fake.exists() {
                 let mut cargo = Command::new(env!("CARGO"));
-                cargo.args(["build", "--quiet", "-p", "voice-control-mcp", "--example", "fake-claude"]);
+                cargo.args([
+                    "build",
+                    "--quiet",
+                    "-p",
+                    "voice-control-mcp",
+                    "--example",
+                    "fake-claude",
+                ]);
                 if !cfg!(debug_assertions) {
                     cargo.arg("--release");
                 }
-                assert!(cargo.status().unwrap().success(), "the fake Claude Code could not be built");
+                assert!(
+                    cargo.status().unwrap().success(),
+                    "the fake Claude Code could not be built"
+                );
             }
             fake
         })
@@ -64,7 +83,11 @@ fn a_real_pseudo_terminal_the_session_starts_a_typed_message_is_taken_the_reply_
         let until = Instant::now() + Duration::from_secs(30);
         while !done(events, exit) {
             let left = until.saturating_duration_since(Instant::now());
-            assert!(!left.is_zero(), "timed out waiting for {what}; screen: {}", session.screen_tail());
+            assert!(
+                !left.is_zero(),
+                "timed out waiting for {what}; screen: {}",
+                session.screen_tail()
+            );
             match rx.recv_timeout(left) {
                 Ok((_, SessionEvent::Event(e))) => events.push(e),
                 Ok((_, SessionEvent::Exit(code, _))) => exit = Some(code),
@@ -77,8 +100,14 @@ fn a_real_pseudo_terminal_the_session_starts_a_typed_message_is_taken_the_reply_
     wait_for("SessionStart", &mut events, &|e, _| named(e, "SessionStart").is_some());
     session.type_text("hello there");
     wait_for("Stop", &mut events, &|e, _| named(e, "Stop").is_some());
-    assert_eq!(named(&events, "UserPromptSubmit").unwrap().text("prompt"), "hello there");
-    assert_eq!(named(&events, "Stop").unwrap().text("last_assistant_message"), "echo: hello there");
+    assert_eq!(
+        named(&events, "UserPromptSubmit").unwrap().text("prompt"),
+        "hello there"
+    );
+    assert_eq!(
+        named(&events, "Stop").unwrap().text("last_assistant_message"),
+        "echo: hello there"
+    );
     assert_eq!(named(&events, "PreToolUse").unwrap().text("tool_name"), "Read");
     session.close();
     wait_for("the exit", &mut events, &|_, exit| exit.is_some());
@@ -97,13 +126,20 @@ fn a_real_pseudo_terminal_the_question_whether_to_trust_the_folder_is_reported()
     let until = Instant::now() + Duration::from_secs(30);
     loop {
         let left = until.saturating_duration_since(Instant::now());
-        assert!(!left.is_zero(), "timed out waiting for the question; screen: {}", session.screen_tail());
+        assert!(
+            !left.is_zero(),
+            "timed out waiting for the question; screen: {}",
+            session.screen_tail()
+        );
         if let Ok((_, SessionEvent::TrustPrompt)) = rx.recv_timeout(left) {
             break;
         }
     }
     session.close();
-    while !matches!(rx.recv_timeout(Duration::from_secs(30)), Ok((_, SessionEvent::Exit(..))) | Err(_)) {}
+    while !matches!(
+        rx.recv_timeout(Duration::from_secs(30)),
+        Ok((_, SessionEvent::Exit(..))) | Err(_)
+    ) {}
 }
 
 #[test]
@@ -114,6 +150,8 @@ fn a_missing_working_folder_fails_the_start() {
     let (tx, _rx) = channel();
     let fake = fake_claude();
     assert!(fake.exists());
-    let error = PtySession::start(o, SessionEvents { serial: 1, tx }, &fake).err().unwrap();
+    let error = PtySession::start(o, SessionEvents { serial: 1, tx }, &fake)
+        .err()
+        .unwrap();
     assert!(error.to_string().contains("the working folder"), "{error}");
 }

@@ -37,13 +37,15 @@ pub const RESTART_EXIT_CODE: i32 = 75;
 /// [Claude] Returns the secret the daemon shows the MCP server (AGENT_TOKEN there), which is the same on every machine:
 /// [Claude] the setting VOICE_CONTROL_AGENT_TOKEN, from the environment or the settings file of `state_dir`.
 pub fn agent_token(state_dir: &Path) -> Result<String> {
-    let token = crate::settings::get(state_dir, crate::settings::AGENT_TOKEN).map_err(VoiceControlError::new)?.ok_or_else(|| {
-        VoiceControlError::new(format!(
-            "{} is not set: put the agent token in {} (see deploy/settings.example.env).",
-            crate::settings::AGENT_TOKEN,
-            crate::settings::file(state_dir).display()
-        ))
-    })?;
+    let token = crate::settings::get(state_dir, crate::settings::AGENT_TOKEN)
+        .map_err(VoiceControlError::new)?
+        .ok_or_else(|| {
+            VoiceControlError::new(format!(
+                "{} is not set: put the agent token in {} (see deploy/settings.example.env).",
+                crate::settings::AGENT_TOKEN,
+                crate::settings::file(state_dir).display()
+            ))
+        })?;
     check_agent_token(&token)?;
     Ok(token)
 }
@@ -65,9 +67,17 @@ pub fn check_agent_token(token: &str) -> Result<()> {
 pub fn permission_hook_command(exe: &Path, socket: &str, job_id: &str, windows: bool) -> HookCommand {
     let exe = exe.to_string_lossy().into_owned();
     if windows {
-        return HookCommand::Exec { command: exe, args: vec!["permission-hook".into(), socket.into(), job_id.into()] };
+        return HookCommand::Exec {
+            command: exe,
+            args: vec!["permission-hook".into(), socket.into(), job_id.into()],
+        };
     }
-    HookCommand::Shell(format!("exec {} permission-hook {} {}", shell_quote(&exe), shell_quote(socket), shell_quote(job_id)))
+    HookCommand::Shell(format!(
+        "exec {} permission-hook {} {}",
+        shell_quote(&exe),
+        shell_quote(socket),
+        shell_quote(job_id)
+    ))
 }
 
 pub struct DaemonOptions {
@@ -98,7 +108,11 @@ impl Daemon {
     /// [Claude] Ends the daemon; `restarting` tells the MCP server to hold the calls for this machine until it is back.
     pub fn close(&self, restarting: bool) {
         if let Some(link) = &self.link {
-            if restarting { link.stop(RESTART_CLOSE_CODE, "restarting") } else { link.stop(1000, "stopping") }
+            if restarting {
+                link.stop(RESTART_CLOSE_CODE, "restarting")
+            } else {
+                link.stop(1000, "stopping")
+            }
         }
         self.runner.lock().unwrap().shutdown();
         if !cfg!(windows) {
@@ -112,7 +126,10 @@ pub fn start_daemon(o: DaemonOptions) -> Result<Daemon> {
     let io = |e: std::io::Error| VoiceControlError::new(e.to_string());
     crate::files::create_private_dir(&o.state_dir).map_err(io)?;
     if ipc::in_use(&o.socket) {
-        return Err(VoiceControlError::new(format!("A Voice Control MCP daemon is already running ({}).", o.socket)));
+        return Err(VoiceControlError::new(format!(
+            "A Voice Control MCP daemon is already running ({}).",
+            o.socket
+        )));
     }
     if !cfg!(windows) {
         if o.socket.len() > 107 {
@@ -134,7 +151,13 @@ pub fn start_daemon(o: DaemonOptions) -> Result<Daemon> {
 
     let (events_tx, events_rx) = channel();
     let me = identity();
-    let mut options = RunnerOptions::new(Store::new(o.state_dir.join("jobs.json"), &me.job_prefix), o.factory, o.home.clone(), &o.state_dir, events_tx);
+    let mut options = RunnerOptions::new(
+        Store::new(o.state_dir.join("jobs.json"), &me.job_prefix),
+        o.factory,
+        o.home.clone(),
+        &o.state_dir,
+        events_tx,
+    );
     options.notify = o.notify.clone();
     options.claude_config = o.claude_config.clone();
     // [Claude] Keep a warm session for the next job, in the folder of the latest job (VOICE_CONTROL_WARM=0 turns it off).
@@ -143,7 +166,11 @@ pub fn start_daemon(o: DaemonOptions) -> Result<Daemon> {
     let (exe, socket) = (o.exe.clone(), o.socket.clone());
     options.permission_hook = Box::new(move |id| permission_hook_command(&exe, &socket, id, cfg!(windows)));
     let runner = Arc::new(Mutex::new(JobRunner::new(options)));
-    ipc::serve(listener, handler(runner.clone(), log.clone(), o.exit.clone()), log.clone());
+    ipc::serve(
+        listener,
+        handler(runner.clone(), log.clone(), o.exit.clone()),
+        log.clone(),
+    );
 
     // [Claude] Hand what the sessions report to the runner, one report at a time.
     let dispatched = runner.clone();
@@ -184,7 +211,8 @@ pub fn start_daemon(o: DaemonOptions) -> Result<Daemon> {
     let mut link = None;
     if let (Some(url), Some(token)) = (&o.server_url, token) {
         let tools = runner.clone();
-        let run_tool: RunTool = Arc::new(move |name, args| crate::tools::run_tool(&tools, name, args, &|n| tool_wait_seconds(n)));
+        let run_tool: RunTool =
+            Arc::new(move |name, args| crate::tools::run_tool(&tools, name, args, &|n| tool_wait_seconds(n)));
         link = Some(ServerLink::start(ServerLinkOptions {
             url: url.clone(),
             token,
@@ -199,18 +227,35 @@ pub fn start_daemon(o: DaemonOptions) -> Result<Daemon> {
     // [Claude] again to start, such as while another daemon runs, does not fill the log file.
     // [Claude] The reason for a failed start is in the error that the daemon prints.
     let file = crate::paths::config_file();
-    let source = if file.exists() { file.display().to_string() } else { format!("none (no {}), so the defaults", file.display()) };
+    let source = if file.exists() {
+        file.display().to_string()
+    } else {
+        format!("none (no {}), so the defaults", file.display())
+    };
     log(&format!("configuration: {source}"));
     log(&format!("this machine: {} ({})", me.machine, me.machine_name));
-    log(&format!("default machine: {} ({})", me.config.default_machine, me.config.default_machine_name()));
-    log(&format!("MCP server: {}", o.server_url.as_deref().unwrap_or("none, so the daemon serves only this terminal")));
+    log(&format!(
+        "default machine: {} ({})",
+        me.config.default_machine,
+        me.config.default_machine_name()
+    ));
+    log(&format!(
+        "MCP server: {}",
+        o.server_url
+            .as_deref()
+            .unwrap_or("none, so the daemon serves only this terminal")
+    ));
     log(if o.notify.is_some() {
         "push notifications on (ntfy)"
     } else {
         "push notifications off: no ntfy topic (voice-control-mcp ntfy creates one)"
     });
     log(&format!("Voice Control MCP daemon listening on {}", o.socket));
-    Ok(Daemon { runner, link, socket: o.socket })
+    Ok(Daemon {
+        runner,
+        link,
+        socket: o.socket,
+    })
 }
 
 fn job_json(job: &crate::store::Job) -> Value {
@@ -228,7 +273,11 @@ fn handler(runner: Arc<Mutex<JobRunner>>, log: Log, exit: Arc<dyn Fn(i32) + Send
     Arc::new(move |req: Request, caller: &Caller| {
         let n = calls.fetch_add(1, Ordering::SeqCst) + 1;
         let call = format!("call {n} ({} {})", req.method, req.path);
-        let arrived = if req.method == "POST" { format!(": {}", req.body) } else { String::new() };
+        let arrived = if req.method == "POST" {
+            format!(": {}", req.body)
+        } else {
+            String::new()
+        };
         log(&format!("{call} arrived{arrived}"));
         let t0 = Instant::now();
         let reply = route(&runner, &log, &exit, req).unwrap_or_else(error_reply);
@@ -242,15 +291,27 @@ fn handler(runner: Arc<Mutex<JobRunner>>, log: Log, exit: Arc<dyn Fn(i32) + Send
     })
 }
 
-fn route(runner: &Arc<Mutex<JobRunner>>, log: &Log, exit: &Arc<dyn Fn(i32) + Send + Sync>, req: Request) -> Result<Reply> {
+fn route(
+    runner: &Arc<Mutex<JobRunner>>,
+    log: &Log,
+    exit: &Arc<dyn Fn(i32) + Send + Sync>,
+    req: Request,
+) -> Result<Reply> {
     let path = req.path.split('?').next().unwrap_or("").to_string();
-    let parts: Vec<String> = path.split('/').filter(|p| !p.is_empty()).map(|p| decode_uri_component(p).unwrap_or_else(|| p.to_string())).collect();
+    let parts: Vec<String> = path
+        .split('/')
+        .filter(|p| !p.is_empty())
+        .map(|p| decode_uri_component(p).unwrap_or_else(|| p.to_string()))
+        .collect();
     let part = |i: usize| parts.get(i).map(String::as_str);
     let text = |k: &str| voice_control_shared::js::text(req.body.get(k));
     let not_found = || VoiceControlError::with_status("Not found.", 404);
     if req.method == "GET" {
         return match (part(0), parts.len()) {
-            (Some("jobs"), 1) => Ok(Reply::new(200, serde_json::to_value(runner.lock().unwrap().list()).expect("jobs serialize"))),
+            (Some("jobs"), 1) => Ok(Reply::new(
+                200,
+                serde_json::to_value(runner.lock().unwrap().list()).expect("jobs serialize"),
+            )),
             (Some("jobs"), 2) => Ok(Reply::new(200, job_json(&runner.lock().unwrap().get(&parts[1])?))),
             _ => Err(not_found()),
         };
@@ -268,13 +329,23 @@ fn route(runner: &Arc<Mutex<JobRunner>>, log: &Log, exit: &Arc<dyn Fn(i32) + Sen
         }
         (Some("jobs"), Some("messages"), 3) => {
             let (job, queued) = runner.lock().unwrap().send(&parts[1], &text("message"))?;
-            log(&format!("{} {}", job.id, if queued { "got a queued message" } else { "continued" }));
+            log(&format!(
+                "{} {}",
+                job.id,
+                if queued { "got a queued message" } else { "continued" }
+            ));
             let mut body = job_json(&job);
             body["queued"] = json!(queued);
             Ok(Reply::new(200, body))
         }
-        (Some("jobs"), Some("stop"), 3) => Ok(Reply::new(200, job_json(&runner.lock().unwrap().stop(Some(&parts[1]))?))),
-        (Some("jobs"), Some("progress"), 3) => Ok(Reply::new(200, job_json(&runner.lock().unwrap().progress(&parts[1], &text("note"))?))),
+        (Some("jobs"), Some("stop"), 3) => Ok(Reply::new(
+            200,
+            job_json(&runner.lock().unwrap().stop(Some(&parts[1]))?),
+        )),
+        (Some("jobs"), Some("progress"), 3) => Ok(Reply::new(
+            200,
+            job_json(&runner.lock().unwrap().progress(&parts[1], &text("note"))?),
+        )),
         (Some("restart"), None, 1) => {
             let mut r = runner.lock().unwrap();
             let busy = r.busy();
@@ -293,10 +364,13 @@ fn route(runner: &Arc<Mutex<JobRunner>>, log: &Log, exit: &Arc<dyn Fn(i32) + Sen
                 });
             }));
             let waiting_for = busy.map(|b| b.id);
-            Ok(Reply::new(202, match waiting_for {
-                Some(id) => json!({ "waitingFor": id }),
-                None => json!({}),
-            }))
+            Ok(Reply::new(
+                202,
+                match waiting_for {
+                    Some(id) => json!({ "waitingFor": id }),
+                    None => json!({}),
+                },
+            ))
         }
         (Some("answer"), None, 1) => {
             let decision = req.body.get("decision").and_then(Value::as_str);
@@ -305,14 +379,22 @@ fn route(runner: &Arc<Mutex<JobRunner>>, log: &Log, exit: &Arc<dyn Fn(i32) + Sen
                 Some("no") => false,
                 _ => return Err(VoiceControlError::new("The answer must be yes or no.")),
             };
-            let job = runner.lock().unwrap().answer(yes, req.body.get("job").and_then(Value::as_str))?;
+            let job = runner
+                .lock()
+                .unwrap()
+                .answer(yes, req.body.get("job").and_then(Value::as_str))?;
             log(&format!("{} answered {}", job.id, if yes { "yes" } else { "no" }));
             Ok(Reply::new(200, job_json(&job)))
         }
         (Some("permission"), None, 2) => {
             let id = &parts[1];
             let job = runner.lock().unwrap().permission_answered_yes(id, &req.body)?;
-            let note = job.notes.as_ref().and_then(|n| n.last()).map(|n| n.note.clone()).unwrap_or_default();
+            let note = job
+                .notes
+                .as_ref()
+                .and_then(|n| n.last())
+                .map(|n| n.note.clone())
+                .unwrap_or_default();
             log(&format!("{id}: {note}"));
             Ok(Reply::new(200, json!({})))
         }

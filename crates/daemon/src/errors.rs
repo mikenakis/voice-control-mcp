@@ -12,11 +12,17 @@ pub struct VoiceControlError {
 
 impl VoiceControlError {
     pub fn new(message: impl Into<String>) -> Self {
-        VoiceControlError { message: message.into(), status: 400 }
+        VoiceControlError {
+            message: message.into(),
+            status: 400,
+        }
     }
 
     pub fn with_status(message: impl Into<String>, status: u16) -> Self {
-        VoiceControlError { message: message.into(), status }
+        VoiceControlError {
+            message: message.into(),
+            status,
+        }
     }
 }
 

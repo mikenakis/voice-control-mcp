@@ -8,7 +8,9 @@ use std::sync::OnceLock;
 /// [Claude] Returns the home folder of the user.
 pub fn home() -> PathBuf {
     let var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
-    std::env::var_os(var).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"))
+    std::env::var_os(var)
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/"))
 }
 
 /// [Claude] Returns the state folder: VOICE_CONTROL_STATE_DIR, else ~/.voice-control-mcp.
