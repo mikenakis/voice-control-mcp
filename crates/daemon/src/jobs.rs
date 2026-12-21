@@ -362,38 +362,21 @@ pub fn failure_reason(e: &HookEvent) -> String {
     }
 }
 
-pub fn system_prompt(job: &Job) -> String {
-    let folder = job.add_dir.as_ref().unwrap_or(&job.cwd);
-    let place = match &job.add_dir {
-        Some(_) => format!(
-            "{folder} (you start in {}, a scratch folder for jobs; work in {folder}, and cd there before running commands)",
-            job.cwd
-        ),
-        None => folder.clone(),
-    };
-    let u = identity().user();
-    let uc = capital(u);
-    let git = match &job.repo {
-        Some(repo) => format!(
-            "It is in the git repository {repo}{}. You work directly there, on the current branch: git is how {u} undoes a \
-             job, so leave your changes visible to git. Don't rewrite history, switch branches, stash, or discard changes \
-             you didn't make.",
-            job.branch.as_ref().map_or(String::new(), |b| format!(", on branch {b}"))
-        ),
-        None => "It is not in a git repository, so your changes there can't be undone: be careful with deletes and overwrites."
-            .to_string(),
-    };
-    [
-        format!("You are run by Voice Control MCP for {u}, who talks to you by voice, possibly from a phone."),
-        format!("{uc} hears your replies read aloud and doesn't want to hear about jobs: never mention jobs, job names or job numbers in your replies."),
-        format!("Your working folder is {place}. Use absolute paths under it for every file you create or change; don't guess paths from session or folder names."),
-        git,
-        format!("Whenever you are about to work in a git repository (this one or any other), first run git status there; if it shows uncommitted changes that you did not make, report them to {u} before doing anything else: name them in a voice-control-progress note, and again in your final reply."),
-        "Keep your final reply short and plain: it is read aloud.".to_string(),
-        format!("If you need a decision or information from {u} before you can go on, end your reply with a last line that starts with \"QUESTION:\" followed by the question."),
-        format!("The same goes for anything else you need from {u}, such as unlocking something or plugging something in: end your turn with a QUESTION: line saying what to do and to tell you when it is done. Never ask {u} for anything in a progress note (voice-control-progress) or in the middle of a turn: nobody is told about those, so the job would wait unnoticed."),
-    ]
-    .join(" ")
+/// [Claude] Returns the file of the instructions that every job gives Claude Code.
+/// [Claude] The file is read anew for every session, so that editing it and pulling it changes the instructions
+/// [Claude] without a rebuild.
+pub fn system_prompt_file() -> PathBuf {
+    crate::paths::repo_root().join("system-prompt.txt")
+}
+
+/// [Claude] Returns the instructions that every job gives Claude Code: the text of `file`, with its lines joined by
+/// [Claude] spaces.
+/// [Claude] The lines are joined because the text goes to Claude Code on its command line.
+pub fn system_prompt(file: &Path) -> Result<String> {
+    let text = std::fs::read_to_string(file).map_err(|e| {
+        VoiceControlError::new(format!("Voice Control MCP could not read its instructions for Claude Code in {}: {e}", file.display()))
+    })?;
+    Ok(text.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" "))
 }
 
 fn path_text(p: &Path) -> String {
@@ -419,6 +402,7 @@ struct Warm {
     job: Job,
     serial: u64,
     handle: Box<dyn SessionHandle>,
+    system_prompt: String,
 }
 
 pub struct JobRunner {
@@ -908,6 +892,14 @@ impl JobRunner {
         if !w.handle.alive() || w.job.id != id || folder != Path::new(&w.job.folder) {
             return None;
         }
+        // [Claude] Close a warm session whose instructions are no longer those of the file, because the file may have
+        // [Claude] changed since the warm session started.
+        if system_prompt(&system_prompt_file()).ok().as_ref() != Some(&w.system_prompt) {
+            if let Some(stale) = self.warm.take() {
+                stale.handle.close();
+            }
+            return None;
+        }
         self.warm.take()
     }
 
@@ -942,8 +934,10 @@ impl JobRunner {
         let place = prepare_workplace(&folder, &self.o.home, &self.jobs_dir());
         let mut job = Job::new(id.clone(), String::new(), path_text(&folder), String::new(), uuid::Uuid::new_v4().to_string(), Status::Done, now_ms());
         apply_workplace(&mut job, &place);
-        let (serial, handle) = self.launch(&job, "", false, &format!("{id}: ready for the next job"));
-        self.warm = Some(Warm { job, serial, handle });
+        // [Claude] Start no warm session when the instructions can't be had; the next job reports why.
+        let Ok(system_prompt) = system_prompt(&system_prompt_file()) else { return };
+        let (serial, handle) = self.launch(&job, "", false, &format!("{id}: ready for the next job"), &system_prompt);
+        self.warm = Some(Warm { job, serial, handle, system_prompt });
     }
 
     /// [Claude] Returns the job of the session `serial` if Voice Control MCP follows it: the job is still kept, and the
@@ -1033,20 +1027,21 @@ impl JobRunner {
 
     fn spawn(&mut self, id: &str, prompt: &str, resume: bool) -> Result<()> {
         let job = self.get(id)?;
+        let system_prompt = system_prompt(&system_prompt_file())?;
         if let Some(live) = &self.live
             && live.handle.alive()
         {
             live.handle.close();
         }
         let name = format!("{}: {}", job.id, job.title);
-        let (serial, handle) = self.launch(&job, prompt, resume, &name);
+        let (serial, handle) = self.launch(&job, prompt, resume, &name, &system_prompt);
         self.live = Some(Live { job_id: id.to_string(), serial, handle });
         self.mark_working(id);
         Ok(())
     }
 
     /// Start a Claude Code session for a job (or for a warm session's draft job, not yet in the store).
-    fn launch(&mut self, job: &Job, prompt: &str, resume: bool, name: &str) -> (u64, Box<dyn SessionHandle>) {
+    fn launch(&mut self, job: &Job, prompt: &str, resume: bool, name: &str, system_prompt: &str) -> (u64, Box<dyn SessionHandle>) {
         let serial = self.next_serial;
         self.next_serial += 1;
         self.session_jobs.insert(serial, job.id.clone());
@@ -1064,7 +1059,7 @@ impl JobRunner {
             screen_file: self.o.screens_dir.join(format!("{}.log", job.id)),
             start_timeout_ms: START_TIMEOUT_MS,
             permission_hook: (self.o.permission_hook)(&job.id),
-            append_system_prompt: system_prompt(job),
+            append_system_prompt: system_prompt.to_string(),
         };
         let events = SessionEvents { serial, tx: self.o.session_events.clone() };
         let handle = (self.o.factory)(options, events);

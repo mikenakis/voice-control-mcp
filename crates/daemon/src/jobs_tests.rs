@@ -148,8 +148,6 @@ fn start_runs_in_home_by_default_gets_an_id_and_finishes_on_stop() {
     assert_eq!(s.opts.add_dir, Some(t.home.clone()));
     assert_eq!(s.opts.prompt, "list my files please");
     assert!(!s.opts.resume);
-    let expected = format!("working folder is {} (you start in {}", t.home.display(), t.home.join("jobs").display());
-    assert!(s.opts.append_system_prompt.contains(&expected));
     t.stop(0, "Here they are.");
     assert_eq!(t.job("j1").status, Status::Done);
     assert_eq!(t.job("j1").last_reply.as_deref(), Some("Here they are."));
@@ -410,16 +408,22 @@ fn a_job_in_a_project_repository_works_in_the_folder_itself_on_its_branch() {
     let s = t.s(0);
     assert_eq!(s.opts.cwd, repo);
     assert_eq!(s.opts.add_dir, None);
-    assert!(s.opts.append_system_prompt.contains(", on branch main. You work directly there"));
-    assert!(s.opts.append_system_prompt.contains("Don't rewrite history"));
-    assert!(s.opts.append_system_prompt.contains("uncommitted changes that you did not make, report them"));
 }
 
 #[test]
-fn a_job_outside_any_repository_is_warned_there_is_no_undo() {
+fn the_instructions_come_from_the_file_with_their_lines_joined() {
     let mut t = setup();
     t.start("x");
-    assert!(t.s(0).opts.append_system_prompt.contains("not in a git repository, so your changes there can't be undone"));
+    let prompt = &t.s(0).opts.append_system_prompt;
+    assert!(!prompt.contains('\n'));
+    assert!(prompt.contains("If your working folder is in a git repository, you work directly there"));
+    assert!(prompt.contains("If your working folder is not in a git repository, your changes there can't be undone"));
+}
+
+#[test]
+fn missing_instructions_are_reported() {
+    let t = setup();
+    assert!(err(system_prompt(&t.home.join("missing.txt"))).contains("could not read its instructions"));
 }
 
 #[test]
