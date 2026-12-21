@@ -19,12 +19,12 @@ use std::time::{Duration, Instant};
 use voice_control_shared::js;
 use voice_control_shared::protocol::{ToolResult, WAIT_ACTION, WAIT_TOOL};
 
-/// [Claude] Returns a folder as the user hears it: "the scratch folder" for the jobs folder `jobs_dir`, which the user
-/// [Claude] must not hear named, a path under home starting with "~/", or the full path.
+/// [Claude] Returns a folder as the user hears it: "the jobs folder" for the jobs folder `jobs_dir`, a path under home
+/// [Claude] starting with "~/", or the full path.
 pub fn place(job: &Job, home: &Path, jobs_dir: &Path) -> String {
     let folder = PathBuf::from(&job.cwd);
     if same_path(&folder, jobs_dir) {
-        return "the scratch folder".into();
+        return "the jobs folder".into();
     }
     match relative(home, &folder) {
         Some(rel) if !rel.is_empty() => format!("~/{rel}"),
