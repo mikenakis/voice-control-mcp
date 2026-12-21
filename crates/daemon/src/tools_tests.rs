@@ -94,7 +94,7 @@ fn a_whole_voice_flow_never_names_a_job() {
         r
     };
     assert_eq!(say("anything_waiting", json!({})).text, "Nothing needs you. Nothing has been sent to Orion yet.");
-    assert_eq!(say("send_to_claude_code", json!({ "message": "tidy my downloads" })).text, "Sent to Orion as new work, in your home folder. It's working on it.");
+    assert_eq!(say("send_to_claude_code", json!({ "message": "tidy my downloads" })).text, "Sent to Orion as new work, in the scratch folder. It's working on it.");
     assert_eq!(
         say("send_to_claude_code", json!({ "message": "another", "new_work": true })).text,
         "Orion is still busy with: tidy my downloads. It does one thing at a time: wait for it, or stop it first."
@@ -148,7 +148,7 @@ fn new_work_replaces_the_current_work_and_the_older_job_is_deleted() {
     t.stop(0, "Done.");
     assert_eq!(
         t.text("send_to_claude_code", json!({ "message": "second thing", "new_work": true })),
-        "Sent to Orion as new work, in your home folder. It's working on it."
+        "Sent to Orion as new work, in the scratch folder. It's working on it."
     );
     assert_eq!(t.runner.lock().unwrap().list().iter().map(|j| j.title.clone()).collect::<Vec<_>>(), ["second thing"]);
     assert!(t.runner.lock().unwrap().get(&old.id).is_err());
@@ -175,7 +175,7 @@ fn a_message_for_another_folder_than_that_of_the_current_work_starts_new_work_th
 fn send_to_claude_code_answers_at_once_with_the_default_waits() {
     let t = setup(None);
     let t0 = Instant::now();
-    assert_eq!(t.text("send_to_claude_code", json!({ "message": "which folders?" })), "Sent to Orion as new work, in your home folder. It's working on it.");
+    assert_eq!(t.text("send_to_claude_code", json!({ "message": "which folders?" })), "Sent to Orion as new work, in the scratch folder. It's working on it.");
     t.stop(0, "Ten folders.");
     assert_eq!(t.text("send_to_claude_code", json!({ "message": "again?" })), "Sent to Orion. It's working on it.");
     assert!(t0.elapsed() < Duration::from_secs(1));

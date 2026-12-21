@@ -8,7 +8,7 @@
 //! [Claude] of these runs at a time.
 
 use crate::errors::{Result, VoiceControlError};
-use crate::files::{base_name, real_path};
+use crate::files::base_name;
 use crate::folders::{Workplace, prepare_workplace, resolve_folder};
 use crate::identity::identity;
 use crate::notify::{Notice, Notifier};
@@ -53,7 +53,7 @@ pub struct RunnerOptions {
     pub events_dir: PathBuf,
     /// [Claude] Where the terminal output of each job is kept, one file per job (`<id>.log`).
     pub screens_dir: PathBuf,
-    /// Where jobs outside repositories start (default ~/jobs; trusted once in Claude Code).
+    /// [Claude] Where a job that names no folder runs (default ~/jobs; trusted once in Claude Code).
     pub jobs_dir: Option<PathBuf>,
     /// [Claude] Where the sessions report what they do; the daemon hands each report to on_session_event.
     pub session_events: Sender<(u64, SessionEvent)>,
@@ -62,7 +62,7 @@ pub struct RunnerOptions {
     /// Whether Claude Code saved a transcript for a session id (only then can it be resumed).
     pub has_transcript: Option<TranscriptCheck>,
     /// Keep a warm session: while no job is busy, one Claude Code session is started in advance for the
-    /// [Claude] next job, in the folder of the latest job (the home folder before the first job), because the next job
+    /// [Claude] next job, in the folder of the latest job (the jobs folder before the first job), because the next job
     /// [Claude] most often works where the latest one did.
     /// [Claude] A job in that folder skips the start-up of Claude Code (about 5 s on a slow machine). Started only when idle, after warm_delay_ms, so it never competes with a running job.
     pub warm: bool,
@@ -386,7 +386,6 @@ fn path_text(p: &Path) -> String {
 /// [Claude] Copies the place where a job runs into the job.
 fn apply_workplace(job: &mut Job, place: &Workplace) {
     job.cwd = path_text(&place.cwd);
-    job.add_dir = place.add_dir.as_deref().map(path_text);
     job.repo = place.repo.as_deref().map(path_text);
     job.branch = place.branch.clone();
     job.start_commit = place.start_commit.clone();
@@ -602,10 +601,10 @@ impl JobRunner {
             return Err(VoiceControlError::new("The message is empty."));
         }
         self.refuse_if_busy()?;
-        let folder = resolve_folder(folder, &self.o.home, outside_home)?;
+        let folder = resolve_folder(folder, &self.o.home, &self.jobs_dir(), outside_home)?;
         // [Claude] Take the id only if the job starts.
         let id = self.o.store.next_id();
-        let place = prepare_workplace(&folder, &self.o.home, &self.jobs_dir());
+        let place = prepare_workplace(&folder);
         let title = js::take_chars(&message.split_whitespace().take(8).collect::<Vec<_>>().join(" "), 60);
         // [Claude] Hold the new job instead of running it while a restart is pending, because the daemon exits within
         // [Claude] seconds and would cut off a turn started now.
@@ -879,12 +878,9 @@ impl JobRunner {
         self.warm.as_ref().filter(|w| w.handle.alive()).map(|w| w.job.id.clone())
     }
 
-    fn jobs_dir(&self) -> PathBuf {
+    /// [Claude] Returns the jobs folder: the folder of a job that names no folder.
+    pub fn jobs_dir(&self) -> PathBuf {
         self.o.jobs_dir.clone().unwrap_or_else(|| self.o.home.join("jobs"))
-    }
-
-    fn home_real(&self) -> PathBuf {
-        real_path(&self.o.home).unwrap_or_else(|_| self.o.home.clone())
     }
 
     fn take_warm(&mut self, folder: &Path, id: &str) -> Option<Warm> {
@@ -903,13 +899,13 @@ impl JobRunner {
         self.warm.take()
     }
 
-    /// [Claude] Returns the folder of the warm session: the folder of the latest job, or the home folder when there is no
-    /// [Claude] job yet or the folder of the latest job is gone.
-    fn warm_folder(&self) -> PathBuf {
-        self.current()
-            .and_then(|job| real_path(Path::new(&job.folder)).ok())
-            .filter(|folder| folder.is_dir())
-            .unwrap_or_else(|| self.home_real())
+    /// [Claude] Returns the folder of the warm session: the folder of the latest job, or the jobs folder when there is no
+    /// [Claude] job yet or the folder of the latest job can't hold a job any more.
+    /// [Claude] The folder of the latest job is checked again, because the folder may be gone, and a job stored by an
+    /// [Claude] earlier version may have run in the home folder.
+    fn warm_folder(&self) -> Option<PathBuf> {
+        let latest = self.current().and_then(|job| resolve_folder(Some(&job.folder), &self.o.home, &self.jobs_dir(), true).ok());
+        latest.or_else(|| resolve_folder(None, &self.o.home, &self.jobs_dir(), false).ok())
     }
 
     /// Start (or refresh) the warm session after a quiet moment, if warm sessions are on and nothing is busy.
@@ -930,8 +926,8 @@ impl JobRunner {
         if let Some(old) = self.warm.take() {
             old.handle.close();
         }
-        let folder = self.warm_folder();
-        let place = prepare_workplace(&folder, &self.o.home, &self.jobs_dir());
+        let Some(folder) = self.warm_folder() else { return };
+        let place = prepare_workplace(&folder);
         let mut job = Job::new(id.clone(), String::new(), path_text(&folder), String::new(), uuid::Uuid::new_v4().to_string(), Status::Done, now_ms());
         apply_workplace(&mut job, &place);
         // [Claude] Start no warm session when the instructions can't be had; the next job reports why.
@@ -1051,7 +1047,6 @@ impl JobRunner {
             name: js::take_chars(name, 60),
             remote_control: config.remote_control,
             cwd: PathBuf::from(&job.cwd),
-            add_dir: job.add_dir.as_ref().map(PathBuf::from),
             session_id: job.session_id.clone(),
             resume,
             prompt: prompt.to_string(),

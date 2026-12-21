@@ -19,12 +19,12 @@ use std::time::{Duration, Instant};
 use voice_control_shared::js;
 use voice_control_shared::protocol::{ToolResult, WAIT_ACTION, WAIT_TOOL};
 
-/// [Claude] Returns a folder as the user hears it: "your home folder", a path under home starting with "~/", or the
-/// [Claude] full path.
-pub fn place(job: &Job, home: &Path) -> String {
-    let folder = PathBuf::from(job.add_dir.as_ref().unwrap_or(&job.cwd));
-    if same_path(&folder, home) {
-        return "your home folder".into();
+/// [Claude] Returns a folder as the user hears it: "the scratch folder" for the jobs folder `jobs_dir`, which the user
+/// [Claude] must not hear named, a path under home starting with "~/", or the full path.
+pub fn place(job: &Job, home: &Path, jobs_dir: &Path) -> String {
+    let folder = PathBuf::from(&job.cwd);
+    if same_path(&folder, jobs_dir) {
+        return "the scratch folder".into();
     }
     match relative(home, &folder) {
         Some(rel) if !rel.is_empty() => format!("~/{rel}"),
@@ -207,8 +207,9 @@ fn run(runner: &Mutex<JobRunner>, name: &str, args: &Map<String, Value>, waits: 
                 _ if args.get("new_work") == Some(&Value::Bool(true)) => true,
                 (None, _) => true,
                 (Some(latest), Some(folder)) => {
-                    let home = runner.lock().unwrap().home().to_path_buf();
-                    resolve_folder(Some(folder), &home, false)?.to_string_lossy() != latest.folder
+                    let runner = runner.lock().unwrap();
+                    let (home, jobs_dir) = (runner.home().to_path_buf(), runner.jobs_dir());
+                    resolve_folder(Some(folder), &home, &jobs_dir, false)?.to_string_lossy() != latest.folder
                 }
                 (Some(_), None) => false,
             };
@@ -236,11 +237,11 @@ fn run(runner: &Mutex<JobRunner>, name: &str, args: &Map<String, Value>, waits: 
             }
             let started = runner.lock().unwrap().start(&message, folder.as_deref(), false)?;
             let job = settle(runner, &started.id, wait)?;
-            let home = runner.lock().unwrap().home().to_path_buf();
+            let (home, jobs_dir) = { let runner = runner.lock().unwrap(); (runner.home().to_path_buf(), runner.jobs_dir()) };
             let text = if job.status == Status::Working {
                 format!(
                     "Sent to {machine_name} as new work, in {}. It's working on it.{}{}",
-                    place(&job, &home),
+                    place(&job, &home, &jobs_dir),
                     spoken_steps(&job, Some(0)),
                     heard_marker(&job)
                 )

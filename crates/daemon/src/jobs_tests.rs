@@ -1,6 +1,7 @@
 // [Claude] The tests of the job runner, against fake sessions whose hook events the tests report.
 
 use super::*;
+use crate::files::real_path;
 use crate::test_support::{FakeSession, exit_of, fake_factory, git_repo, temp_dir};
 use serde_json::json;
 use std::sync::mpsc::Receiver;
@@ -137,15 +138,21 @@ fn err<T: std::fmt::Debug>(r: Result<T>) -> String {
 }
 
 #[test]
-fn start_runs_in_home_by_default_gets_an_id_and_finishes_on_stop() {
+fn a_job_in_the_home_folder_fails_before_claude_code_starts() {
+    let mut t = setup();
+    assert!(err(t.runner.start("x", Some("~"), false)).contains("Jobs can't run in the home folder"));
+    assert_eq!(t.count(), 0);
+    assert!(t.runner.list().is_empty());
+}
+
+#[test]
+fn start_runs_in_the_jobs_folder_by_default_gets_an_id_and_finishes_on_stop() {
     let mut t = setup();
     let job = t.start("list my files please");
     assert_eq!(job.id, "j1");
     assert_eq!(job.status, Status::Working);
     assert_eq!(PathBuf::from(&job.cwd), t.home.join("jobs"));
-    assert_eq!(job.add_dir.as_deref().map(PathBuf::from), Some(t.home.clone()));
     let s = t.s(0);
-    assert_eq!(s.opts.add_dir, Some(t.home.clone()));
     assert_eq!(s.opts.prompt, "list my files please");
     assert!(!s.opts.resume);
     t.stop(0, "Here they are.");
@@ -407,7 +414,6 @@ fn a_job_in_a_project_repository_works_in_the_folder_itself_on_its_branch() {
     assert!(commit.len() == 40 && commit.bytes().all(|b| b.is_ascii_hexdigit()));
     let s = t.s(0);
     assert_eq!(s.opts.cwd, repo);
-    assert_eq!(s.opts.add_dir, None);
 }
 
 #[test]
@@ -670,7 +676,6 @@ fn a_warm_session_is_prepared_when_idle_in_the_folder_of_the_latest_job_and_adop
     // [Claude] Started with no task.
     assert_eq!(s.opts.prompt, "");
     assert_eq!(s.opts.cwd, t.home.join("jobs"));
-    assert_eq!(s.opts.add_dir, Some(t.home.clone()));
     assert!(s.opts.append_system_prompt.contains("never mention jobs, job names or job numbers"));
     assert!(!Regex::new(r"\bj1\b").unwrap().is_match(&s.opts.append_system_prompt));
 
@@ -711,7 +716,6 @@ fn a_warm_session_is_prepared_when_idle_in_the_folder_of_the_latest_job_and_adop
     let real_repo = real_path(&repo).unwrap();
     assert_eq!(t.count(), 4);
     assert_eq!(t.s(3).opts.cwd, real_repo);
-    assert_eq!(t.s(3).opts.add_dir, None);
 
     // [Claude] Adopt the warm session by the next job in that repository.
     let job = t.runner.start("and test it", Some(&repo.to_string_lossy()), false).unwrap();
@@ -722,7 +726,7 @@ fn a_warm_session_is_prepared_when_idle_in_the_folder_of_the_latest_job_and_adop
     assert_eq!(t.job("j3").folder, real_repo.to_string_lossy());
     t.stop(3, "Tested.");
 
-    // [Claude] Start a job in the home folder cold, because the warm session for j4 is in the repository.
+    // [Claude] Start a job in the jobs folder cold, because the warm session for j4 is in the repository.
     t.tick();
     assert_eq!(t.runner.warm_for().as_deref(), Some("j4"));
     assert_eq!(t.count(), 5);
@@ -734,7 +738,7 @@ fn a_warm_session_is_prepared_when_idle_in_the_folder_of_the_latest_job_and_adop
 }
 
 #[test]
-fn a_warm_session_starts_in_the_home_folder_when_the_folder_of_the_latest_job_is_gone() {
+fn a_warm_session_starts_in_the_jobs_folder_when_the_folder_of_the_latest_job_is_gone() {
     let mut t = Setup { warm: true, ..Default::default() }.build();
     let gone = t.home.join("projects/gone");
     std::fs::create_dir_all(&gone).unwrap();
@@ -745,7 +749,6 @@ fn a_warm_session_starts_in_the_home_folder_when_the_folder_of_the_latest_job_is
     t.tick();
     assert_eq!(t.runner.warm_for().as_deref(), Some("j2"));
     assert_eq!(t.s(1).opts.cwd, t.home.join("jobs"));
-    assert_eq!(t.s(1).opts.add_dir, Some(t.home.clone()));
     t.runner.shutdown();
 }
 

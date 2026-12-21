@@ -103,8 +103,6 @@ pub struct SessionOptions {
     /// [Claude] Whether to run with --remote-control, so that the job shows in the Claude app.
     pub remote_control: bool,
     pub cwd: PathBuf,
-    /// [Claude] Passed as permissions.additionalDirectories in --settings (see claude_args).
-    pub add_dir: Option<PathBuf>,
     pub session_id: String,
     /// Continue an existing Claude Code session.
     pub resume: bool,
@@ -222,11 +220,6 @@ pub fn claude_settings(o: &SessionOptions, windows: bool) -> Value {
             "PostToolUse": [{ "matcher": "Bash|Agent|Task|TaskStop|KillShell", "hooks": log_hooks }],
         },
     });
-    // [Claude] Give the extra folder through the settings, because since Claude Code 2.1.326 --add-dir asks in the
-    // [Claude] terminal whether to trust the folder, and for the home folder the answer holds for one session only.
-    if let Some(dir) = &o.add_dir {
-        settings["permissions"] = json!({ "additionalDirectories": [dir.to_string_lossy()] });
-    }
     // [Claude] Skip the warning that --dangerously-skip-permissions shows at start, because the warning waits for an
     // [Claude] answer in the terminal, which nobody gives, so the job would never start (checked with 2.1.340).
     settings["skipDangerousModePermissionPrompt"] = json!(true);
@@ -736,7 +729,6 @@ mod tests {
             name: "j1: x".into(),
             remote_control: false,
             cwd: PathBuf::from("/"),
-            add_dir: None,
             session_id: "abc".into(),
             resume: false,
             prompt: "do\nit".into(),
@@ -771,11 +763,6 @@ mod tests {
         assert_eq!(settings["hooks"]["Stop"][0]["hooks"][0]["command"], r#"cat >> '/s/it'\''s.jsonl'; echo >> '/s/it'\''s.jsonl'"#);
         assert_eq!(settings.get("permissions"), None);
         assert_eq!(settings["hooks"]["PreToolUse"], json!([{ "matcher": "*", "hooks": settings["hooks"]["Stop"][0]["hooks"] }]));
-        let d = claude_args(&SessionOptions { add_dir: Some(PathBuf::from("/home/m")), ..options() }, false, None);
-        // [Claude] Since Claude Code 2.1.326, --add-dir asks in the terminal.
-        assert!(!d.contains(&"--add-dir".to_string()));
-        assert_eq!(d[d.len() - 4..], ["--session-id", "abc", "--", "do it"]);
-        assert_eq!(settings_of(&d)["permissions"], json!({ "additionalDirectories": ["/home/m"] }));
         let r = claude_args(&SessionOptions { resume: true, ..options() }, false, None);
         assert_eq!(r[r.len() - 4..], ["--resume", "abc", "--", "do it"]);
     }

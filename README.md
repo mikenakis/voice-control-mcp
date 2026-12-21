@@ -58,7 +58,7 @@ Windows Git for Windows.
 4. In claude.ai, add a custom connector with the URL `https://<domain>/mcp`, and set both of its tools to "always
    allow".
 5. On each machine: copy `config.json`, and `settings.env` with the agent token (readable by its owner only); log
-   Claude Code in; run `claude` once in `~/jobs` and in each repository that
+   Claude Code in; run `claude` once in `~/jobs` and in each folder that
    jobs will work in, and trust the folder there, because Voice Control MCP never answers that question; add the
    `voice-control-progress` rule (below) to `~/.claude/CLAUDE.md`; start the daemon (below). `https://<domain>/health` shows which machines are online.
 6. Optionally, `bin/voice-control-mcp ntfy` makes an [ntfy](https://ntfy.sh) topic for push notifications to the

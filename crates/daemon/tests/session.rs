@@ -39,7 +39,6 @@ fn options(dir: &Path) -> SessionOptions {
         name: "m1: test".into(),
         remote_control: false,
         cwd: dir.to_path_buf(),
-        add_dir: None,
         session_id: "00000000-0000-4000-8000-000000000001".into(),
         resume: false,
         prompt: String::new(),

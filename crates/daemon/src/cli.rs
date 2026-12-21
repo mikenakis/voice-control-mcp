@@ -66,9 +66,8 @@ Starts a new job with the message as its task, or, with -j, sends the message to
 continues in its own session and folder. All words after the options form the message. Only one job works
 at a time; a message sent while another job works is refused.
 
-  -f, --folder <folder>   The folder the new job works in (default: the home folder). A job in a project
-                          repository runs in that folder; a job anywhere else starts in ~/jobs with the
-                          folder added.
+  -f, --folder <folder>   The folder the new job works in (default: ~/jobs). The home folder itself is
+                          refused, because Claude Code never saves trust for the home folder.
   --outside-home          Allows a folder outside the home folder.
   -j, --job <job>         Continue this job (like j3) instead of starting a new one.
   -w, --wait              Follow the job until its turn ends, asking its permission questions here.
@@ -224,7 +223,7 @@ fn show(job: &Job, full: bool, json_output: bool) {
         Some(b) if !in_home_repo => format!(" (branch {b})"),
         _ => String::new(),
     };
-    let place = format!("{}{branch}", tilde(job.add_dir.as_ref().unwrap_or(&job.cwd)));
+    let place = format!("{}{branch}", tilde(&job.cwd));
     println!("{}  {:<10} {}  [{place}]", job.id, job.status.as_str(), job.title);
     if !full {
         return;

@@ -71,13 +71,10 @@ pub struct Job {
     pub id: String,
     /// First words of the first message.
     pub title: String,
-    /// The folder asked for.
+    /// [Claude] The folder of the job: the folder asked for, or the jobs folder when none was asked for.
     pub folder: String,
-    /// Where Claude Code runs: the folder itself in a project repository, else ~/jobs.
+    /// [Claude] Where Claude Code runs: the folder of the job.
     pub cwd: String,
-    /// [Claude] The folder asked for, given as an additional directory when Claude Code runs in ~/jobs.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub add_dir: Option<String>,
     /// The git repository the folder is in, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repo: Option<String>,
@@ -137,7 +134,6 @@ impl Job {
             title,
             folder,
             cwd,
-            add_dir: None,
             repo: None,
             branch: None,
             start_commit: None,
