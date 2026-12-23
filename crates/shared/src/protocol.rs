@@ -19,11 +19,11 @@ pub const RESTART_CLOSE_CODE: u16 = 4012;
 /// [Claude] seconds more.
 pub const RESTART_HOLD_SECONDS: u64 = 60;
 
-/// [Claude] Is the name with which the MCP server asks a daemon for the news of its machine before every call: an
-/// [Claude] outcome of its current work (finished, failed, a question, a yes or no) that voice Claude has not been told
-/// [Claude] yet, which the daemon then counts as told.
+/// [Claude] Is the name with which the MCP server asks a daemon for the progress update of its machine before every
+/// [Claude] call: an outcome of its current work (finished, failed, a question, a yes or no) that voice Claude has not
+/// [Claude] been told yet, which the daemon then counts as told.
 /// [Claude] Voice Claude never sees the name, because it is not an action of `multitool`.
-pub const NEWS_ACTION: &str = "take_news";
+pub const PROGRESS_UPDATES_ACTION: &str = "take_progress_updates";
 
 pub const LISTING_ACTION: &str = "list_actions";
 
@@ -107,9 +107,10 @@ Each machine works on one thing at a time, keeps only its current work, and take
   or once its current work is done; the reply says \"Queued\". Tell the user that it is queued, not that it is
   done. New work is refused while a machine is busy, and so is anything while it waits for a yes or no: say
   so; the user can wait, or have it stopped.
-- News: the reply of any action may start with news from the machines, like \"News from {example_cap}: ...\",
-  then \"Now, your question:\" and the reply to the call itself. Read the news out first, with its \"News
-  from\" prefix, then say \"Now, your question:\" and go on with the reply. Each piece of news comes only once.
+- Progress updates: the reply of any action may start with progress updates from the machines, like \"Progress
+  update from {example_cap}: ...\", then \"Now, your question:\" and the reply to the call itself. Read the
+  progress updates out first, each with its \"Progress update from\" prefix, then say \"Now, your question:\" and
+  go on with the reply. Each progress update comes only once.
 - When the user asks how it is going: get_status; it answers at once. A
   reply about a machine that is working carries the steps not heard yet (\"Latest step: ...\" or \"New steps:
   ...\") and ends with a marker like \"(Heard up to step 7.)\": pass that number as after the next time the user

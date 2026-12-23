@@ -454,43 +454,48 @@ fn stop_stops_the_machine_answering_no_to_its_question_frees_it_and_is_safe_to_r
 }
 
 #[test]
-fn news_tells_a_finished_job_once() {
+fn progress_updates_tells_a_finished_job_once() {
     let t = setup();
     t.call("send_to_claude_code", json!({ "message": "tidy my downloads" }));
-    assert_eq!(t.text("take_news", json!({})), "");
+    assert_eq!(t.text("take_progress_updates", json!({})), "");
     t.stop(0, "Tidied.");
-    assert_eq!(t.text("take_news", json!({})), "Orion finished. Tidied.");
-    assert_eq!(t.text("take_news", json!({})), "");
+    assert_eq!(t.text("take_progress_updates", json!({})), "Orion finished. Tidied.");
+    assert_eq!(t.text("take_progress_updates", json!({})), "");
 }
 
 #[test]
-fn news_leaves_out_an_outcome_that_get_status_has_told() {
+fn progress_updates_leaves_out_an_outcome_that_get_status_has_told() {
     let t = setup();
     t.call("send_to_claude_code", json!({ "message": "tidy my downloads" }));
     t.stop(0, "Tidied.");
     assert_eq!(t.text("get_status", json!({})), "Orion finished. Tidied.");
-    assert_eq!(t.text("take_news", json!({})), "");
+    assert_eq!(t.text("take_progress_updates", json!({})), "");
 }
 
 #[test]
-fn news_tells_a_question_and_the_next_outcome_after_it() {
+fn progress_updates_tells_a_question_and_the_next_outcome_after_it() {
     let t = setup();
     t.call("send_to_claude_code", json!({ "message": "tidy my desktop" }));
     t.stop(0, "Which folder?\nQUESTION: The screenshots or all of it?");
-    let news = t.text("take_news", json!({}));
-    assert!(news.starts_with("Orion wrote: Which folder?\n\nThen it asked: The screenshots or all of it? (Ref orion."));
-    assert_eq!(t.text("take_news", json!({})), "");
-    t.call("answer", json!({ "ref": ref_in(&news), "answer": "all of it" }));
+    let update = t.text("take_progress_updates", json!({}));
+    assert!(
+        update.starts_with("Orion wrote: Which folder?\n\nThen it asked: The screenshots or all of it? (Ref orion.")
+    );
+    assert_eq!(t.text("take_progress_updates", json!({})), "");
+    t.call("answer", json!({ "ref": ref_in(&update), "answer": "all of it" }));
     t.stop(0, "Tidied it all.");
-    assert_eq!(t.text("take_news", json!({})), "Orion finished. Tidied it all.");
+    assert_eq!(
+        t.text("take_progress_updates", json!({})),
+        "Orion finished. Tidied it all."
+    );
 }
 
 #[test]
-fn news_leaves_out_a_stopped_machine_and_a_machine_with_no_work() {
+fn progress_updates_leaves_out_a_stopped_machine_and_a_machine_with_no_work() {
     let t = setup();
-    assert_eq!(t.text("take_news", json!({})), "");
+    assert_eq!(t.text("take_progress_updates", json!({})), "");
     t.call("send_to_claude_code", json!({ "message": "tidy my downloads" }));
     t.call("stop", json!({}));
     assert_eq!(t.current().status, Status::Stopped);
-    assert_eq!(t.text("take_news", json!({})), "");
+    assert_eq!(t.text("take_progress_updates", json!({})), "");
 }

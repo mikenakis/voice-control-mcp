@@ -16,7 +16,7 @@ use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 use voice_control_shared::js;
-use voice_control_shared::protocol::{NEWS_ACTION, ToolResult};
+use voice_control_shared::protocol::{PROGRESS_UPDATES_ACTION, ToolResult};
 
 /// [Claude] Returns a folder as the user hears it: "the jobs folder" for the jobs folder `jobs_dir`, a path under home
 /// [Claude] starting with "~/", or the full path.
@@ -280,7 +280,7 @@ fn run(runner: &Mutex<JobRunner>, name: &str, args: &Map<String, Value>) -> Resu
             Ok(ToolResult::ok(text))
         }
 
-        NEWS_ACTION => {
+        PROGRESS_UPDATES_ACTION => {
             // [Claude] Leave out a stopped job, because a stop happens only when the user asks for it.
             let job = runner.lock().unwrap().current();
             let text = match job {

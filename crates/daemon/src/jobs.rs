@@ -1191,8 +1191,8 @@ impl JobRunner {
             return Err(VoiceControlError::new("The progress note is empty."));
         }
         // [Claude] Refuse a note that asks the user for something, because only an outcome such as a question reaches
-        // [Claude] the user by itself (as a push notification and as news), never a progress note, so a request made
-        // [Claude] in a note leaves the job waiting unnoticed.
+        // [Claude] the user by itself (as a push notification and as a progress update), never a progress note, so a
+        // [Claude] request made in a note leaves the job waiting unnoticed.
         // [Claude] The error tells the job how to ask instead.
         if looks_like_request(&text) {
             let u = identity().user();

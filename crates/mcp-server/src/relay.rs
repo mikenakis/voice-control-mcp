@@ -77,16 +77,17 @@ pub fn machines_from(stored: Value) -> Machines {
         .collect()
 }
 
-/// [Claude] Returns `result` with the news of the machines before it: each piece of news `(name, text)` with the prefix
-/// [Claude] "News from <name>:", then "Now, your question:" before the text of `result`.
-/// [Claude] Without news, `result` is returned as it is.
-pub fn with_news(news: &[(String, String)], result: ToolResult) -> ToolResult {
-    if news.is_empty() {
+/// [Claude] Returns `result` with the progress updates of the machines before it: each progress update
+/// [Claude] `(name, text)` with the prefix "Progress update from <name>:", then "Now, your question:" before the text
+/// [Claude] of `result`.
+/// [Claude] Without progress updates, `result` is returned as it is.
+pub fn with_progress_updates(updates: &[(String, String)], result: ToolResult) -> ToolResult {
+    if updates.is_empty() {
         return result;
     }
-    let told: Vec<String> = news
+    let told: Vec<String> = updates
         .iter()
-        .map(|(name, text)| format!("News from {name}: {text}"))
+        .map(|(name, text)| format!("Progress update from {name}: {text}"))
         .collect();
     ToolResult {
         text: format!("{}\n\nNow, your question: {}", told.join("\n\n"), result.text),
@@ -219,17 +220,17 @@ mod tests {
     }
 
     #[test]
-    fn news_comes_before_the_reply_with_the_name_of_each_machine() {
+    fn progress_updates_come_before_the_reply_with_the_name_of_each_machine() {
         let reply = ToolResult::ok("Vega is working on: tests.");
-        assert_eq!(with_news(&[], reply.clone()), reply);
-        let news = [
+        assert_eq!(with_progress_updates(&[], reply.clone()), reply);
+        let updates = [
             ("the NUC".to_string(), "The NUC finished. Done.".to_string()),
             ("Vega".to_string(), "Vega failed. No disk.".to_string()),
         ];
         assert_eq!(
-            with_news(&news, reply).text,
-            "News from the NUC: The NUC finished. Done.\n\nNews from Vega: Vega failed. No disk.\n\nNow, your question: Vega is working on: tests."
+            with_progress_updates(&updates, reply).text,
+            "Progress update from the NUC: The NUC finished. Done.\n\nProgress update from Vega: Vega failed. No disk.\n\nNow, your question: Vega is working on: tests."
         );
-        assert!(with_news(&news, ToolResult::error("Lyra isn't connected.")).is_error);
+        assert!(with_progress_updates(&updates, ToolResult::error("Lyra isn't connected.")).is_error);
     }
 }
