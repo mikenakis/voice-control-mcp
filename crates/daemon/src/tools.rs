@@ -190,6 +190,51 @@ fn settle(runner: &Mutex<JobRunner>, id: &str, seconds: u64) -> Result<Job> {
     }
 }
 
+/// [Claude] Is how long a wait holds back an outcome that voice Claude has already been told.
+/// [Claude] claude.ai sends a call of `wait` together with the call of `send_to_claude_code` before it, because they
+/// [Claude] belong to two different tools, and the call of `wait` sometimes arrives first (on 2026-12-22, 60 ms before
+/// [Claude] the send).
+/// [Claude] Michael left the choice of the length to Claude.
+const WAIT_GRACE: Duration = Duration::from_secs(1);
+
+/// [Claude] Waits while the current work of the machine is working, up to `seconds`, and returns it as it is then.
+/// [Claude] For WAIT_GRACE, an outcome that voice Claude has already been told, or no work at all, counts as not yet
+/// [Claude] settled, because a message that starts the next turn may still be on its way (see WAIT_GRACE).
+/// [Claude] The current work is looked up again on every look, because that message may start new work, which
+/// [Claude] replaces the job.
+fn settle_current(runner: &Mutex<JobRunner>, seconds: u64) -> Result<Job> {
+    let start = Instant::now();
+    let (until, grace_until) = (start + Duration::from_secs(seconds), start + WAIT_GRACE);
+    loop {
+        let job = runner.lock().unwrap().current();
+        let now = Instant::now();
+        let unsettled = match &job {
+            None => now < grace_until,
+            Some(job) => job.status == Status::Working || (job.outcome_heard && now < grace_until),
+        };
+        if !unsettled || now >= until {
+            return job.ok_or_else(|| VoiceControlError::new(nothing_sent()));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// [Claude] Returns whether the status of a job is an outcome that voice Claude is told about: an end of the turn, a
+/// [Claude] question, or a yes or no to give.
+fn is_outcome(status: Status) -> bool {
+    matches!(
+        status,
+        Status::Done | Status::Failed | Status::Stopped | Status::Question | Status::Permission
+    )
+}
+
+/// [Claude] Records that voice Claude is being told the outcome of `job`, if `job` has one.
+fn told(runner: &Mutex<JobRunner>, job: &Job) {
+    if is_outcome(job.status) {
+        runner.lock().unwrap().outcome_heard(&job.id, job.status);
+    }
+}
+
 /// [Claude] Returns how long each action may wait for the job (tests shorten it).
 pub type Waits = dyn Fn(&str) -> u64 + Sync;
 
@@ -261,6 +306,7 @@ fn run(runner: &Mutex<JobRunner>, name: &str, args: &Map<String, Value>, waits: 
                 } else {
                     describe(&job, now_ms(), None)
                 };
+                told(runner, &job);
                 return Ok(ToolResult::ok(text));
             }
             let started = runner.lock().unwrap().start(&message, folder.as_deref(), false)?;
@@ -279,11 +325,12 @@ fn run(runner: &Mutex<JobRunner>, name: &str, args: &Map<String, Value>, waits: 
             } else {
                 describe(&job, now_ms(), None)
             };
+            told(runner, &job);
             Ok(ToolResult::ok(text))
         }
 
         WAIT_ACTION => {
-            let job = settle(runner, &current(runner)?.id, waits(name))?;
+            let job = settle_current(runner, waits(name))?;
             // [Claude] Leave the steps and the "(Heard up to step N.)" marker out of a wait that ran out, because voice
             // [Claude] Claude starts the next wait without a word to the user, so the steps must still be new when asked
             // [Claude] for.
@@ -292,20 +339,24 @@ fn run(runner: &Mutex<JobRunner>, name: &str, args: &Map<String, Value>, waits: 
                     "Nothing yet: {machine_name} is still working. Call the tool {WAIT_TOOL} again to keep waiting."
                 )));
             }
+            told(runner, &job);
             Ok(ToolResult::ok(describe(&job, now_ms(), None)))
         }
 
-        "get_status" => Ok(ToolResult::ok(describe(
-            &current(runner)?,
-            now_ms(),
-            step_number(args.get("after")),
-        ))),
+        "get_status" => {
+            let job = current(runner)?;
+            told(runner, &job);
+            Ok(ToolResult::ok(describe(&job, now_ms(), step_number(args.get("after")))))
+        }
 
         "anything_waiting" => {
             let (notices, job) = {
                 let mut r = runner.lock().unwrap();
                 (r.take_notices().join(" "), r.current())
             };
+            if let Some(job) = &job {
+                told(runner, job);
+            }
             let text = match job {
                 None => format!("Nothing needs you. {}", nothing_sent()),
                 Some(job) if matches!(job.status, Status::Permission | Status::Question | Status::Failed) => {
@@ -336,6 +387,7 @@ fn run(runner: &Mutex<JobRunner>, name: &str, args: &Map<String, Value>, waits: 
             }
             let job = current(runner)?;
             if question_ref(&job).as_deref() != Some(asked.as_str()) {
+                told(runner, &job);
                 return Ok(ToolResult::ok(format!(
                     "Ignored: that question is already answered or no longer asked. {}",
                     describe(&job, now_ms(), None)
@@ -367,6 +419,7 @@ fn run(runner: &Mutex<JobRunner>, name: &str, args: &Map<String, Value>, waits: 
                 } else {
                     format!("{told} {}", describe(&after, now_ms(), None))
                 };
+                self::told(runner, &after);
                 return Ok(ToolResult::ok(text));
             }
             runner.lock().unwrap().send(&job.id, &answer)?;
@@ -380,6 +433,7 @@ fn run(runner: &Mutex<JobRunner>, name: &str, args: &Map<String, Value>, waits: 
             } else {
                 describe(&after, now_ms(), None)
             };
+            told(runner, &after);
             Ok(ToolResult::ok(text))
         }
 

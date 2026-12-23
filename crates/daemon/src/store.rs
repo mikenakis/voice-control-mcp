@@ -122,6 +122,11 @@ pub struct Job {
     /// [Claude] The messages typed while the turn ran, which Claude Code has not answered yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub queued: Option<Vec<String>>,
+    /// [Claude] Whether voice Claude has been told the outcome that the job has now (done, failed, stopped, a question,
+    /// [Claude] or a yes or no to give), so that a wait can tell an outcome already told from a new one.
+    /// [Claude] Every change of status clears it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub outcome_heard: bool,
     pub created_at: u64,
     pub updated_at: u64,
 }
@@ -160,6 +165,7 @@ impl Job {
             held_message: None,
             replies: None,
             queued: None,
+            outcome_heard: false,
             created_at: now,
             updated_at: now,
         }

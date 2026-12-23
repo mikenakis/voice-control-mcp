@@ -562,7 +562,12 @@ impl JobRunner {
         let Some(before) = self.o.store.get(id).map(|j| j.status) else {
             return;
         };
-        self.o.store.update(id, change);
+        self.o.store.update(id, |j| {
+            change(j);
+            if j.status != before {
+                j.outcome_heard = false;
+            }
+        });
         self.restart_if_idle();
         let Some(job) = self.job(id) else { return };
         let Some(notify) = &self.o.notify else { return };
@@ -790,6 +795,15 @@ impl JobRunner {
     /// [Claude] Returns the current job: the only one kept, unless no job has started yet.
     pub fn current(&self) -> Option<Job> {
         self.o.store.all().first().map(|j| (*j).clone())
+    }
+
+    /// [Claude] Records that voice Claude has been told the outcome of the job `id` while the job had `status`.
+    /// [Claude] Nothing is recorded if the status has changed since, because then the outcome told is no longer the
+    /// [Claude] outcome of the job.
+    pub fn outcome_heard(&mut self, id: &str, status: Status) {
+        if self.job(id).is_some_and(|j| j.status == status && !j.outcome_heard) {
+            self.o.store.update(id, |j| j.outcome_heard = true);
+        }
     }
 
     /// [Claude] Deletes every job except the one with id `keep`, with its events, settings and screen files.

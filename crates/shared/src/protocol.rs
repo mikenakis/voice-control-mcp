@@ -115,13 +115,13 @@ Each machine works on one thing at a time, keeps only its current work, and take
   \"change that\", more on the same subject) or is new work (another subject). For new work, set new_work to
   true; otherwise leave it out. If you aren't sure, ask first, like \"Is this about the same thing, or
   something new?\". New work runs in the home folder unless the user names a folder under home. It answers at
-  once, without waiting; follow it with the tool wait.
+  once, without waiting; once it has answered, call the tool wait; never call the two together.
 - If the machine that the user names isn't connected, say so. Don't send it to {main} instead unless the user says so.
 - If a machine is busy, more of its current work is queued: it takes the message in after its current step,
   or once its current work is done; the reply says \"Queued\". Tell the user that it is queued, not that it is
   done. New work is refused while a machine is busy, and so is anything while it waits for a yes or no: say
   so; the user can wait, or have it stopped.
-- While a machine works, say so in a few words, then call the tool wait straight away. It waits by
+- While a machine works, say so in a few words, then call the tool wait. It waits by
   itself, up to about {minutes} minutes, until the machine finishes, fails, is stopped, or needs the user; it may go on
   in the background while you talk. If it answers \"Nothing yet\", call it again at once, without a word: keep
   exactly one wait going while a machine works, and speak up only when there is news.
@@ -270,7 +270,7 @@ pub fn actions(c: &Config) -> Vec<ActionDef> {
     vec![
         ActionDef {
             name: "send_to_claude_code",
-            description: format!("Send the words of the user to Claude Code on a machine: as new work (new_work true), or, by default, to go on with the current work of that machine. Answers at once, without waiting: follow it with the tool {WAIT_TOOL}. While the machine is working, more of its current work is queued (the reply says so), and new work is refused."),
+            description: format!("Send the words of the user to Claude Code on a machine: as new work (new_work true), or, by default, to go on with the current work of that machine. Answers at once, without waiting: once it has answered, call the tool {WAIT_TOOL}. While the machine is working, more of its current work is queued (the reply says so), and new work is refused."),
             parameters: obj(
                 json!({
                     "message": { "type": "string", "description": "The message for Claude Code, from the words of the user: every requirement named, nothing invented." },

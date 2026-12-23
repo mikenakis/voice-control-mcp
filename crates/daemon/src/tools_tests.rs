@@ -545,3 +545,70 @@ fn stop_stops_the_machine_answering_no_to_its_question_frees_it_and_is_safe_to_r
         "Orion isn't working on anything, so there is nothing to stop."
     );
 }
+
+/// [Claude] Sends `message` to Orion after 300 ms, as a call of send_to_claude_code that arrives after a wait, and ends
+/// [Claude] the turn that it starts with `reply` 200 ms later.
+fn send_late(t: &Arc<Harness>, args: Value, reply: &'static str) -> std::thread::JoinHandle<()> {
+    let t = t.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        t.call("send_to_claude_code", args);
+        std::thread::sleep(Duration::from_millis(200));
+        t.stop(t.last(), reply);
+    })
+}
+
+#[test]
+fn a_wait_that_arrives_before_new_work_waits_for_the_new_work() {
+    let t = Arc::new(setup(Some(wait_five)));
+    t.call("send_to_claude_code", json!({ "message": "first" }));
+    t.stop(0, "Old result.");
+    assert_eq!(t.text("get_status", json!({})), "Orion finished. Old result.");
+    let sender = send_late(&t, json!({ "message": "second", "new_work": true }), "New result.");
+    assert_eq!(t.text("wait_for_machine", json!({})), "Orion finished. New result.");
+    sender.join().unwrap();
+}
+
+#[test]
+fn a_wait_that_arrives_before_a_follow_up_waits_for_the_follow_up() {
+    let t = Arc::new(setup(Some(wait_five)));
+    t.call("send_to_claude_code", json!({ "message": "first" }));
+    t.stop(0, "Old result.");
+    assert_eq!(t.text("wait_for_machine", json!({})), "Orion finished. Old result.");
+    let sender = send_late(&t, json!({ "message": "more" }), "New result.");
+    assert_eq!(t.text("wait_for_machine", json!({})), "Orion finished. New result.");
+    sender.join().unwrap();
+}
+
+#[test]
+fn a_wait_that_arrives_before_the_first_work_waits_for_it() {
+    let t = Arc::new(setup(Some(wait_five)));
+    let sender = send_late(&t, json!({ "message": "first" }), "First result.");
+    assert_eq!(t.text("wait_for_machine", json!({})), "Orion finished. First result.");
+    sender.join().unwrap();
+}
+
+#[test]
+fn a_wait_after_the_send_tells_a_new_outcome_at_once_and_an_outcome_already_told_after_the_grace() {
+    let t = setup(Some(wait_five));
+    t.call("send_to_claude_code", json!({ "message": "first" }));
+    t.stop(0, "Done.");
+    let t0 = Instant::now();
+    assert_eq!(t.text("wait_for_machine", json!({})), "Orion finished. Done.");
+    assert!(t0.elapsed() < Duration::from_millis(500));
+    let t0 = Instant::now();
+    assert_eq!(t.text("wait_for_machine", json!({})), "Orion finished. Done.");
+    assert!(t0.elapsed() >= WAIT_GRACE);
+    assert!(t0.elapsed() < Duration::from_secs(3));
+}
+
+#[test]
+fn a_wait_before_any_work_says_that_nothing_was_sent_after_the_grace() {
+    let t = setup(Some(wait_five));
+    let t0 = Instant::now();
+    assert_eq!(
+        t.text("wait_for_machine", json!({})),
+        "Nothing has been sent to Orion yet."
+    );
+    assert!(t0.elapsed() >= WAIT_GRACE);
+}
