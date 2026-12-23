@@ -6,14 +6,15 @@ use crate::routing::KnownMachine;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use voice_control_shared::protocol::{MAX_WAIT_SECONDS, ToolResult};
+use voice_control_shared::protocol::ToolResult;
 use voice_control_shared::{Config, capital};
 
-// [Claude] claude.ai hangs up on a call after 240 s without a reply, so even the wait of wait_for_job
-// [Claude] (MAX_WAIT_SECONDS), with the margins below, answers before that.
+/// [Claude] Is how long a call waits for the answer of a machine.
 pub const CALL_TIMEOUT_MS: u64 = 15_000;
-pub const WAIT_TOOL_EXTRA_MS: u64 = 5_000;
-pub const HARD_TIMEOUT_MS: u64 = MAX_WAIT_SECONDS * 1000 + 10_000;
+/// [Claude] Is how long the Worker waits for the Durable Object Relay before it answers that Claude Code was late.
+/// [Claude] claude.ai hangs up on a call after 240 s without a byte of the reply, so the Worker answers 20 s before
+/// [Claude] that.
+pub const HARD_TIMEOUT_MS: u64 = 220_000;
 
 /// [Claude] Is how often a call held during the restart of a daemon looks again for its connection.
 pub const RESTART_POLL_MS: u64 = 500;
@@ -76,11 +77,20 @@ pub fn machines_from(stored: Value) -> Machines {
         .collect()
 }
 
-/// [Claude] Returns how long a call of the action `name` waits for the answer of the machine.
-pub fn call_timeout_ms(name: &str) -> u64 {
-    match voice_control_shared::protocol::tool_wait_seconds(name) * 1000 {
-        0 => CALL_TIMEOUT_MS,
-        wait => wait + WAIT_TOOL_EXTRA_MS,
+/// [Claude] Returns `result` with the news of the machines before it: each piece of news `(name, text)` with the prefix
+/// [Claude] "News from <name>:", then "Now, your question:" before the text of `result`.
+/// [Claude] Without news, `result` is returned as it is.
+pub fn with_news(news: &[(String, String)], result: ToolResult) -> ToolResult {
+    if news.is_empty() {
+        return result;
+    }
+    let told: Vec<String> = news
+        .iter()
+        .map(|(name, text)| format!("News from {name}: {text}"))
+        .collect();
+    ToolResult {
+        text: format!("{}\n\nNow, your question: {}", told.join("\n\n"), result.text),
+        is_error: result.is_error,
     }
 }
 
@@ -209,9 +219,17 @@ mod tests {
     }
 
     #[test]
-    fn only_wait_for_machine_waits_longer() {
-        assert_eq!(call_timeout_ms("get_status"), 15_000);
-        assert_eq!(call_timeout_ms("wait_for_machine"), 215_000);
-        assert_eq!(HARD_TIMEOUT_MS, 220_000);
+    fn news_comes_before_the_reply_with_the_name_of_each_machine() {
+        let reply = ToolResult::ok("Vega is working on: tests.");
+        assert_eq!(with_news(&[], reply.clone()), reply);
+        let news = [
+            ("the NUC".to_string(), "The NUC finished. Done.".to_string()),
+            ("Vega".to_string(), "Vega failed. No disk.".to_string()),
+        ];
+        assert_eq!(
+            with_news(&news, reply).text,
+            "News from the NUC: The NUC finished. Done.\n\nNews from Vega: Vega failed. No disk.\n\nNow, your question: Vega is working on: tests."
+        );
+        assert!(with_news(&news, ToolResult::error("Lyra isn't connected.")).is_error);
     }
 }

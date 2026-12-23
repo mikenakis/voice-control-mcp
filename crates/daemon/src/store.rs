@@ -123,7 +123,7 @@ pub struct Job {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub queued: Option<Vec<String>>,
     /// [Claude] Whether voice Claude has been told the outcome that the job has now (done, failed, stopped, a question,
-    /// [Claude] or a yes or no to give), so that a wait can tell an outcome already told from a new one.
+    /// [Claude] or a yes or no to give), so that the news of the machine tells each outcome only once.
     /// [Claude] Every change of status clears it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub outcome_heard: bool,

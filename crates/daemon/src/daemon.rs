@@ -25,7 +25,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use voice_control_shared::protocol::{RESTART_CLOSE_CODE, decode_uri_component, tool_wait_seconds};
+use voice_control_shared::protocol::{RESTART_CLOSE_CODE, decode_uri_component};
 
 /// [Claude] How long a requested restart waits, once no job is busy, before the daemon exits.
 pub const RESTART_DELAY_MS: u64 = 3000;
@@ -211,8 +211,7 @@ pub fn start_daemon(o: DaemonOptions) -> Result<Daemon> {
     let mut link = None;
     if let (Some(url), Some(token)) = (&o.server_url, token) {
         let tools = runner.clone();
-        let run_tool: RunTool =
-            Arc::new(move |name, args| crate::tools::run_tool(&tools, name, args, &|n| tool_wait_seconds(n)));
+        let run_tool: RunTool = Arc::new(move |name, args| crate::tools::run_tool(&tools, name, args));
         link = Some(ServerLink::start(ServerLinkOptions {
             url: url.clone(),
             token,

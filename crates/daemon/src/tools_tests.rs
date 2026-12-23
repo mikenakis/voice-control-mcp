@@ -8,16 +8,16 @@ use crate::test_support::{FakeSession, fake_factory, temp_dir};
 use serde_json::json;
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 struct Harness {
     runner: Arc<Mutex<JobRunner>>,
     sessions: Arc<Mutex<Vec<FakeSession>>>,
     home: PathBuf,
-    waits: Arc<dyn Fn(&str) -> u64 + Send + Sync>,
 }
 
-/// [Claude] Returns a harness whose actions wait as `waits` says (default: as long as in use).
-fn setup(waits: Option<fn(&str) -> u64>) -> Harness {
+/// [Claude] Returns a harness with a job runner whose sessions are fake.
+fn setup() -> Harness {
     let home = temp_dir();
     let state = temp_dir();
     let (factory, sessions) = fake_factory();
@@ -38,21 +38,12 @@ fn setup(waits: Option<fn(&str) -> u64>) -> Harness {
             dispatched.lock().unwrap().on_session_event(serial, event);
         }
     });
-    let waits: Arc<dyn Fn(&str) -> u64 + Send + Sync> = match waits {
-        Some(w) => Arc::new(w),
-        None => Arc::new(voice_control_shared::protocol::tool_wait_seconds),
-    };
-    Harness {
-        runner,
-        sessions,
-        home,
-        waits,
-    }
+    Harness { runner, sessions, home }
 }
 
 impl Harness {
     fn call(&self, name: &str, args: Value) -> ToolResult {
-        run_tool(&self.runner, name, args.as_object().unwrap(), &*self.waits)
+        run_tool(&self.runner, name, args.as_object().unwrap())
     }
     fn text(&self, name: &str, args: Value) -> String {
         self.call(name, args).text
@@ -78,10 +69,6 @@ impl Harness {
     }
 }
 
-fn no_wait(_: &str) -> u64 {
-    0
-}
-
 /// [Claude] Returns the reference that a reply gives, like "orion.kqfa".
 fn ref_in(text: &str) -> String {
     Regex::new(r"\(Ref ([a-z]+\.[a-z]+)\.\)")
@@ -93,7 +80,7 @@ fn ref_in(text: &str) -> String {
 
 #[test]
 fn send_to_claude_code_says_whether_a_message_for_the_current_work_was_queued_or_sent() {
-    let t = setup(Some(no_wait));
+    let t = setup();
     t.call("send_to_claude_code", json!({ "message": "tidy my downloads" }));
     let queued = t.text("send_to_claude_code", json!({ "message": "and the desktop" }));
     assert_eq!(
@@ -110,7 +97,7 @@ fn send_to_claude_code_says_whether_a_message_for_the_current_work_was_queued_or
 
 #[test]
 fn a_whole_voice_flow_never_names_a_job_number() {
-    let t = setup(Some(no_wait));
+    let t = setup();
     let said = Mutex::new(Vec::<String>::new());
     let say = |name: &str, args: Value| {
         let r = t.call(name, args);
@@ -239,7 +226,7 @@ fn a_whole_voice_flow_never_names_a_job_number() {
 
 #[test]
 fn new_work_replaces_the_current_work_and_the_older_job_is_deleted() {
-    let t = setup(Some(no_wait));
+    let t = setup();
     t.call("send_to_claude_code", json!({ "message": "first thing" }));
     let old = t.current();
     t.stop(0, "Done.");
@@ -273,7 +260,7 @@ fn new_work_replaces_the_current_work_and_the_older_job_is_deleted() {
 
 #[test]
 fn a_message_for_another_folder_than_that_of_the_current_work_starts_new_work_there() {
-    let t = setup(Some(no_wait));
+    let t = setup();
     std::fs::create_dir(t.home.join("notes")).unwrap();
     t.call("send_to_claude_code", json!({ "message": "first" }));
     t.stop(0, "Done.");
@@ -297,7 +284,7 @@ fn a_message_for_another_folder_than_that_of_the_current_work_starts_new_work_th
 
 #[test]
 fn send_to_claude_code_answers_at_once_with_the_default_waits() {
-    let t = setup(None);
+    let t = setup();
     let t0 = Instant::now();
     assert_eq!(
         t.text("send_to_claude_code", json!({ "message": "which folders?" })),
@@ -311,52 +298,9 @@ fn send_to_claude_code_answers_at_once_with_the_default_waits() {
     assert!(t0.elapsed() < Duration::from_secs(1));
 }
 
-fn wait_five(name: &str) -> u64 {
-    if name == "wait_for_machine" { 5 } else { 0 }
-}
-
-#[test]
-fn only_wait_for_machine_waits_and_get_status_answers_at_once() {
-    let t = setup(Some(wait_five));
-    t.call("send_to_claude_code", json!({ "message": "slow one" }));
-    assert_eq!(
-        t.text("get_status", json!({})),
-        "Orion is working on: slow one. Last activity less than a minute ago."
-    );
-    let (runner, serial) = (t.runner.clone(), t.s(0).serial);
-    std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(300));
-        let stop = HookEvent::from_json(json!({ "hook_event_name": "Stop", "last_assistant_message": "Done." }));
-        runner
-            .lock()
-            .unwrap()
-            .on_session_event(serial, SessionEvent::Event(stop));
-    });
-    let t0 = Instant::now();
-    assert_eq!(t.text("wait_for_machine", json!({})), "Orion finished. Done.");
-    assert!(t0.elapsed() < Duration::from_secs(2));
-}
-
-#[test]
-fn get_status_answers_while_a_wait_for_machine_is_going() {
-    let t = Arc::new(setup(Some(wait_five)));
-    t.call("send_to_claude_code", json!({ "message": "slow one" }));
-    let waiter = t.clone();
-    let waiting = std::thread::spawn(move || waiter.text("wait_for_machine", json!({})));
-    std::thread::sleep(Duration::from_millis(50));
-    let t0 = Instant::now();
-    assert!(
-        t.text("get_status", json!({}))
-            .starts_with("Orion is working on: slow one.")
-    );
-    assert!(t0.elapsed() < Duration::from_millis(200));
-    t.stop(0, "Done.");
-    assert_eq!(waiting.join().unwrap(), "Orion finished. Done.");
-}
-
 #[test]
 fn a_working_machine_is_described_with_its_latest_note_and_the_time_since_its_last_activity() {
-    let t = setup(None);
+    let t = setup();
     let job = t.runner.lock().unwrap().start("build it", None, false).unwrap();
     let job = t.runner.lock().unwrap().progress(&job.id, "Built the parser.").unwrap();
     let at = job.activity_at.unwrap();
@@ -374,7 +318,7 @@ fn a_working_machine_is_described_with_its_latest_note_and_the_time_since_its_la
 
 #[test]
 fn steps_only_those_not_heard_yet_and_an_automatic_step_only_when_newer_than_the_notes() {
-    let t = setup(None);
+    let t = setup();
     let id = t.runner.lock().unwrap().start("build it", None, false).unwrap().id;
     t.event(
         0,
@@ -413,46 +357,9 @@ fn steps_only_those_not_heard_yet_and_an_automatic_step_only_when_newer_than_the
     assert_eq!(step_number(None), None);
 }
 
-fn wait_one(name: &str) -> u64 {
-    if name == "wait_for_machine" { 1 } else { 0 }
-}
-
-#[test]
-fn steps_do_not_end_a_wait_and_a_wait_that_runs_out_tells_no_steps() {
-    let t = setup(Some(wait_one));
-    t.call("send_to_claude_code", json!({ "message": "slow one" }));
-    let id = t.current().id;
-    t.runner.lock().unwrap().progress(&id, "Read the spec").unwrap();
-    let (runner, serial) = (t.runner.clone(), t.s(0).serial);
-    std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(300));
-        runner.lock().unwrap().progress(&id, "Wrote the parser").unwrap();
-        std::thread::sleep(Duration::from_millis(100));
-        let tool = json!({ "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": { "command": "npm test", "description": "Run the tests" } });
-        runner
-            .lock()
-            .unwrap()
-            .on_session_event(serial, SessionEvent::Event(HookEvent::from_json(tool)));
-    });
-    let t0 = Instant::now();
-    assert_eq!(
-        t.text("wait_for_machine", json!({})),
-        "Nothing yet: Orion is still working. Call the tool wait again to keep waiting."
-    );
-    assert!(t0.elapsed() >= Duration::from_secs(1));
-    assert_eq!(
-        t.text("get_status", json!({ "after": 1 })),
-        "Orion is working on: slow one. New steps: Wrote the parser. Run the tests. Last activity less than a minute ago. (Heard up to step 3.)"
-    );
-    assert_eq!(
-        t.text("get_status", json!({ "after": 3 })),
-        "Orion is working on: slow one. Last activity less than a minute ago. (Heard up to step 3.)"
-    );
-}
-
 #[test]
 fn a_follow_up_that_is_still_working_reports_its_new_steps() {
-    let t = setup(Some(no_wait));
+    let t = setup();
     t.call("send_to_claude_code", json!({ "message": "first" }));
     let id = t.current().id;
     t.runner.lock().unwrap().progress(&id, "Old step").unwrap();
@@ -470,7 +377,7 @@ fn a_follow_up_that_is_still_working_reports_its_new_steps() {
 
 #[test]
 fn errors_are_spoken_not_thrown() {
-    let t = setup(None);
+    let t = setup();
     assert_eq!(
         t.call("get_status", json!({})),
         ToolResult::error("Nothing has been sent to Orion yet.")
@@ -483,7 +390,7 @@ fn errors_are_spoken_not_thrown() {
 
 #[test]
 fn a_notice_is_told_once_at_the_next_anything_waiting() {
-    let t = setup(Some(no_wait));
+    let t = setup();
     t.runner
         .lock()
         .unwrap()
@@ -500,7 +407,7 @@ fn a_notice_is_told_once_at_the_next_anything_waiting() {
 
 #[test]
 fn stop_stops_the_machine_answering_no_to_its_question_frees_it_and_is_safe_to_repeat() {
-    let t = setup(Some(no_wait));
+    let t = setup();
     assert_eq!(
         t.text("stop", json!({})),
         "Orion isn't working on anything, so there is nothing to stop."
@@ -546,69 +453,44 @@ fn stop_stops_the_machine_answering_no_to_its_question_frees_it_and_is_safe_to_r
     );
 }
 
-/// [Claude] Sends `message` to Orion after 300 ms, as a call of send_to_claude_code that arrives after a wait, and ends
-/// [Claude] the turn that it starts with `reply` 200 ms later.
-fn send_late(t: &Arc<Harness>, args: Value, reply: &'static str) -> std::thread::JoinHandle<()> {
-    let t = t.clone();
-    std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(300));
-        t.call("send_to_claude_code", args);
-        std::thread::sleep(Duration::from_millis(200));
-        t.stop(t.last(), reply);
-    })
+#[test]
+fn news_tells_a_finished_job_once() {
+    let t = setup();
+    t.call("send_to_claude_code", json!({ "message": "tidy my downloads" }));
+    assert_eq!(t.text("take_news", json!({})), "");
+    t.stop(0, "Tidied.");
+    assert_eq!(t.text("take_news", json!({})), "Orion finished. Tidied.");
+    assert_eq!(t.text("take_news", json!({})), "");
 }
 
 #[test]
-fn a_wait_that_arrives_before_new_work_waits_for_the_new_work() {
-    let t = Arc::new(setup(Some(wait_five)));
-    t.call("send_to_claude_code", json!({ "message": "first" }));
-    t.stop(0, "Old result.");
-    assert_eq!(t.text("get_status", json!({})), "Orion finished. Old result.");
-    let sender = send_late(&t, json!({ "message": "second", "new_work": true }), "New result.");
-    assert_eq!(t.text("wait_for_machine", json!({})), "Orion finished. New result.");
-    sender.join().unwrap();
+fn news_leaves_out_an_outcome_that_get_status_has_told() {
+    let t = setup();
+    t.call("send_to_claude_code", json!({ "message": "tidy my downloads" }));
+    t.stop(0, "Tidied.");
+    assert_eq!(t.text("get_status", json!({})), "Orion finished. Tidied.");
+    assert_eq!(t.text("take_news", json!({})), "");
 }
 
 #[test]
-fn a_wait_that_arrives_before_a_follow_up_waits_for_the_follow_up() {
-    let t = Arc::new(setup(Some(wait_five)));
-    t.call("send_to_claude_code", json!({ "message": "first" }));
-    t.stop(0, "Old result.");
-    assert_eq!(t.text("wait_for_machine", json!({})), "Orion finished. Old result.");
-    let sender = send_late(&t, json!({ "message": "more" }), "New result.");
-    assert_eq!(t.text("wait_for_machine", json!({})), "Orion finished. New result.");
-    sender.join().unwrap();
+fn news_tells_a_question_and_the_next_outcome_after_it() {
+    let t = setup();
+    t.call("send_to_claude_code", json!({ "message": "tidy my desktop" }));
+    t.stop(0, "Which folder?\nQUESTION: The screenshots or all of it?");
+    let news = t.text("take_news", json!({}));
+    assert!(news.starts_with("Orion wrote: Which folder?\n\nThen it asked: The screenshots or all of it? (Ref orion."));
+    assert_eq!(t.text("take_news", json!({})), "");
+    t.call("answer", json!({ "ref": ref_in(&news), "answer": "all of it" }));
+    t.stop(0, "Tidied it all.");
+    assert_eq!(t.text("take_news", json!({})), "Orion finished. Tidied it all.");
 }
 
 #[test]
-fn a_wait_that_arrives_before_the_first_work_waits_for_it() {
-    let t = Arc::new(setup(Some(wait_five)));
-    let sender = send_late(&t, json!({ "message": "first" }), "First result.");
-    assert_eq!(t.text("wait_for_machine", json!({})), "Orion finished. First result.");
-    sender.join().unwrap();
-}
-
-#[test]
-fn a_wait_after_the_send_tells_a_new_outcome_at_once_and_an_outcome_already_told_after_the_grace() {
-    let t = setup(Some(wait_five));
-    t.call("send_to_claude_code", json!({ "message": "first" }));
-    t.stop(0, "Done.");
-    let t0 = Instant::now();
-    assert_eq!(t.text("wait_for_machine", json!({})), "Orion finished. Done.");
-    assert!(t0.elapsed() < Duration::from_millis(500));
-    let t0 = Instant::now();
-    assert_eq!(t.text("wait_for_machine", json!({})), "Orion finished. Done.");
-    assert!(t0.elapsed() >= WAIT_GRACE);
-    assert!(t0.elapsed() < Duration::from_secs(3));
-}
-
-#[test]
-fn a_wait_before_any_work_says_that_nothing_was_sent_after_the_grace() {
-    let t = setup(Some(wait_five));
-    let t0 = Instant::now();
-    assert_eq!(
-        t.text("wait_for_machine", json!({})),
-        "Nothing has been sent to Orion yet."
-    );
-    assert!(t0.elapsed() >= WAIT_GRACE);
+fn news_leaves_out_a_stopped_machine_and_a_machine_with_no_work() {
+    let t = setup();
+    assert_eq!(t.text("take_news", json!({})), "");
+    t.call("send_to_claude_code", json!({ "message": "tidy my downloads" }));
+    t.call("stop", json!({}));
+    assert_eq!(t.current().status, Status::Stopped);
+    assert_eq!(t.text("take_news", json!({})), "");
 }

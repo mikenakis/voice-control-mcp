@@ -55,13 +55,13 @@ Windows Git for Windows.
 
    Each secret is read from the first line of the standard input. Deploy again after every change to `config.json`,
    because the MCP server gets the configuration at deploy time. `--script` and `--domain` deploy a test copy.
-4. In claude.ai, add a custom connector with the URL `https://<domain>/mcp`, and set both of its tools to "always
-   allow".
+4. In claude.ai, add a custom connector with the URL `https://<domain>/mcp`, and set its tool to "always allow".
 5. On each machine: copy `config.json`, and `settings.env` with the agent token (readable by its owner only); log
    Claude Code in (the daemon marks the folder of each job as trusted in `~/.claude.json` itself); add the
    `voice-control-progress` rule (below) to `~/.claude/CLAUDE.md`; start the daemon (below). `https://<domain>/health` shows which machines are online.
-6. Optionally, `bin/voice-control-mcp ntfy` makes an [ntfy](https://ntfy.sh) topic for push notifications to the
-   phone; copy `~/.voice-control-mcp/ntfy-topic` to the other machines and restart their daemons.
+6. `bin/voice-control-mcp ntfy` makes an [ntfy](https://ntfy.sh) topic for push notifications to the phone; copy
+   `~/.voice-control-mcp/ntfy-topic` to the other machines and restart their daemons. Nothing else tells the user
+   that a machine has finished or needs them (see "No waiting" below).
 
 The rule for `~/.claude/CLAUDE.md`:
 
@@ -125,16 +125,19 @@ its menu has "Open log", "Restart", "About" and "Quit". It pulls and builds befo
 
 ## Design decisions
 
-- **Fixed tools.** The connector has two tools, `multitool` (with `action` and `parameters`) and `wait`, whose
-  definitions never change, because claude.ai resets "always allow" whenever they do. Actions are added behind
-  `multitool`; `list_actions` returns them with the guidance for voice Claude, so changing either needs only a deploy.
-  `wait` is a tool of its own because claude.ai runs one call of a tool at a time.
+- **Fixed tool.** The connector has one tool, `multitool` (with `action` and `parameters`), whose definition never
+  changes, because claude.ai resets "always allow" whenever it does. Actions are added behind `multitool`;
+  `list_actions` returns them with the guidance for voice Claude, so changing either needs only a deploy.
 - **Read-only hints.** The tools are marked read-only, though some actions act, because voice mode asks for approval
   on every call of any other tool. Since a read-only call may be retried, `answer` must name the reference of its
   question, and an answer to a question no longer asked is ignored.
-- **Waiting.** claude.ai hangs up on a call after 240 s without a byte of the reply, so `wait` waits at most 210 s
-  (`MAX_WAIT_SECONDS`) and voice Claude starts the next one at once. Progress steps don't end a wait, because a result
-  arriving in the background can cut voice Claude off mid-sentence.
+- **No waiting.** Every action answers at once, and voice Claude ends its turn after sending, so that it is always
+  free to answer the user; a tool that waited for a machine kept voice Claude busy for minutes, and the user's
+  questions waited behind it. An MCP server cannot reach a chat after its call has returned, so the user learns that
+  a machine has finished or needs them from the push notification, and asks. Before every call, the MCP server asks
+  every connected machine for its news (an outcome not told yet: finished, failed, a question, a yes or no), and puts
+  it at the start of the answer, each piece as "News from <machine>: ...", then "Now, your question:" and the answer
+  itself; each piece is told once.
 - **Voice Claude never hears of jobs**, only of machines. Each machine runs one job at a time and keeps only the latest.
 - **No worktrees.** A job works in the real folder, on the current branch; git is the undo.
 - **One agent token** for all machines: a machine could claim the name of another, which is accepted because all the

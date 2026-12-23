@@ -7,8 +7,8 @@
 
 use crate::interop::{self, to_js};
 use crate::relay::{
-    LAST_MACHINE_KEY, MACHINES_KEY, Machines, RESTART_POLL_MS, SeenMachine, call_timeout_ms, machine_late,
-    machines_from, name_of, offline, status,
+    CALL_TIMEOUT_MS, LAST_MACHINE_KEY, MACHINES_KEY, Machines, RESTART_POLL_MS, SeenMachine, machine_late,
+    machines_from, name_of, offline, status, with_news,
 };
 use crate::routing::{WaitingReply, agent_of, join_waiting, route_of};
 use crate::worker::configure;
@@ -21,7 +21,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 use voice_control_shared::protocol::{
-    AgentToServer, RESTART_CLOSE_CODE, RESTART_HOLD_SECONDS, ServerToAgent, ToolResult,
+    AgentToServer, NEWS_ACTION, RESTART_CLOSE_CODE, RESTART_HOLD_SECONDS, ServerToAgent, ToolResult,
 };
 use voice_control_shared::{Config, capital};
 use worker::{
@@ -191,12 +191,17 @@ impl Relay {
     }
 
     async fn call_tool(&self, name: &str, args: Map<String, Value>) -> Result<ToolResult> {
+        // [Claude] Tell anything_waiting without news, because it tells the outcomes of every machine itself.
         if name == "anything_waiting" {
             return self.anything_waiting(&args).await;
         }
         let config = self.config()?;
         let last_machine: Option<String> = self.state.storage().get(LAST_MACHINE_KEY).await?;
         let machine = route_of(&config, name, &args, last_machine.as_deref());
+        // [Claude] Take the news before the call, so that the outcome of the work that a message replaces is told
+        // [Claude] first; but not that of the machine whose status get_status tells, because it would tell it twice.
+        let skipped = (name == "get_status").then_some(machine.as_str());
+        let news = self.take_news(skipped).await?;
         // [Claude] Leave out the machine, because the daemon has no use for it.
         let mut forwarded = args;
         forwarded.remove("machine");
@@ -204,7 +209,34 @@ impl Relay {
         if name == "send_to_claude_code" && !result.is_error {
             self.state.storage().put(LAST_MACHINE_KEY, &machine).await?;
         }
-        Ok(result)
+        Ok(with_news(&news, result))
+    }
+
+    /// [Claude] Returns the news of every connected machine except `skipped`, each with the name of its machine, and
+    /// [Claude] leaves it to each daemon to count its news as told.
+    /// [Claude] A machine that answers with an error is left out, because a daemon of an earlier version knows no
+    /// [Claude] news, and news must never stop the call that it comes with.
+    async fn take_news(&self, skipped: Option<&str>) -> Result<Vec<(String, String)>> {
+        let online: Vec<String> = self
+            .online()
+            .into_iter()
+            .filter(|m| Some(m.as_str()) != skipped)
+            .collect();
+        let machines = self.machines().await?;
+        let replies = join_all(
+            online
+                .iter()
+                .map(|machine| self.call_on(machine, NEWS_ACTION, Map::new())),
+        )
+        .await;
+        Ok(online
+            .iter()
+            .zip(replies)
+            .filter_map(|(machine, reply)| match reply {
+                Ok(r) if !r.is_error && !r.text.is_empty() => Some((name_of(&machines, machine), r.text)),
+                _ => None,
+            })
+            .collect())
     }
 
     async fn anything_waiting(&self, args: &Map<String, Value>) -> Result<ToolResult> {
@@ -272,7 +304,7 @@ impl Relay {
             self.pending.borrow_mut().remove(&id);
             return self.offline(machine).await;
         }
-        let timeout = Delay::from(Duration::from_millis(call_timeout_ms(name)));
+        let timeout = Delay::from(Duration::from_millis(CALL_TIMEOUT_MS));
         match select(receiver, timeout).await {
             Either::Left((Ok(result), _)) => Ok(result),
             _ => {
