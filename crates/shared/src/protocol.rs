@@ -97,6 +97,10 @@ Each machine works on one thing at a time, keeps only its current work, and take
   read_conversation with conversation_id \"current\" and max_turns 1: chat_id is the ID at the end of the address
   of the chat ({CHAT_ADDRESS}<ID>), and chat_name is its title. Look them up again whenever you don't have them
   for certain, and never guess or invent them.
+- On a voice call you can't look up the chat yourself, but the background agent of this chat can. When a call
+  needs chat_id and it isn't already written in this chat, first hand the lookup of chat_id and chat_name to the
+  background agent, which writes them into the chat; then use them for every call. Never give up because chat_id
+  is unknown.
 - A machine busy with the work of another chat says so, with the name of that chat. Then ask the user whether to
   stop that work, or to switch to it so that this chat takes it over, and call stop or get_status with take_over
   true, as the user chose. Never set take_over unless the user chose one of these.
@@ -230,7 +234,11 @@ pub const CHAT_ADDRESS: &str = "https://claude.ai/chat/";
 /// [Claude] Is what an error about chat_id or chat_name adds, so that voice Claude learns how to look them up.
 pub const CHAT_LOOKUP: &str = "Look up this chat first: call the tool read_conversation with conversation_id \"current\" \
                                and max_turns 1. chat_id is the ID at the end of the address of the chat \
-                               (https://claude.ai/chat/<ID>), and chat_name is its title. Never guess or invent them.";
+                               (https://claude.ai/chat/<ID>), and chat_name is its title. Never guess or invent them. \
+                               On a voice call, where you can't look it up yourself: when chat_id isn't already \
+                               written in this chat, first hand the lookup of chat_id and chat_name to the background \
+                               agent of this chat, which writes them into the chat; then use them for every call. \
+                               Never give up because chat_id is unknown.";
 
 /// [Claude] Returns the id of a chat, in lowercase, from the id itself or from the whole address of the chat, or
 /// [Claude] nothing when it doesn't have the form of the id of a chat: a UUID.
@@ -670,6 +678,8 @@ mod tests {
         assert!(listing.contains("Only answer what the user decided"));
         assert!(listing.contains("If the user agrees (\"yes\", \"okay\", \"go ahead\"), send yes"));
         assert!(listing.contains("then \"Now, your question:\" and the reply"));
+        assert!(listing.contains("hand the lookup of chat_id and chat_name to the\n  background agent"));
+        assert!(listing.contains("Never give up because chat_id\n  is unknown."));
         assert!(!listing.contains("Alex"));
         for a in actions(&c) {
             assert!(listing.contains(&format!(

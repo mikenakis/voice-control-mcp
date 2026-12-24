@@ -409,6 +409,14 @@ mod tests {
                 text.contains("read_conversation with conversation_id \"current\""),
                 "{action}: {text}"
             );
+            assert!(
+                text.contains("hand the lookup of chat_id and chat_name to the background agent"),
+                "{action}: {text}"
+            );
+            assert!(
+                text.contains("Never give up because chat_id is unknown."),
+                "{action}: {text}"
+            );
         }
         let guessed =
             refused(json!({"action": "get_status", "parameters": {"chat_id": "my chat", "chat_name": "Plans"}}));
