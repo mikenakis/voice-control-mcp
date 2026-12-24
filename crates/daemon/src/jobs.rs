@@ -169,7 +169,7 @@ fn plain_step_from<'a>(tool: &str, field: &dyn Fn(&str) -> Option<&'a Value>) ->
         "Bash" => Some(
             Some(text("description"))
                 .filter(|d| !d.is_empty())
-                .unwrap_or_else(|| "running a command".into()),
+                .unwrap_or_else(|| "running a program".into()),
         ),
         "Read" => truthy("file_path").then(|| format!("reading {}", file(field("file_path")))),
         "Write" => truthy("file_path").then(|| format!("writing {}", file(field("file_path")))),
@@ -181,9 +181,9 @@ fn plain_step_from<'a>(tool: &str, field: &dyn Fn(&str) -> Option<&'a Value>) ->
         "Task" | "Agent" => {
             let d = text("description");
             Some(if d.is_empty() {
-                "starting a subagent".into()
+                "handing part of the work to a helper".into()
             } else {
-                format!("a subagent: {d}")
+                format!("a helper: {d}")
             })
         }
         "TodoWrite" => {
@@ -815,13 +815,17 @@ impl JobRunner {
         self.o.store.all().first().map(|j| (*j).clone())
     }
 
-    /// [Claude] Records that voice Claude has been told the outcome of the job `id` while the job had `status`.
+    /// [Claude] Records that voice Claude has been told the outcome of the job `id` while the job had `status`, and
+    /// [Claude] returns whether this was the first time, so that a caller that must tell an outcome only once can claim
+    /// [Claude] it.
     /// [Claude] Nothing is recorded if the status has changed since, because then the outcome told is no longer the
     /// [Claude] outcome of the job.
-    pub fn outcome_heard(&mut self, id: &str, status: Status) {
-        if self.job(id).is_some_and(|j| j.status == status && !j.outcome_heard) {
+    pub fn outcome_heard(&mut self, id: &str, status: Status) -> bool {
+        let first = self.job(id).is_some_and(|j| j.status == status && !j.outcome_heard);
+        if first {
             self.o.store.update(id, |j| j.outcome_heard = true);
         }
+        first
     }
 
     /// [Claude] Makes the job `id` belong to `chat`, under the name that the chat has now.

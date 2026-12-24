@@ -321,6 +321,7 @@ fn call(o: &ServerLinkOptions, id: String, tool: String, args: Map<String, Value
             text: result.text,
             is_error: result.is_error,
             heard: result.heard,
+            follows: result.follows,
         };
         let _ = outbox.send(Command::Send(
             serde_json::to_string(&message).expect("a message always serializes"),

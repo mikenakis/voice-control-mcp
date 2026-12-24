@@ -15,8 +15,11 @@ use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
 use voice_control_shared::js;
-use voice_control_shared::protocol::{Outcome, TAKE_OUTCOME_ACTION, ToolResult};
+use voice_control_shared::protocol::{
+    MAX_WAIT_SECONDS, Outcome, TAKE_OUTCOME_ACTION, ToolResult, WAIT_ACTION, WAIT_SECONDS_PARAMETER, WAIT_TOOL,
+};
 
 /// [Claude] Returns a folder as the user hears it: "the jobs folder" for the jobs folder `jobs_dir`, a path under home
 /// [Claude] starting with "~/", or the full path.
@@ -198,6 +201,11 @@ pub fn outcome_key(job: &Job) -> String {
     .to_lowercase()
 }
 
+/// [Claude] Returns the beginning that the keys of all the outcomes of the job `id` have in common (see `outcome_key`).
+pub fn outcome_key_prefix(id: &str) -> String {
+    format!("{}:{id}:", identity().machine).to_lowercase()
+}
+
 /// [Claude] Returns `text` as the reply to a chat that is being told about `job`, and records that the chat has been
 /// [Claude] told the outcome of `job`, if `job` has one.
 /// [Claude] The reply names that outcome in `heard`, so that the MCP server does not tell it again as a progress update.
@@ -215,14 +223,16 @@ fn tell(runner: &Mutex<JobRunner>, job: &Job, text: String) -> ToolResult {
 /// [Claude] The MCP server keeps the outcome for the chat of the work, so the outcome is taken whichever chat asks.
 /// [Claude] A stop is left out, because a stop happens only when a chat asks for it, and that chat hears it in the reply.
 /// [Claude] Work of no chat is left out too, because no chat started it.
+/// [Claude] The outcome is claimed under the same lock that finds it, so that a wait never tells it too.
 fn take_outcome(runner: &Mutex<JobRunner>) -> ToolResult {
-    let Some(job) = runner.lock().unwrap().current() else {
+    let mut r = runner.lock().unwrap();
+    let Some(job) = r.current() else {
         return ToolResult::ok("");
     };
     let Some(chat) = job.chat.clone() else {
         return ToolResult::ok("");
     };
-    if job.outcome_heard || job.status == Status::Stopped || !is_outcome(job.status) {
+    if job.status == Status::Stopped || !is_outcome(job.status) || !r.outcome_heard(&job.id, job.status) {
         return ToolResult::ok("");
     }
     let outcome = Outcome {
@@ -230,8 +240,113 @@ fn take_outcome(runner: &Mutex<JobRunner>) -> ToolResult {
         key: outcome_key(&job),
         text: describe(&job, now_ms(), None),
     };
-    runner.lock().unwrap().outcome_heard(&job.id, job.status);
     ToolResult::ok(serde_json::to_string(&outcome).expect("an outcome always serializes"))
+}
+
+/// [Claude] Is how long a wait holds back an outcome that voice Claude has already been told, or the lack of any work
+/// [Claude] of its chat, before it answers with that.
+/// [Claude] A call of `wait` may arrive just before the call of send_to_claude_code or answer that starts the next
+/// [Claude] turn (on 2026-12-22, a wait arrived 60 ms before the send), and must then follow that turn instead.
+/// [Claude] Michael approved one second on 2026-12-23.
+pub const WAIT_GRACE: Duration = Duration::from_secs(1);
+
+/// [Claude] Is how often a wait looks at the work it waits for.
+const WAIT_LOOK: Duration = Duration::from_millis(100);
+
+/// [Claude] Returns the job that a wait for `chat` follows from now on: the current job, if it belongs to the chat,
+/// [Claude] or to no chat (which the chat then takes over, as get_status does).
+/// [Claude] Until the grace is over (`grace_over`), a job whose outcome has already been told is not followed, because
+/// [Claude] a message on its way may still start its next turn, or new work that replaces it (see WAIT_GRACE).
+fn work_to_follow(runner: &Mutex<JobRunner>, chat: &Chat, grace_over: bool) -> Option<String> {
+    let mut r = runner.lock().unwrap();
+    let job = r.current()?;
+    match &job.chat {
+        Some(owner) if owner.id != chat.id => return None,
+        Some(_) => {}
+        None => r.set_chat(&job.id, chat),
+    }
+    let told = is_outcome(job.status) && job.outcome_heard;
+    (grace_over || !told).then_some(job.id)
+}
+
+/// [Claude] Returns the reply of a wait that speaks of the end of the job `id` without telling its outcome, because
+/// [Claude] its outcome has been handed over already.
+/// [Claude] The reply names the job in `follows`, so that the MCP server tells instead the outcome that it kept for the
+/// [Claude] chat, if another chat handed it over; otherwise the outcome has been told in this chat already.
+fn told_already(id: &str) -> ToolResult {
+    let mut result = ToolResult::ok(format!(
+        "The work of this chat on {} has ended, and its outcome has already been told in this chat: don't tell it again.",
+        identity().machine_name
+    ));
+    result.follows = Some(outcome_key_prefix(id));
+    result
+}
+
+/// [Claude] Looks at the job `id` that a wait for `chat` follows, and returns the reply of the wait once the job has
+/// [Claude] an outcome or is gone; nothing while it still works.
+/// [Claude] The outcome is claimed under the same lock that finds it, so that it is told only once, by the wait or by
+/// [Claude] whichever call takes it first.
+fn look_at(runner: &Mutex<JobRunner>, chat: &Chat, id: &str) -> Option<ToolResult> {
+    let mut r = runner.lock().unwrap();
+    // [Claude] Speak of a job that is gone as of a job that has ended, because only new work deletes a job, and the
+    // [Claude] call that starts new work first hands the outcome of the old job over to the MCP server.
+    let Ok(job) = r.get(id) else {
+        return Some(told_already(id));
+    };
+    if let Some(owner) = job.chat.as_ref().filter(|owner| owner.id != chat.id) {
+        return Some(ToolResult::ok(format!(
+            "The work of this chat on {} was taken over by another chat, \"{}\".",
+            identity().machine_name,
+            owner.name
+        )));
+    }
+    if !is_outcome(job.status) {
+        return None;
+    }
+    if !r.outcome_heard(&job.id, job.status) {
+        return Some(told_already(id));
+    }
+    let mut result = ToolResult::ok(describe(&job, now_ms(), None));
+    result.heard.push(outcome_key(&job));
+    Some(result)
+}
+
+/// [Claude] Waits up to `seconds` until the work of `chat` on the machine finishes, fails, is stopped or asks
+/// [Claude] something, and returns its outcome, or "Nothing yet".
+/// [Claude] The wait follows the job that the chat has when the wait starts (after the grace, see WAIT_GRACE), so that
+/// [Claude] new work of another chat, after that job ends, never keeps it waiting or makes it speak of that chat.
+/// [Claude] The runner is locked only to look, so that the other calls go on meanwhile.
+fn wait_for_work(runner: &Mutex<JobRunner>, chat: &Chat, seconds: u64) -> ToolResult {
+    let start = Instant::now();
+    let until = start + Duration::from_secs(seconds);
+    let grace_until = (start + WAIT_GRACE).min(until);
+    let mut followed: Option<String> = None;
+    loop {
+        let now = Instant::now();
+        if followed.is_none() {
+            followed = work_to_follow(runner, chat, now >= grace_until);
+            if followed.is_none() && now >= grace_until {
+                // [Claude] Name the machine in `follows`, so that the MCP server tells instead an outcome of this
+                // [Claude] machine that it kept for the chat, if it has one.
+                let mut result = ToolResult::ok(format!(
+                    "There is nothing to wait for: {} has no work of this chat.",
+                    identity().machine_name
+                ));
+                result.follows = Some(format!("{}:", identity().machine).to_lowercase());
+                return result;
+            }
+        }
+        if let Some(reply) = followed.as_deref().and_then(|id| look_at(runner, chat, id)) {
+            return reply;
+        }
+        if now >= until {
+            return ToolResult::ok(format!(
+                "Nothing yet: {} is still working. Call the tool {WAIT_TOOL} again to keep waiting.",
+                identity().machine_name
+            ));
+        }
+        std::thread::sleep(WAIT_LOOK);
+    }
 }
 
 /// [Claude] Runs an action and returns what voice Claude hears; an error meant for the user is spoken, not thrown.
@@ -330,6 +445,17 @@ fn keep_to_its_chat(
 fn run(runner: &Mutex<JobRunner>, name: &str, args: &Map<String, Value>) -> Result<ToolResult> {
     if name == TAKE_OUTCOME_ACTION {
         return Ok(take_outcome(runner));
+    }
+    if name == WAIT_ACTION {
+        let Some(chat) = chat_of(args) else {
+            return Err(VoiceControlError::new("A wait needs chat_id and chat_name."));
+        };
+        let seconds = args
+            .get(WAIT_SECONDS_PARAMETER)
+            .and_then(Value::as_u64)
+            .unwrap_or(MAX_WAIT_SECONDS)
+            .min(MAX_WAIT_SECONDS);
+        return Ok(wait_for_work(runner, &chat, seconds));
     }
     let me = identity();
     let (machine_name, subject) = (&me.machine_name, &me.machine_subject);

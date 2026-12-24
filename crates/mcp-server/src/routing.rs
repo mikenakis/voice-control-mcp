@@ -94,6 +94,7 @@ pub fn join_waiting(
         text: parts.join("\n\n"),
         is_error,
         heard,
+        follows: None,
     }
 }
 

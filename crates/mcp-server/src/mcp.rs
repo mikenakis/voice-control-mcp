@@ -4,14 +4,15 @@
 use futures_util::future::join_all;
 use serde_json::{Map, Value, json};
 use voice_control_shared::protocol::{
-    LISTING_ACTION, RETIRED_WAIT_TOOL, TOOL_NAMES, ToolResult, action_listing, actions, check_parameters,
-    server_instructions, server_title, tools,
+    LISTING_ACTION, TOOL_NAMES, ToolResult, WAIT_ACTION, WAIT_TOOL, action_listing, actions, check_parameters,
+    server_instructions, server_title, tools, wait_action,
 };
 use voice_control_shared::{Config, js};
 
 pub const PROTOCOL_VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
-/// [Claude] Runs the action that a call of the tool `tool` names, after checking its parameters.
+/// [Claude] Runs a call of the tool `tool`: the wait, for the tool `wait`, or the action that a call of `multitool`
+/// [Claude] names, after checking its parameters.
 /// [Claude] `list_actions` and every refusal are answered here in the Worker, so they work even while every machine is
 /// [Claude] offline.
 /// [Claude] `run_tool` runs one action on a machine, with parameters already checked.
@@ -19,14 +20,31 @@ pub async fn dispatch<R>(config: &Config, tool: &str, args: &Value, run_tool: &R
 where
     R: AsyncFn(&'static str, Map<String, Value>) -> ToolResult,
 {
+    if tool == WAIT_TOOL {
+        if let Some(action) = args.get("action") {
+            return ToolResult::error(format!(
+                "The tool {WAIT_TOOL} has no actions. For the action \"{}\", call multitool.",
+                js::text(Some(action)).trim()
+            ));
+        }
+        // [Claude] Take the parameters given without `parameters` around them too, because a conversation that started
+        // [Claude] while the tool `wait` took its parameters directly still calls it that way.
+        let given = args.get("parameters").unwrap_or(args);
+        return match check_parameters(&wait_action(config), Some(given)) {
+            Ok(parameters) => run_tool(WAIT_ACTION, parameters).await,
+            Err(error) => ToolResult::error(error),
+        };
+    }
     let name = js::text(args.get("action")).trim().to_string();
     if name == LISTING_ACTION {
         return ToolResult::ok(action_listing(config));
     }
     let all = actions(config);
     let Some(action) = all.iter().find(|a| a.name == name) else {
-        if name == RETIRED_WAIT_TOOL || name == "wait_for_machine" {
-            return retired_wait();
+        // [Claude] Point a call that tries to wait through multitool to the tool wait, because voice Claude may know
+        // [Claude] the wait as an action.
+        if name == WAIT_TOOL || name == WAIT_ACTION {
+            return ToolResult::error(format!("To wait, call the tool {WAIT_TOOL}, not an action of {tool}."));
         }
         let names: Vec<&str> = std::iter::once(LISTING_ACTION)
             .chain(all.iter().map(|a| a.name))
@@ -40,14 +58,6 @@ where
         Ok(parameters) => run_tool(action.name, parameters).await,
         Err(error) => ToolResult::error(error),
     }
-}
-
-/// [Claude] Returns what a call that tries to wait for a machine hears, whether through the retired tool `wait` or
-/// [Claude] through an action of that name.
-fn retired_wait() -> ToolResult {
-    ToolResult::error(format!(
-        "Nothing waits for a machine any more: the tool {RETIRED_WAIT_TOOL} is gone. Tell the user in a few words what was sent, and end your turn; the user gets a notification on the phone when a machine finishes or needs the user. Call multitool with action \"{LISTING_ACTION}\" to see how to work now."
-    ))
 }
 
 /// [Claude] Returns whether a JSON value is truthy, as JavaScript decides it.
@@ -121,19 +131,15 @@ where
         Some("tools/list") => ok(json!({ "tools": tools() })),
         Some("tools/call") => {
             let name = js::text(param("name"));
-            let result = if name == RETIRED_WAIT_TOOL {
-                retired_wait()
-            } else {
-                let Some(tool) = TOOL_NAMES.iter().find(|t| **t == name) else {
-                    return fail(-32602, format!("Unknown tool: {name}"));
-                };
-                let empty = json!({});
-                let args = match param("arguments") {
-                    None | Some(Value::Null) => &empty,
-                    Some(args) => args,
-                };
-                dispatch(config, tool, args, run_tool).await
+            let Some(tool) = TOOL_NAMES.iter().find(|t| **t == name) else {
+                return fail(-32602, format!("Unknown tool: {name}"));
             };
+            let empty = json!({});
+            let args = match param("arguments") {
+                None | Some(Value::Null) => &empty,
+                Some(args) => args,
+            };
+            let result = dispatch(config, tool, args, run_tool).await;
             let mut reply = json!({ "content": [{ "type": "text", "text": result.text }] });
             if result.is_error {
                 reply["isError"] = json!(true);
@@ -283,7 +289,7 @@ mod tests {
             .iter()
             .map(|t| t["name"].as_str().unwrap())
             .collect();
-        assert_eq!(names, ["multitool"]);
+        assert_eq!(names, ["multitool", "wait"]);
         let call = |args: Value, tool: &str| {
             rpc(json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": tool, "arguments": args}}))
                 .unwrap()["result"]
@@ -307,18 +313,42 @@ mod tests {
             )["content"][0]["text"],
             format!("ran stop {{{CHAT_FIELDS},\"machine\":\"orion\"}}")
         );
-        for (args, tool) in [
-            (json!({}), "wait"),
-            (json!({"action": "wait"}), "multitool"),
-            (json!({"action": "wait_for_machine"}), "multitool"),
-        ] {
-            let retired = call(args, tool);
-            assert_eq!(retired["isError"], true);
-            assert!(
-                retired["content"][0]["text"]
-                    .as_str()
-                    .unwrap()
-                    .starts_with("Nothing waits for a machine any more: the tool wait is gone.")
+        assert_eq!(
+            call(json!({"parameters": chat()}), "wait")["content"][0]["text"],
+            format!("ran wait_for_machine {CHAT_JSON}")
+        );
+        assert_eq!(
+            call(
+                json!({"parameters": {"chat_id": CHAT_ID, "chat_name": "Plans", "machine": "vega"}}),
+                "wait"
+            )["content"][0]["text"],
+            format!("ran wait_for_machine {{{CHAT_FIELDS},\"machine\":\"vega\"}}")
+        );
+        // [Claude] Take the parameters without `parameters` around them, as the earlier tool wait took them.
+        assert_eq!(
+            call(chat(), "wait")["content"][0]["text"],
+            format!("ran wait_for_machine {CHAT_JSON}")
+        );
+        let unchatted = call(json!({"parameters": {"machine": "vega"}}), "wait");
+        assert_eq!(unchatted["isError"], true);
+        let text = unchatted["content"][0]["text"].as_str().unwrap();
+        assert!(
+            text.starts_with("Wrong parameters for \"wait\": \"chat_id\" is missing."),
+            "{text}"
+        );
+        assert!(text.contains("read_conversation"), "{text}");
+        let action_on_wait = call(json!({"action": "get_status", "parameters": chat()}), "wait");
+        assert_eq!(action_on_wait["isError"], true);
+        assert_eq!(
+            action_on_wait["content"][0]["text"],
+            "The tool wait has no actions. For the action \"get_status\", call multitool."
+        );
+        for name in ["wait", "wait_for_machine"] {
+            let wrong_tool = call(json!({"action": name}), "multitool");
+            assert_eq!(wrong_tool["isError"], true);
+            assert_eq!(
+                wrong_tool["content"][0]["text"],
+                "To wait, call the tool wait, not an action of multitool."
             );
         }
         let old_name = rpc(json!({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "claude_code", "arguments": {}}})).unwrap();

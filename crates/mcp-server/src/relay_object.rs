@@ -8,21 +8,22 @@
 use crate::interop::{self, to_js};
 use crate::relay::{
     CALL_TIMEOUT_MS, KEPT_OUTCOME_PREFIX, KeptOutcome, MACHINES_KEY, Machines, RESTART_POLL_MS, SeenMachine,
-    kept_outcome_key, last_machine_key, machine_late, machines_from, name_of, offline, status, untold,
-    with_progress_updates,
+    kept_outcome_key, last_machine_key, machine_late, machines_from, name_of, offline, settle_wait, status, untold,
+    wait_timeout_ms, with_progress_updates,
 };
 use crate::routing::{WaitingReply, agent_of, join_waiting, route_of};
 use crate::worker::configure;
 use futures_channel::oneshot;
 use futures_util::future::{Either, join_all, select};
 use serde::Deserialize;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 use voice_control_shared::protocol::{
-    AgentToServer, Outcome, RESTART_CLOSE_CODE, RESTART_HOLD_SECONDS, ServerToAgent, TAKE_OUTCOME_ACTION, ToolResult,
+    AgentToServer, MAX_WAIT_SECONDS, Outcome, RESTART_CLOSE_CODE, RESTART_HOLD_SECONDS, ServerToAgent,
+    TAKE_OUTCOME_ACTION, ToolResult, WAIT_ACTION, WAIT_SECONDS_PARAMETER,
 };
 use voice_control_shared::{Config, capital, js};
 use worker::{
@@ -38,12 +39,27 @@ struct Call {
     args: Map<String, Value>,
 }
 
+/// [Claude] Represents the chat for which the outcome that a wait tells is kept when nobody takes the answer of the
+/// [Claude] wait any more: the id of the chat, and the name of the machine.
+#[derive(Clone)]
+struct KeepFor {
+    chat_id: String,
+    machine_name: String,
+}
+
+/// [Claude] Represents a call sent to a machine and not answered yet: where its answer goes, and, for a wait, the chat
+/// [Claude] for which the outcome is kept if nobody takes that answer any more.
+struct Pending {
+    sender: oneshot::Sender<ToolResult>,
+    keep_for: Option<KeepFor>,
+}
+
 #[durable_object(websocket)]
 pub struct Relay {
     state: State,
     env: Env,
     /// [Claude] The calls sent to a machine and not answered yet, by call id.
-    pending: RefCell<HashMap<String, oneshot::Sender<ToolResult>>>,
+    pending: RefCell<HashMap<String, Pending>>,
 }
 
 impl DurableObject for Relay {
@@ -89,11 +105,23 @@ impl DurableObject for Relay {
                 text,
                 is_error,
                 heard,
+                follows,
             } => {
-                let sender = self.pending.borrow_mut().remove(&id);
-                if let Some(sender) = sender {
-                    // [Claude] Ignore a call that timed out in the meantime: nobody waits for its result any more.
-                    let _ = sender.send(ToolResult { text, is_error, heard });
+                let pending = self.pending.borrow_mut().remove(&id);
+                if let Some(pending) = pending {
+                    let result = ToolResult {
+                        text,
+                        is_error,
+                        heard,
+                        follows,
+                    };
+                    // [Claude] Keep for its chat an outcome that a wait told after nobody took its answer any more
+                    // [Claude] (it timed out, or its caller went away), because the daemon counts it as told, and
+                    // [Claude] it would be lost otherwise; drop the result of any other call that nobody waits for
+                    // [Claude] any more.
+                    if let (Err(result), Some(keep_for)) = (pending.sender.send(result), pending.keep_for) {
+                        self.keep_untaken(&keep_for, result).await?;
+                    }
                 }
             }
             AgentToServer::Hello { .. } => {
@@ -197,6 +225,9 @@ impl Relay {
     }
 
     async fn call_tool(&self, name: &str, args: Map<String, Value>) -> Result<ToolResult> {
+        if name == WAIT_ACTION {
+            return self.wait(args).await;
+        }
         let chat_id = js::text(args.get("chat_id"));
         // [Claude] Take the outcomes of the work of the chat before the call, so that the outcome of the work that a
         // [Claude] message replaces is told first.
@@ -219,6 +250,81 @@ impl Relay {
         };
         self.forget_heard(&chat_id, &result.heard).await?;
         Ok(with_progress_updates(&untold(&outcomes, &result.heard), result))
+    }
+
+    /// [Claude] Runs a call of the tool `wait`: the machine waits for the work of the chat and answers with its
+    /// [Claude] outcome, or with "Nothing yet".
+    /// [Claude] Only the outcomes of that machine are told with it, so that each machine has its own wait; the outcome
+    /// [Claude] kept for the chat from another machine stays kept.
+    /// [Claude] An outcome of that machine kept for the chat before the wait makes the machine answer at once, so that
+    /// [Claude] it is not held back for the length of a wait.
+    async fn wait(&self, args: Map<String, Value>) -> Result<ToolResult> {
+        let chat_id = js::text(args.get("chat_id"));
+        let config = self.config()?;
+        let last_machine: Option<String> = self.state.storage().get(&last_machine_key(&chat_id)).await?;
+        let machine = route_of(&config, WAIT_ACTION, &args, last_machine.as_deref());
+        let t0 = interop::now();
+        // [Claude] Hold the call while the daemon restarts before the wait starts, and shorten the wait by the hold, so
+        // [Claude] that the whole call still answers before the Worker gives up on it (HARD_TIMEOUT_MS).
+        if self.agent_after_restart(&machine).await?.is_none() {
+            return self.offline(&machine).await;
+        }
+        let before = self.take_kept_from(&chat_id, &machine).await?;
+        let held = ((interop::now() - t0) / 1000.0).ceil() as u64;
+        let seconds = if before.is_some() {
+            0
+        } else {
+            MAX_WAIT_SECONDS.saturating_sub(held)
+        };
+        let mut forwarded = args;
+        forwarded.remove("machine");
+        forwarded.insert(WAIT_SECONDS_PARAMETER.to_string(), json!(seconds));
+        let keep_for = KeepFor {
+            chat_id: chat_id.clone(),
+            machine_name: name_of(&self.machines().await?, &machine),
+        };
+        let result = self
+            .call_on_for(
+                &machine,
+                WAIT_ACTION,
+                forwarded,
+                wait_timeout_ms(seconds),
+                Some(keep_for),
+            )
+            .await?;
+        let after = self.take_kept_from(&chat_id, &machine).await?;
+        let outcomes: Vec<KeptOutcome> = before.into_iter().chain(after).collect();
+        let result = settle_wait(result, &outcomes);
+        self.forget_heard(&chat_id, &result.heard).await?;
+        Ok(with_progress_updates(&untold(&outcomes, &result.heard), result))
+    }
+
+    /// [Claude] Takes the outcome kept for the chat `chat_id` if it comes from `machine`, and returns it unless it has
+    /// [Claude] expired.
+    async fn take_kept_from(&self, chat_id: &str, machine: &str) -> Result<Option<KeptOutcome>> {
+        let Some(kept) = self.kept_outcome(chat_id).await?.filter(|k| k.is_from(machine)) else {
+            return Ok(None);
+        };
+        self.state.storage().delete(&kept_outcome_key(chat_id)).await?;
+        Ok((!kept.expired(interop::now())).then_some(kept))
+    }
+
+    /// [Claude] Keeps for the chat of `keep_for` the outcome that the reply `result` of a wait told, when nobody took
+    /// [Claude] that reply.
+    async fn keep_untaken(&self, keep_for: &KeepFor, result: ToolResult) -> Result<()> {
+        let Some(key) = result.heard.last() else {
+            return Ok(());
+        };
+        let kept = KeptOutcome {
+            key: key.clone(),
+            machine_name: keep_for.machine_name.clone(),
+            text: result.text,
+            at: interop::now(),
+        };
+        self.state
+            .storage()
+            .put_raw(&kept_outcome_key(&keep_for.chat_id), to_js(&kept))
+            .await
     }
 
     /// [Claude] Returns the outcome kept for the chat `chat_id`, if any, leaving out an entry that is not an outcome, so
@@ -365,13 +471,30 @@ impl Relay {
     }
 
     async fn call_on(&self, machine: &str, name: &str, args: Map<String, Value>) -> Result<ToolResult> {
+        self.call_on_for(machine, name, args, CALL_TIMEOUT_MS, None).await
+    }
+
+    /// [Claude] Runs the action `name` on `machine`, waiting up to `timeout_ms` for its answer.
+    /// [Claude] With `keep_for`, a call that times out stays pending, so that the outcome in its late answer is kept
+    /// [Claude] for that chat (see `keep_untaken`).
+    async fn call_on_for(
+        &self,
+        machine: &str,
+        name: &str,
+        args: Map<String, Value>,
+        timeout_ms: u64,
+        keep_for: Option<KeepFor>,
+    ) -> Result<ToolResult> {
         let Some(ws) = self.agent_after_restart(machine).await? else {
             return self.offline(machine).await;
         };
         let spoken = capital(&name_of(&self.machines().await?, machine));
         let id = interop::random_uuid();
         let (sender, receiver) = oneshot::channel();
-        self.pending.borrow_mut().insert(id.clone(), sender);
+        let keeps = keep_for.is_some();
+        self.pending
+            .borrow_mut()
+            .insert(id.clone(), Pending { sender, keep_for });
         let call = ServerToAgent::Call {
             id: id.clone(),
             tool: name.to_string(),
@@ -384,11 +507,13 @@ impl Relay {
             self.pending.borrow_mut().remove(&id);
             return self.offline(machine).await;
         }
-        let timeout = Delay::from(Duration::from_millis(CALL_TIMEOUT_MS));
+        let timeout = Delay::from(Duration::from_millis(timeout_ms));
         match select(receiver, timeout).await {
             Either::Left((Ok(result), _)) => Ok(result),
             _ => {
-                self.pending.borrow_mut().remove(&id);
+                if !keeps {
+                    self.pending.borrow_mut().remove(&id);
+                }
                 Ok(machine_late(&spoken))
             }
         }

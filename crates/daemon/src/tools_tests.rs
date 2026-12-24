@@ -692,3 +692,366 @@ fn the_owning_chat_renames_its_work_and_work_of_no_chat_goes_to_the_first_chat_t
     t.call("get_status", renamed);
     assert_eq!(t.current().chat.unwrap().name, "Plans for the weekend");
 }
+
+/// [Claude] Returns the parameters of a wait of the chat `chat` that lasts up to `seconds`.
+fn wait_args(chat: &str, seconds: u64) -> Value {
+    in_chat(chat, json!({ "seconds": seconds }))
+}
+
+/// [Claude] Runs a wait of the chat `chat` on a thread of its own, as the daemon runs each call.
+fn wait_in_background(t: &Arc<Harness>, chat: &'static str, seconds: u64) -> std::thread::JoinHandle<ToolResult> {
+    let t = t.clone();
+    std::thread::spawn(move || t.call("wait_for_machine", wait_args(chat, seconds)))
+}
+
+/// [Claude] Ends the turn of the session `i` with `reply` after `ms` milliseconds, on a thread of its own.
+fn stop_later(t: &Arc<Harness>, i: usize, ms: u64, reply: &'static str) -> std::thread::JoinHandle<()> {
+    let t = t.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(ms));
+        t.stop(i, reply);
+    })
+}
+
+#[test]
+fn a_wait_answers_as_soon_as_the_work_of_its_chat_finishes() {
+    let t = Arc::new(setup());
+    t.call(
+        "send_to_claude_code",
+        in_chat("Plans", json!({ "message": "tidy my downloads" })),
+    );
+    let key_prefix = outcome_key_prefix(&t.current().id);
+    let stopper = stop_later(&t, 0, 300, "Tidied.");
+    let t0 = Instant::now();
+    let done = t.call("wait_for_machine", wait_args("Plans", 5));
+    assert!(t0.elapsed() < Duration::from_secs(2), "{:?}", t0.elapsed());
+    assert_eq!(done.text, "Orion finished. Tidied.");
+    assert_eq!(done.heard.len(), 1);
+    assert!(done.heard[0].starts_with(&key_prefix), "{:?}", done.heard);
+    assert_eq!(done.follows, None);
+    stopper.join().unwrap();
+    // [Claude] The outcome is told once: neither take_outcome nor the next wait tells it again.
+    assert_eq!(taken(&t), None);
+    let again = t.call("wait_for_machine", wait_args("Plans", 5));
+    assert!(
+        again.text.contains("has already been told in this chat"),
+        "{}",
+        again.text
+    );
+    assert!(again.heard.is_empty());
+}
+
+#[test]
+fn a_wait_answers_on_a_question_a_yes_or_no_a_failure_and_a_stop() {
+    let t = Arc::new(setup());
+    t.call(
+        "send_to_claude_code",
+        in_chat("Plans", json!({ "message": "tidy my desktop" })),
+    );
+    let stopper = stop_later(&t, 0, 200, "QUESTION: The screenshots or all of it?");
+    let asked = t.text("wait_for_machine", wait_args("Plans", 5));
+    assert!(
+        asked.starts_with("Orion asked: The screenshots or all of it? (Ref orion."),
+        "{asked}"
+    );
+    stopper.join().unwrap();
+    t.call(
+        "answer",
+        in_chat("Plans", json!({ "ref": ref_in(&asked), "answer": "all of it" })),
+    );
+    let id = t.current().id;
+    let runner = t.runner.clone();
+    let asker = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(200));
+        runner
+            .lock()
+            .unwrap()
+            .request_permission(
+                &id,
+                &json!({ "tool_name": "Bash", "tool_input": { "command": "rm -r ~/Desktop/tmp" } }),
+            )
+            .unwrap()
+    });
+    assert!(
+        t.text("wait_for_machine", wait_args("Plans", 5))
+            .starts_with("Orion is waiting for a yes or no. It wants to run the command: rm -r ~/Desktop/tmp.")
+    );
+    let _permission = asker.join().unwrap();
+    // [Claude] A stop that the chat asked for is told in the reply of the stop, so the wait says that it was told.
+    t.call("stop", in_chat("Plans", json!({})));
+    let stopped = t.call("wait_for_machine", wait_args("Plans", 5));
+    assert!(
+        stopped.text.contains("has already been told in this chat"),
+        "{}",
+        stopped.text
+    );
+    // [Claude] A failure.
+    t.call(
+        "send_to_claude_code",
+        in_chat("Plans", json!({ "message": "weed the garden", "new_work": true })),
+    );
+    let (runner, serial) = (t.runner.clone(), t.s(t.last()).serial);
+    let failer = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(200));
+        runner
+            .lock()
+            .unwrap()
+            .on_session_event(serial, SessionEvent::Exit(Some(1), "No disk.".into()));
+    });
+    let failed = t.text("wait_for_machine", wait_args("Plans", 5));
+    assert!(failed.starts_with("Orion failed."), "{failed}");
+    failer.join().unwrap();
+}
+
+#[test]
+fn a_wait_answers_nothing_yet_when_its_time_is_up_and_tells_no_steps() {
+    let t = setup();
+    t.call(
+        "send_to_claude_code",
+        in_chat("Plans", json!({ "message": "slow one" })),
+    );
+    let id = t.current().id;
+    t.runner.lock().unwrap().progress(&id, "Read the spec").unwrap();
+    let t0 = Instant::now();
+    let nothing = t.call("wait_for_machine", wait_args("Plans", 1));
+    assert!(t0.elapsed() >= Duration::from_secs(1));
+    assert!(t0.elapsed() < Duration::from_secs(3));
+    assert_eq!(
+        nothing.text,
+        "Nothing yet: Orion is still working. Call the tool wait again to keep waiting."
+    );
+    assert!(nothing.heard.is_empty());
+    // [Claude] The steps are still new for get_status.
+    assert_eq!(
+        t.text("get_status", in_chat("Plans", json!({ "after": 0 }))),
+        "Orion is working on: slow one. Latest step: Read the spec. Last activity less than a minute ago. (Heard up to step 1.)"
+    );
+}
+
+#[test]
+fn every_action_answers_at_once_while_a_wait_is_open() {
+    let t = Arc::new(setup());
+    t.call(
+        "send_to_claude_code",
+        in_chat("Plans", json!({ "message": "slow one" })),
+    );
+    let waiting = wait_in_background(&t, "Plans", 5);
+    std::thread::sleep(Duration::from_millis(100));
+    let t0 = Instant::now();
+    assert!(
+        t.text("get_status", in_chat("Plans", json!({})))
+            .starts_with("Orion is working on: slow one.")
+    );
+    assert!(
+        t.text("anything_waiting", in_chat("Plans", json!({})))
+            .starts_with("Nothing needs you right now.")
+    );
+    assert_eq!(taken(&t), None);
+    assert!(
+        t.text(
+            "send_to_claude_code",
+            in_chat("Plans", json!({ "message": "and the desktop" }))
+        )
+        .starts_with("Queued for Orion")
+    );
+    assert!(t0.elapsed() < Duration::from_millis(500), "{:?}", t0.elapsed());
+    t.stop(0, "Tidied both.");
+    assert_eq!(waiting.join().unwrap().text, "Orion finished. Tidied both.");
+}
+
+#[test]
+fn a_wait_says_that_an_outcome_was_already_told_when_get_status_told_it_meanwhile() {
+    let t = Arc::new(setup());
+    t.call(
+        "send_to_claude_code",
+        in_chat("Plans", json!({ "message": "slow one" })),
+    );
+    let id = t.current().id;
+    let waiting = wait_in_background(&t, "Plans", 5);
+    std::thread::sleep(Duration::from_millis(100));
+    // [Claude] Make the job finish and get_status tell it under one lock, so that the wait cannot look in between.
+    {
+        let serial = t.s(0).serial;
+        let mut r = t.runner.lock().unwrap();
+        let stop = HookEvent::from_json(json!({ "hook_event_name": "Stop", "last_assistant_message": "Done." }));
+        r.on_session_event(serial, SessionEvent::Event(stop));
+        let job = r.get(&id).unwrap();
+        assert!(r.outcome_heard(&id, job.status));
+    }
+    let told = waiting.join().unwrap();
+    assert_eq!(
+        told.text,
+        "The work of this chat on Orion has ended, and its outcome has already been told in this chat: don't tell it again."
+    );
+    assert!(told.heard.is_empty());
+    assert_eq!(told.follows, Some(outcome_key_prefix(&id)));
+}
+
+#[test]
+fn a_wait_follows_its_own_work_when_another_chat_starts_new_work_after_it_ends() {
+    let t = Arc::new(setup());
+    t.call(
+        "send_to_claude_code",
+        in_chat("Plans", json!({ "message": "tidy my downloads" })),
+    );
+    let id = t.current().id;
+    let waiting = wait_in_background(&t, "Plans", 5);
+    std::thread::sleep(Duration::from_millis(100));
+    // [Claude] Under one lock, so that the wait cannot look in between: the work ends, another chat calls, which hands
+    // [Claude] the outcome over to the MCP server (take_outcome), and starts new work, which deletes the old job.
+    let handed = {
+        let serial = t.s(0).serial;
+        let mut r = t.runner.lock().unwrap();
+        let stop = HookEvent::from_json(json!({ "hook_event_name": "Stop", "last_assistant_message": "Tidied." }));
+        r.on_session_event(serial, SessionEvent::Event(stop));
+        let job = r.get(&id).unwrap();
+        assert!(r.outcome_heard(&id, job.status));
+        let key = outcome_key(&job);
+        let started = r.start("weed the garden", None, false).unwrap();
+        r.set_chat(
+            &started.id,
+            &Chat {
+                id: chat_id("Garden"),
+                name: "Garden".into(),
+            },
+        );
+        key
+    };
+    let t0 = Instant::now();
+    let reply = waiting.join().unwrap();
+    assert!(t0.elapsed() < Duration::from_secs(1), "{:?}", t0.elapsed());
+    assert!(!reply.text.contains("busy"), "{}", reply.text);
+    assert!(!reply.text.contains("Garden"), "{}", reply.text);
+    // [Claude] The reply names the old work, so that the MCP server tells the outcome that it kept for the chat.
+    let follows = reply.follows.unwrap();
+    assert!(handed.starts_with(&follows), "{handed} {follows}");
+    // [Claude] A wait of the chat that starts now does not wait for the work of the other chat either.
+    let t0 = Instant::now();
+    let none = t.call("wait_for_machine", wait_args("Plans", 5));
+    assert!(t0.elapsed() < Duration::from_secs(2));
+    assert_eq!(
+        none.text,
+        "There is nothing to wait for: Orion has no work of this chat."
+    );
+    assert_eq!(none.follows.as_deref(), Some("orion:"));
+}
+
+#[test]
+fn a_wait_that_another_chat_ends_by_taking_the_work_over_says_so() {
+    let t = Arc::new(setup());
+    t.call(
+        "send_to_claude_code",
+        in_chat("Plans", json!({ "message": "tidy my downloads" })),
+    );
+    let waiting = wait_in_background(&t, "Plans", 5);
+    std::thread::sleep(Duration::from_millis(100));
+    t.call("get_status", in_chat("Garden", json!({ "take_over": true })));
+    assert_eq!(
+        waiting.join().unwrap().text,
+        "The work of this chat on Orion was taken over by another chat, \"Garden\"."
+    );
+}
+
+/// [Claude] Sends `args` to Orion after 300 ms, as a call of send_to_claude_code that arrives after a wait, and ends
+/// [Claude] the turn that it starts with `reply` 200 ms later.
+fn send_late(t: &Arc<Harness>, args: Value, reply: &'static str) -> std::thread::JoinHandle<()> {
+    let t = t.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        t.call("send_to_claude_code", args);
+        std::thread::sleep(Duration::from_millis(200));
+        t.stop(t.last(), reply);
+    })
+}
+
+#[test]
+fn a_wait_that_arrives_before_new_work_waits_for_the_new_work() {
+    let t = Arc::new(setup());
+    t.call("send_to_claude_code", in_chat("Plans", json!({ "message": "first" })));
+    t.stop(0, "Old result.");
+    assert_eq!(
+        t.text("get_status", in_chat("Plans", json!({}))),
+        "Orion finished. Old result."
+    );
+    let sender = send_late(
+        &t,
+        in_chat("Plans", json!({ "message": "second", "new_work": true })),
+        "New result.",
+    );
+    assert_eq!(
+        t.text("wait_for_machine", wait_args("Plans", 5)),
+        "Orion finished. New result."
+    );
+    sender.join().unwrap();
+}
+
+#[test]
+fn a_wait_that_arrives_before_a_follow_up_waits_for_the_follow_up() {
+    let t = Arc::new(setup());
+    t.call("send_to_claude_code", in_chat("Plans", json!({ "message": "first" })));
+    t.stop(0, "Old result.");
+    assert_eq!(
+        t.text("wait_for_machine", wait_args("Plans", 5)),
+        "Orion finished. Old result."
+    );
+    let sender = send_late(&t, in_chat("Plans", json!({ "message": "more" })), "New result.");
+    assert_eq!(
+        t.text("wait_for_machine", wait_args("Plans", 5)),
+        "Orion finished. New result."
+    );
+    sender.join().unwrap();
+}
+
+#[test]
+fn a_wait_that_arrives_before_the_first_work_waits_for_it() {
+    let t = Arc::new(setup());
+    let sender = send_late(&t, in_chat("Plans", json!({ "message": "first" })), "First result.");
+    assert_eq!(
+        t.text("wait_for_machine", wait_args("Plans", 5)),
+        "Orion finished. First result."
+    );
+    sender.join().unwrap();
+}
+
+#[test]
+fn a_wait_tells_a_new_outcome_at_once_and_an_outcome_already_told_only_after_the_grace() {
+    let t = setup();
+    t.call("send_to_claude_code", in_chat("Plans", json!({ "message": "first" })));
+    t.stop(0, "Done.");
+    let t0 = Instant::now();
+    assert_eq!(
+        t.text("wait_for_machine", wait_args("Plans", 5)),
+        "Orion finished. Done."
+    );
+    assert!(t0.elapsed() < Duration::from_millis(500));
+    let t0 = Instant::now();
+    assert!(
+        t.text("wait_for_machine", wait_args("Plans", 5))
+            .contains("has already been told in this chat")
+    );
+    assert!(t0.elapsed() >= WAIT_GRACE);
+    assert!(t0.elapsed() < Duration::from_secs(3));
+    // [Claude] A wait of no time at all, as the MCP server asks for when it has an outcome to tell at once, has no
+    // [Claude] grace.
+    let t0 = Instant::now();
+    t.call("wait_for_machine", wait_args("Plans", 0));
+    assert!(t0.elapsed() < Duration::from_millis(500));
+}
+
+#[test]
+fn a_wait_before_any_work_of_its_chat_says_so_after_the_grace_and_never_names_the_other_chat() {
+    let t = setup();
+    let t0 = Instant::now();
+    assert_eq!(
+        t.text("wait_for_machine", wait_args("Plans", 5)),
+        "There is nothing to wait for: Orion has no work of this chat."
+    );
+    assert!(t0.elapsed() >= WAIT_GRACE);
+    t.call(
+        "send_to_claude_code",
+        in_chat("Garden", json!({ "message": "weed it" })),
+    );
+    let other = t.text("wait_for_machine", wait_args("Plans", 5));
+    assert_eq!(other, "There is nothing to wait for: Orion has no work of this chat.");
+    assert!(t.call("wait_for_machine", json!({})).is_error);
+}

@@ -10,11 +10,21 @@ use voice_control_shared::protocol::ToolResult;
 use voice_control_shared::{Config, capital};
 
 /// [Claude] Is how long a call waits for the answer of a machine.
+/// [Claude] A call of the tool `wait` waits longer (`wait_timeout_ms`), because the machine answers it only at the end
+/// [Claude] of its wait.
 pub const CALL_TIMEOUT_MS: u64 = 15_000;
+/// [Claude] Is how much longer than the wait of the machine a call of the tool `wait` waits for its answer.
+pub const WAIT_TOOL_EXTRA_MS: u64 = 5_000;
 /// [Claude] Is how long the Worker waits for the Durable Object Relay before it answers that Claude Code was late.
 /// [Claude] claude.ai hangs up on a call after 240 s without a byte of the reply, so the Worker answers 20 s before
 /// [Claude] that.
 pub const HARD_TIMEOUT_MS: u64 = 220_000;
+
+/// [Claude] Returns how long a call of the tool `wait` waits for the answer of a machine whose wait lasts up to
+/// [Claude] `seconds`.
+pub fn wait_timeout_ms(seconds: u64) -> u64 {
+    seconds * 1000 + WAIT_TOOL_EXTRA_MS
+}
 
 /// [Claude] Is how often a call held during the restart of a daemon looks again for its connection.
 pub const RESTART_POLL_MS: u64 = 500;
@@ -79,6 +89,31 @@ impl KeptOutcome {
     pub fn expired(&self, now: f64) -> bool {
         now - self.at >= OUTCOME_KEPT_MS
     }
+
+    /// [Claude] Returns whether the outcome comes from `machine`, whose name every key of its outcomes starts with.
+    pub fn is_from(&self, machine: &str) -> bool {
+        self.key.starts_with(&format!("{}:", machine.to_lowercase()))
+    }
+}
+
+/// [Claude] Returns the reply of a wait, given the outcomes of its machine that were kept for the chat (`outcomes`).
+/// [Claude] A reply that speaks of the end of the work it followed without telling its outcome (`follows`) gets
+/// [Claude] instead the latest of those outcomes that is an outcome of that work, because another chat handed it over,
+/// [Claude] and so the chat of the wait has not heard it yet.
+pub fn settle_wait(mut result: ToolResult, outcomes: &[KeptOutcome]) -> ToolResult {
+    let Some(follows) = result.follows.take() else {
+        return result;
+    };
+    if let Some(outcome) = outcomes
+        .iter()
+        .rev()
+        .find(|o| o.key.starts_with(&follows) && !result.heard.contains(&o.key))
+    {
+        result.text = outcome.text.clone();
+        result.is_error = false;
+        result.heard.push(outcome.key.clone());
+    }
+    result
 }
 
 /// [Claude] Returns the outcomes to tell before a reply, as progress updates `(name of the machine, text)`, leaving
@@ -275,6 +310,49 @@ mod tests {
             "Progress update from the NUC: The NUC finished. Done.\n\nProgress update from Vega: Vega failed. No disk.\n\nNow, your question: Vega is working on: tests."
         );
         assert!(with_progress_updates(&updates, ToolResult::error("Lyra isn't connected.")).is_error);
+    }
+
+    #[test]
+    fn a_wait_outlasts_the_machine_but_not_the_worker() {
+        use voice_control_shared::protocol::MAX_WAIT_SECONDS;
+        assert_eq!(wait_timeout_ms(MAX_WAIT_SECONDS), 215_000);
+        assert!(wait_timeout_ms(MAX_WAIT_SECONDS) > CALL_TIMEOUT_MS);
+        assert!(wait_timeout_ms(MAX_WAIT_SECONDS) < HARD_TIMEOUT_MS);
+        assert_eq!(wait_timeout_ms(0), 5_000);
+    }
+
+    #[test]
+    fn a_wait_that_speaks_of_the_end_of_its_work_tells_an_outcome_of_that_work_kept_for_the_chat() {
+        let kept = |key: &str, text: &str| KeptOutcome {
+            key: key.into(),
+            machine_name: "Vega".into(),
+            text: text.into(),
+            at: 1_000.0,
+        };
+        let already = || ToolResult {
+            follows: Some("vega:m2:".into()),
+            ..ToolResult::ok("Already told.")
+        };
+        let outcomes = [
+            kept("vega:m1:done:1:0", "Vega finished. Old."),
+            kept("vega:m2:done:1:0", "Vega finished. New."),
+        ];
+        let settled = settle_wait(already(), &outcomes);
+        assert_eq!(settled.text, "Vega finished. New.");
+        assert_eq!(settled.heard, ["vega:m2:done:1:0"]);
+        assert_eq!(settled.follows, None);
+        assert_eq!(
+            untold(&outcomes, &settled.heard),
+            [("Vega".to_string(), "Vega finished. Old.".to_string())]
+        );
+        // [Claude] Without an outcome of that work, the reply stays as it is.
+        let alone = settle_wait(already(), &outcomes[..1]);
+        assert_eq!(alone.text, "Already told.");
+        assert!(alone.heard.is_empty());
+        let told = ToolResult::ok("Vega finished. Now.");
+        assert_eq!(settle_wait(told.clone(), &outcomes), told);
+        assert!(outcomes[0].is_from("Vega"));
+        assert!(!outcomes[0].is_from("veg"));
     }
 
     #[test]

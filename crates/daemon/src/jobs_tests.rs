@@ -638,7 +638,7 @@ fn what_each_tool_call_is_called_aloud() {
             .unwrap()
             .ends_with(&format!(": {}", "x".repeat(COMMAND_STEP_MAX_LENGTH)))
     );
-    assert_eq!(step("Bash", json!({})).unwrap(), "running a command");
+    assert_eq!(step("Bash", json!({})).unwrap(), "running a program");
     assert_eq!(
         step("Read", json!({ "file_path": format!("/a/{}", "y".repeat(500)) }))
             .unwrap()
@@ -657,7 +657,7 @@ fn what_each_tool_call_is_called_aloud() {
     assert_eq!(step("WebSearch", json!({ "query": "x" })).unwrap(), "searching the web");
     assert_eq!(
         step("Task", json!({ "description": "Find the tests", "prompt": "p" })).unwrap(),
-        "a subagent: Find the tests"
+        "a helper: Find the tests"
     );
     let todos = json!([
         { "content": "Write tests", "status": "completed", "activeForm": "Writing tests" },

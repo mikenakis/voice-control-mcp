@@ -55,13 +55,14 @@ Windows Git for Windows.
 
    Each secret is read from the first line of the standard input. Deploy again after every change to `config.json`,
    because the MCP server gets the configuration at deploy time. `--script` and `--domain` deploy a test copy.
-4. In claude.ai, add a custom connector with the URL `https://<domain>/mcp`, and set its tool to "always allow".
+4. In claude.ai, add a custom connector with the URL `https://<domain>/mcp`, and set both of its tools, `multitool`
+   and `wait`, to "always allow".
 5. On each machine: copy `config.json`, and `settings.env` with the agent token (readable by its owner only); log
    Claude Code in (the daemon marks the folder of each job as trusted in `~/.claude.json` itself); add the
    `voice-control-progress` rule (below) to `~/.claude/CLAUDE.md`; start the daemon (below). `https://<domain>/health` shows which machines are online.
 6. `bin/voice-control-mcp ntfy` makes an [ntfy](https://ntfy.sh) topic for push notifications to the phone; copy
-   `~/.voice-control-mcp/ntfy-topic` to the other machines and restart their daemons. Nothing else tells the user
-   that a machine has finished or needs them (see "No waiting" below).
+   `~/.voice-control-mcp/ntfy-topic` to the other machines and restart their daemons. They tell the user that a
+   machine has finished or needs them also when no chat is waiting for it (see "Waiting in the background" below).
 
 The rule for `~/.claude/CLAUDE.md`:
 
@@ -125,16 +126,26 @@ its menu has "Open log", "Restart", "About" and "Quit". It pulls and builds befo
 
 ## Design decisions
 
-- **Fixed tool.** The connector has one tool, `multitool` (with `action` and `parameters`), whose definition never
-  changes, because claude.ai resets "always allow" whenever it does. Actions are added behind `multitool`;
-  `list_actions` returns them with the guidance for voice Claude, so changing either needs only a deploy.
+- **Fixed tools.** The connector has two tools, whose definitions never change, because claude.ai resets "always
+  allow" whenever they do: `multitool` (with `action` and `parameters`), and `wait` (with only `parameters`), which
+  waits for a machine. Actions are added behind `multitool`, and the parameters of `wait` are checked behind its
+  free `parameters` object; `list_actions` returns both with the guidance for voice Claude, so changing either needs
+  only a deploy. The wait is a tool of its own, not an action, because claude.ai runs one call of a tool at a time:
+  while a call of `wait` is open, `multitool` still answers at once.
 - **Read-only hints.** The tools are marked read-only, though some actions act, because voice mode asks for approval
   on every call of any other tool. Since a read-only call may be retried, `answer` must name the reference of its
   question, and an answer to a question no longer asked is ignored.
-- **No waiting.** Every action answers at once, and voice Claude ends its turn after sending, so that it is always
-  free to answer the user; a tool that waited for a machine kept voice Claude busy for minutes, and the user's
-  questions waited behind it. An MCP server cannot reach a chat after its call has returned, so the user learns that
-  a machine has finished or needs them from the push notification, and asks. Before every call, the MCP server takes
+- **Waiting in the background.** Every action of `multitool` answers at once, and voice Claude ends its turn after
+  sending, so that it is always free to answer the user; when voice Claude itself waited for a machine, it was busy
+  for minutes, and the user's questions waited behind it. An MCP server cannot reach a chat after its call has
+  returned, so after sending, voice Claude starts one background agent for that machine, which does nothing but call
+  `wait` again and again, and reports when the machine is done, has failed, was stopped, or asks something; voice
+  Claude then tells the user at once. A call of `wait` lasts up to 210 s (claude.ai hangs up on a call after 240 s)
+  and then answers "Nothing yet". It follows the work that its chat had when it started: after that work ends, new
+  work of another chat on the machine never keeps it waiting. A wait that arrives within one second before the
+  message that starts the next turn follows that turn, instead of telling the previous outcome again. An outcome is
+  told once: a wait whose outcome another call of the chat has already told says so, and an outcome that the wait
+  told when nobody took its answer any more is kept for the chat. Before every call of `multitool`, the MCP server takes
   from every connected machine the outcome of its current work that no chat has heard yet (finished, failed, a
   question, a yes or no), whichever chat that work belongs to, and keeps it for that chat: one outcome per chat, the
   latest replacing the one before, so that new work from another chat never loses it. The outcomes of the calling
