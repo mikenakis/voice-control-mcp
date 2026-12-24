@@ -1349,3 +1349,20 @@ fn the_folder_of_a_job_is_marked_as_trusted_before_claude_code_starts_and_a_fail
     assert_eq!(t.job("j2").status, Status::Failed);
     assert_eq!(t.count(), 1);
 }
+
+#[test]
+fn a_notification_about_work_of_a_chat_is_titled_with_the_name_of_the_chat() {
+    let mut t = notifying();
+    t.start("tidy up");
+    let chat = crate::store::Chat {
+        id: "0f8e2c1a-3b4d-4e5f-8a9b-0c1d2e3f4a5b".into(),
+        name: "Plans for the weekend".into(),
+    };
+    t.runner.set_chat("j1", &chat);
+    t.stop(0, "Tidied.");
+    assert_eq!(
+        t.last_sent(),
+        Some(Notice::new("Orion - Plans for the weekend", "Finished. Tidied.", 3))
+    );
+    t.runner.shutdown();
+}

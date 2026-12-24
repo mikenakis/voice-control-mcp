@@ -92,9 +92,17 @@ command when the user must approve it.
 You send things to a machine and hear back from it. Speak to the user only of the machine (\"{main_cap} is on it\",
 \"{example_cap} asks...\"), never of jobs, sessions, references, or names or numbers of pieces of work.
 Each machine works on one thing at a time, keeps only its current work, and takes minutes for each piece.
+- Chat: every action needs chat_id and chat_name, which say which chat this is, because the work of a machine
+  belongs to the chat that started it, and only that chat hears of it. To get them, call the tool
+  read_conversation with conversation_id \"current\" and max_turns 1: chat_id is the ID at the end of the address
+  of the chat ({CHAT_ADDRESS}<ID>), and chat_name is its title. Look them up again whenever you don't have them
+  for certain, and never guess or invent them.
+- A machine busy with the work of another chat says so, with the name of that chat. Then ask the user whether to
+  stop that work, or to switch to it so that this chat takes it over, and call stop or get_status with take_over
+  true, as the user chose. Never set take_over unless the user chose one of these.
 - machine: the name of the machine, like \"{example}\". Leave it out to mean {main} for new work, and the
-  machine that the user last sent something to for everything else. Set it only when the user names a machine; never
-  send anything to another machine on your own.
+  machine that this chat last sent something to for everything else. Set it only when the user names a machine;
+  never send anything to another machine on your own.
 - Sending: send_to_claude_code with the words of the user (keep every requirement named, invent none). First
   decide whether it goes on with the current work of that machine (a follow-up, a correction, \"also do this\",
   \"change that\", more on the same subject) or is new work (another subject). For new work, set new_work to
@@ -216,12 +224,72 @@ fn obj(properties: Value, required: &[&str]) -> Value {
     Value::Object(schema)
 }
 
+/// [Claude] Is the start of the address of a chat in the Claude app, which the id of the chat follows.
+pub const CHAT_ADDRESS: &str = "https://claude.ai/chat/";
+
+/// [Claude] Is what an error about chat_id or chat_name adds, so that voice Claude learns how to look them up.
+pub const CHAT_LOOKUP: &str = "Look up this chat first: call the tool read_conversation with conversation_id \"current\" \
+                               and max_turns 1. chat_id is the ID at the end of the address of the chat \
+                               (https://claude.ai/chat/<ID>), and chat_name is its title. Never guess or invent them.";
+
+/// [Claude] Returns the id of a chat, in lowercase, from the id itself or from the whole address of the chat, or
+/// [Claude] nothing when it doesn't have the form of the id of a chat: a UUID.
+pub fn chat_id_of(raw: &str) -> Option<String> {
+    static UUID: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$").unwrap());
+    let raw = raw.trim();
+    let id = match raw.find("/chat/") {
+        Some(at) => raw[at + "/chat/".len()..].split(['/', '?', '#']).next().unwrap_or(""),
+        None => raw,
+    };
+    UUID.is_match(id).then(|| id.to_lowercase())
+}
+
+/// [Claude] Returns the parameters that every action has, which say the chat that the call comes from.
+fn chat_parameters() -> [(&'static str, Value); 2] {
+    [
+        (
+            "chat_id",
+            json!({ "type": "string", "description": "The ID of this chat: the ID at the end of its address (https://claude.ai/chat/<ID>), as read_conversation gives it. Never guessed." }),
+        ),
+        (
+            "chat_name",
+            json!({ "type": "string", "description": "The name of this chat: its title, as read_conversation gives it." }),
+        ),
+    ]
+}
+
+/// [Claude] Returns `properties` with the chat parameters added, and with take_over when `takes_over`.
+fn with_chat(properties: Value, takes_over: bool) -> Value {
+    let mut map = properties.as_object().cloned().unwrap_or_default();
+    for (name, schema) in chat_parameters() {
+        map.insert(name.to_string(), schema);
+    }
+    if takes_over {
+        map.insert(
+            "take_over".to_string(),
+            json!({ "type": "boolean", "description": "Optional: true only when the user chose to stop, or to switch to, the work of another chat on this machine: this chat takes that work over first." }),
+        );
+    }
+    Value::Object(map)
+}
+
+/// [Claude] Returns `required` with the chat parameters added.
+fn required_with_chat<'a>(required: &[&'a str]) -> Vec<&'a str> {
+    let mut all = required.to_vec();
+    all.extend(["chat_id", "chat_name"]);
+    all
+}
+
 /// [Claude] Returns the actions, whose texts name the owner and the machines from the configuration.
 pub fn actions(c: &Config) -> Vec<ActionDef> {
     let machine = json!({
         "type": "string",
-        "description": format!("Optional: the name of the machine, like \"{}\", only when the user names it. Default: \"{}\" for new work, else the machine that the user last sent something to.", example_machine(c), c.default_machine),
+        "description": format!("Optional: the name of the machine, like \"{}\", only when the user names it. Default: \"{}\" for new work, else the machine that this chat last sent something to.", example_machine(c), c.default_machine),
     });
+    let obj = |properties: Value, required: &[&str], takes_over: bool| {
+        obj(with_chat(properties, takes_over), &required_with_chat(required))
+    };
     vec![
         ActionDef {
             name: "send_to_claude_code",
@@ -234,6 +302,7 @@ pub fn actions(c: &Config) -> Vec<ActionDef> {
                     "machine": machine,
                 }),
                 &["message"],
+                true,
             ),
         },
         ActionDef {
@@ -245,12 +314,13 @@ pub fn actions(c: &Config) -> Vec<ActionDef> {
                     "after": { "type": "integer", "minimum": 0, "description": "The step number from \"(Heard up to step N.)\" in the last reply that had one: only later steps are told. Leave it out if there was none." },
                 }),
                 &[],
+                true,
             ),
         },
         ActionDef {
             name: "anything_waiting",
             description: "Everything that needs the user, on every connected machine: a yes or no, a question, a failure, and what is being worked on, if anything. Call it only when the user asks about all the machines, or whether anything anywhere needs the user; for a status check, use get_status for the machine this conversation is working with.".to_string(),
-            parameters: obj(json!({}), &[]),
+            parameters: obj(json!({}), &[], false),
         },
         ActionDef {
             name: "answer",
@@ -261,12 +331,13 @@ pub fn actions(c: &Config) -> Vec<ActionDef> {
                     "answer": { "type": "string", "description": "yes or no for a permission question; otherwise the reply of the user." },
                 }),
                 &["ref", "answer"],
+                true,
             ),
         },
         ActionDef {
             name: "stop",
             description: "Stop a machine that is working or waiting for a yes or no, only when the user asks: interrupts Claude Code (like Esc) and answers no to any question it was waiting on. Frees the machine for new work; the stopped work can be carried on later with a message without new_work. Stopping a machine that is not working does nothing.".to_string(),
-            parameters: obj(json!({ "machine": machine }), &[]),
+            parameters: obj(json!({ "machine": machine }), &[], true),
         },
     ]
 }
@@ -389,6 +460,40 @@ pub fn check_parameters(action: &ActionDef, given: Option<&Value>) -> Result<Map
                 }
             }
         }
+    }
+    // [Claude] Check the chat, and keep its id in one form, because the daemon compares ids to tell chats apart.
+    let mut chat_wrong = problems
+        .iter()
+        .any(|p| p.contains("\"chat_id\"") || p.contains("\"chat_name\""));
+    if properties.contains_key("chat_id")
+        && let Some(Value::String(raw)) = parameters.get("chat_id").cloned()
+    {
+        match chat_id_of(&raw) {
+            Some(id) => {
+                parameters.insert("chat_id".into(), Value::String(id));
+            }
+            None => {
+                problems.push(format!(
+                    "\"chat_id\" must be the ID of this chat, which has the form of a UUID, like \
+                     \"0f8e2c1a-3b4d-4e5f-8a9b-0c1d2e3f4a5b\"; \"{}\" is not.",
+                    js::take_chars(raw.trim(), 80)
+                ));
+                chat_wrong = true;
+            }
+        }
+    }
+    if properties.contains_key("chat_name")
+        && let Some(Value::String(raw)) = parameters.get("chat_name").cloned()
+    {
+        if raw.trim().is_empty() {
+            problems.push("\"chat_name\" must not be empty.".into());
+            chat_wrong = true;
+        } else {
+            parameters.insert("chat_name".into(), Value::String(raw.trim().to_string()));
+        }
+    }
+    if chat_wrong {
+        problems.push(CHAT_LOOKUP.into());
     }
     if problems.is_empty() {
         Ok(parameters)
@@ -532,9 +637,11 @@ mod tests {
     fn the_machine_parameter_takes_any_machine_name() {
         let p = check_parameters(
             &action("send_to_claude_code"),
-            Some(&json!({"message": "x", "machine": "Lyra"})),
+            Some(
+                &json!({"message": "x", "machine": "Lyra", "chat_id": "0f8e2c1a-3b4d-4e5f-8a9b-0c1d2e3f4a5b", "chat_name": "Plans"}),
+            ),
         );
-        assert_eq!(Value::Object(p.unwrap()), json!({"message": "x", "machine": "Lyra"}));
+        assert_eq!(p.unwrap()["machine"], json!("Lyra"));
     }
 
     #[test]
@@ -583,7 +690,7 @@ mod tests {
     fn the_schema_is_written_in_the_order_of_the_typescript_version() {
         assert_eq!(
             action("get_status").parameters.to_string(),
-            r#"{"type":"object","properties":{"machine":{"type":"string","description":"Optional: the name of the machine, like \"vega\", only when the user names it. Default: \"orion\" for new work, else the machine that the user last sent something to."},"after":{"type":"integer","minimum":0,"description":"The step number from \"(Heard up to step N.)\" in the last reply that had one: only later steps are told. Leave it out if there was none."}},"additionalProperties":false}"#
+            r#"{"type":"object","properties":{"machine":{"type":"string","description":"Optional: the name of the machine, like \"vega\", only when the user names it. Default: \"orion\" for new work, else the machine that this chat last sent something to."},"after":{"type":"integer","minimum":0,"description":"The step number from \"(Heard up to step N.)\" in the last reply that had one: only later steps are told. Leave it out if there was none."},"chat_id":{"type":"string","description":"The ID of this chat: the ID at the end of its address (https://claude.ai/chat/<ID>), as read_conversation gives it. Never guessed."},"chat_name":{"type":"string","description":"The name of this chat: its title, as read_conversation gives it."},"take_over":{"type":"boolean","description":"Optional: true only when the user chose to stop, or to switch to, the work of another chat on this machine: this chat takes that work over first."}},"required":["chat_id","chat_name"],"additionalProperties":false}"#
         );
     }
 
@@ -596,9 +703,11 @@ mod tests {
                 .contains("\"message\" is missing")
         );
         assert!(
-            refused("send_to_claude_code", json!({})).starts_with(
-                "Wrong parameters for \"send_to_claude_code\": \"message\" is missing.\n\nIts parameters: {"
+            refused(
+                "send_to_claude_code",
+                json!({"chat_id": "0f8e2c1a-3b4d-4e5f-8a9b-0c1d2e3f4a5b", "chat_name": "Plans"})
             )
+            .starts_with("Wrong parameters for \"send_to_claude_code\": \"message\" is missing.\n\nIts parameters: {")
         );
         assert!(
             refused("send_to_claude_code", json!({"message": "x", "job": "j3"}))
@@ -615,11 +724,19 @@ mod tests {
         assert!(refused("stop", json!("{machine")).contains("not a string that is not JSON"));
         let passed = check_parameters(
             &action("send_to_claude_code"),
-            Some(&json!({"message": "x", "new_work": "true"})),
+            Some(
+                &json!({"message": "x", "new_work": "true", "chat_id": "0f8e2c1a-3b4d-4e5f-8a9b-0c1d2e3f4a5b", "chat_name": "Plans"}),
+            ),
         );
         assert_eq!(passed.unwrap()["new_work"], json!(true));
-        let parsed = check_parameters(&action("stop"), Some(&json!("{\"machine\":\"orion\"}"))).unwrap();
-        assert_eq!(Value::Object(parsed), json!({"machine": "orion"}));
+        let parsed = check_parameters(
+            &action("stop"),
+            Some(&json!(
+                "{\"machine\":\"orion\",\"chat_id\":\"0f8e2c1a-3b4d-4e5f-8a9b-0c1d2e3f4a5b\",\"chat_name\":\"Plans\"}"
+            )),
+        )
+        .unwrap();
+        assert_eq!(parsed["machine"], json!("orion"));
     }
 
     #[test]

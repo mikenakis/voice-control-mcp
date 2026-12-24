@@ -7,7 +7,7 @@
 
 use crate::interop::{self, to_js};
 use crate::relay::{
-    CALL_TIMEOUT_MS, LAST_MACHINE_KEY, MACHINES_KEY, Machines, RESTART_POLL_MS, SeenMachine, machine_late,
+    CALL_TIMEOUT_MS, MACHINES_KEY, Machines, RESTART_POLL_MS, SeenMachine, last_machine_key, machine_late,
     machines_from, name_of, offline, status, with_progress_updates,
 };
 use crate::routing::{WaitingReply, agent_of, join_waiting, route_of};
@@ -23,7 +23,7 @@ use std::time::Duration;
 use voice_control_shared::protocol::{
     AgentToServer, PROGRESS_UPDATES_ACTION, RESTART_CLOSE_CODE, RESTART_HOLD_SECONDS, ServerToAgent, ToolResult,
 };
-use voice_control_shared::{Config, capital};
+use voice_control_shared::{Config, capital, js};
 use worker::{
     Delay, DurableObject, Env, Request, Response, Result, State, WebSocket, WebSocketIncomingMessage, WebSocketPair,
     durable_object,
@@ -197,23 +197,26 @@ impl Relay {
             return self.anything_waiting(&args).await;
         }
         let config = self.config()?;
-        let last_machine: Option<String> = self.state.storage().get(LAST_MACHINE_KEY).await?;
+        let chat_id = js::text(args.get("chat_id"));
+        let last_key = last_machine_key(&chat_id);
+        let last_machine: Option<String> = self.state.storage().get(&last_key).await?;
         let machine = route_of(&config, name, &args, last_machine.as_deref());
         // [Claude] Take the progress update of the machine that the call is for, and of no other machine, because a chat
-        // [Claude] must hear only of the machine that it asks about.
+        // [Claude] must hear only of the machine that it asks about; the daemon gives it only to the chat that the work
+        // [Claude] belongs to.
         // [Claude] Take it before the call, so that the outcome of the work that a message replaces is told first; but
         // [Claude] not for get_status, because get_status tells that outcome itself.
         let updates = if name == "get_status" {
             Vec::new()
         } else {
-            self.take_progress_update(&machine).await?
+            self.take_progress_update(&machine, &args).await?
         };
         // [Claude] Leave out the machine, because the daemon has no use for it.
         let mut forwarded = args;
         forwarded.remove("machine");
         let result = self.call_on(&machine, name, forwarded).await?;
         if name == "send_to_claude_code" && !result.is_error {
-            self.state.storage().put(LAST_MACHINE_KEY, &machine).await?;
+            self.state.storage().put(&last_key, &machine).await?;
         }
         Ok(with_progress_updates(&updates, result))
     }
@@ -222,11 +225,16 @@ impl Relay {
     /// [Claude] and leaves it to the daemon to count its progress update as told.
     /// [Claude] An error is taken as no progress update, because a daemon of an earlier version knows no progress
     /// [Claude] updates, and a progress update must never stop the call that it comes with.
-    async fn take_progress_update(&self, machine: &str) -> Result<Vec<(String, String)>> {
+    async fn take_progress_update(&self, machine: &str, args: &Map<String, Value>) -> Result<Vec<(String, String)>> {
         if !self.online().iter().any(|m| m == machine) {
             return Ok(Vec::new());
         }
-        let reply = self.call_on(machine, PROGRESS_UPDATES_ACTION, Map::new()).await;
+        let chat: Map<String, Value> = args
+            .iter()
+            .filter(|(k, _)| *k == "chat_id" || *k == "chat_name")
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        let reply = self.call_on(machine, PROGRESS_UPDATES_ACTION, chat).await;
         Ok(match reply {
             Ok(r) if !r.is_error && !r.text.is_empty() => vec![(name_of(&self.machines().await?, machine), r.text)],
             _ => Vec::new(),

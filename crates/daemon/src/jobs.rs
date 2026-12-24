@@ -17,7 +17,7 @@ use crate::session::{
     HookCommand, HookEvent, START_TIMEOUT_MS, SessionEvent, SessionEvents, SessionFactory, SessionHandle,
     SessionOptions,
 };
-use crate::store::{Job, PermissionAsk, ProgressStep, Status, Store};
+use crate::store::{Chat, Job, PermissionAsk, ProgressStep, Status, Store};
 use regex::Regex;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -206,10 +206,15 @@ pub fn session_name(job: &Job) -> String {
     js::take_chars(&format!("{}: {}", job.id, job.title), 60)
 }
 
-/// [Claude] Returns the title of a push notification about a job: the name of the machine, because job ids don't
-/// [Claude] always tell the machines apart, and the name of the session of the job.
+/// [Claude] Returns the title of a push notification about a job: the name of the machine, because one chat can have
+/// [Claude] work on several machines, and the name of the chat that the job belongs to, or the name of the session of
+/// [Claude] the job when it belongs to no chat.
 fn notice_title(job: &Job) -> String {
-    format!("{} - {}", identity().machine_subject, session_name(job))
+    let name = match &job.chat {
+        Some(chat) => chat.name.clone(),
+        None => session_name(job),
+    };
+    format!("{} - {name}", identity().machine_subject)
 }
 
 /// [Claude] Returns the latest step of a job, of either kind, if the current turn has one.
@@ -816,6 +821,13 @@ impl JobRunner {
     pub fn outcome_heard(&mut self, id: &str, status: Status) {
         if self.job(id).is_some_and(|j| j.status == status && !j.outcome_heard) {
             self.o.store.update(id, |j| j.outcome_heard = true);
+        }
+    }
+
+    /// [Claude] Makes the job `id` belong to `chat`, under the name that the chat has now.
+    pub fn set_chat(&mut self, id: &str, chat: &Chat) {
+        if self.job(id).is_some_and(|j| j.chat.as_ref() != Some(chat)) {
+            self.o.store.update(id, |j| j.chat = Some(chat.clone()));
         }
     }
 

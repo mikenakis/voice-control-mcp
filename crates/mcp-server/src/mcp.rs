@@ -244,6 +244,14 @@ mod tests {
         ToolResult::ok(format!("ran {name} {}", Value::Object(args)))
     }
 
+    const CHAT_ID: &str = "0f8e2c1a-3b4d-4e5f-8a9b-0c1d2e3f4a5b";
+    const CHAT_FIELDS: &str = r#""chat_id":"0f8e2c1a-3b4d-4e5f-8a9b-0c1d2e3f4a5b","chat_name":"Plans""#;
+    const CHAT_JSON: &str = r#"{"chat_id":"0f8e2c1a-3b4d-4e5f-8a9b-0c1d2e3f4a5b","chat_name":"Plans"}"#;
+
+    fn chat() -> Value {
+        json!({"chat_id": CHAT_ID, "chat_name": "Plans"})
+    }
+
     async fn never(_: &'static str, _: Map<String, Value>) -> ToolResult {
         panic!("a call answered by the Worker must not reach a machine")
     }
@@ -282,22 +290,22 @@ mod tests {
                 .clone()
         };
         assert_eq!(
-            call(json!({"action": "anything_waiting"}), "multitool")["content"],
-            json!([{"type": "text", "text": "ran anything_waiting {}"}])
+            call(json!({"action": "anything_waiting", "parameters": chat()}), "multitool")["content"],
+            json!([{"type": "text", "text": format!("ran anything_waiting {CHAT_JSON}")}])
         );
         assert_eq!(
             call(
-                json!({"action": "get_status", "parameters": {"machine": "orion", "after": 0}}),
+                json!({"action": "get_status", "parameters": {"chat_id": CHAT_ID, "chat_name": "Plans", "machine": "orion", "after": 0}}),
                 "multitool"
             )["content"][0]["text"],
-            "ran get_status {\"machine\":\"orion\",\"after\":0}"
+            format!("ran get_status {{{CHAT_FIELDS},\"machine\":\"orion\",\"after\":0}}")
         );
         assert_eq!(
             call(
-                json!({"action": "stop", "parameters": "{\"machine\":\"orion\"}"}),
+                json!({"action": "stop", "parameters": format!("{{{CHAT_FIELDS},\"machine\":\"orion\"}}")}),
                 "multitool"
             )["content"][0]["text"],
-            "ran stop {\"machine\":\"orion\"}"
+            format!("ran stop {{{CHAT_FIELDS},\"machine\":\"orion\"}}")
         );
         for (args, tool) in [
             (json!({}), "wait"),
@@ -360,7 +368,7 @@ mod tests {
         };
         assert!(refused(json!({"action": "send_to_claude_code"})).contains("\"message\" is missing"));
         assert!(
-            refused(json!({"action": "send_to_claude_code", "parameters": {}})).starts_with(
+            refused(json!({"action": "send_to_claude_code", "parameters": chat()})).starts_with(
                 "Wrong parameters for \"send_to_claude_code\": \"message\" is missing.\n\nIts parameters: {"
             )
         );
@@ -371,9 +379,50 @@ mod tests {
         let passed = block_on(dispatch(
             &c,
             "multitool",
-            &json!({"action": "send_to_claude_code", "parameters": {"message": "x", "new_work": "true"}}),
+            &json!({"action": "send_to_claude_code", "parameters": {"chat_id": CHAT_ID, "chat_name": "Plans", "message": "x", "new_work": "true"}}),
             &async |_: &'static str, a: Map<String, Value>| ToolResult::ok(a["new_work"].to_string()),
         ));
         assert_eq!(passed.text, "true");
+    }
+
+    #[test]
+    fn every_action_but_list_actions_needs_the_id_and_the_name_of_the_chat() {
+        let c = sample();
+        let refused = |args: Value| {
+            let r = block_on(dispatch(&c, "multitool", &args, &never));
+            assert!(r.is_error, "{}", r.text);
+            r.text
+        };
+        for action in [
+            "send_to_claude_code",
+            "get_status",
+            "anything_waiting",
+            "answer",
+            "stop",
+        ] {
+            let text = refused(
+                json!({"action": action, "parameters": {"message": "x", "ref": "orion.abcd", "answer": "yes"}}),
+            );
+            assert!(text.contains("\"chat_id\" is missing"), "{action}: {text}");
+            assert!(text.contains("\"chat_name\" is missing"), "{action}: {text}");
+            assert!(
+                text.contains("read_conversation with conversation_id \"current\""),
+                "{action}: {text}"
+            );
+        }
+        let guessed =
+            refused(json!({"action": "get_status", "parameters": {"chat_id": "my chat", "chat_name": "Plans"}}));
+        assert!(guessed.contains("\"chat_id\" must be the ID of this chat"));
+        assert!(guessed.contains("read_conversation"));
+        let unnamed = refused(json!({"action": "get_status", "parameters": {"chat_id": CHAT_ID, "chat_name": " "}}));
+        assert!(unnamed.contains("\"chat_name\" must not be empty"));
+        // [Claude] Take the whole address too, and keep the id in lowercase.
+        let passed = block_on(dispatch(
+            &c,
+            "multitool",
+            &json!({"action": "get_status", "parameters": {"chat_id": "https://claude.ai/chat/0F8E2C1A-3B4D-4E5F-8A9B-0C1D2E3F4A5B?x=1", "chat_name": " Plans "}}),
+            &ran,
+        ));
+        assert_eq!(passed.text, format!("ran get_status {CHAT_JSON}"));
     }
 }

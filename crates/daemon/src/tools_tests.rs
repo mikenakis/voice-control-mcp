@@ -499,3 +499,149 @@ fn progress_updates_leaves_out_a_stopped_machine_and_a_machine_with_no_work() {
     assert_eq!(t.current().status, Status::Stopped);
     assert_eq!(t.text("take_progress_updates", json!({})), "");
 }
+
+/// [Claude] Returns `args` with the chat named `name` (its id is derived from the name).
+fn in_chat(name: &str, mut args: Value) -> Value {
+    let id = match name {
+        "Plans" => "0f8e2c1a-3b4d-4e5f-8a9b-0c1d2e3f4a5b",
+        "Garden" => "1a2b3c4d-5e6f-4a1b-8c2d-3e4f5a6b7c8d",
+        _ => panic!("no id for the chat {name}"),
+    };
+    args["chat_id"] = json!(id);
+    args["chat_name"] = json!(name);
+    args
+}
+
+#[test]
+fn work_belongs_to_the_chat_that_started_it_and_another_chat_hears_nothing_of_it() {
+    let t = setup();
+    t.call(
+        "send_to_claude_code",
+        in_chat("Plans", json!({ "message": "tidy my downloads" })),
+    );
+    assert_eq!(t.current().chat.unwrap().name, "Plans");
+    let busy = "Orion is busy with another chat, \"Plans\". Ask the user whether to stop that work, or to switch to it \
+                so that this chat takes it over. To stop it, call stop with take_over true; to switch, call get_status \
+                with take_over true.";
+    assert_eq!(t.text("get_status", in_chat("Garden", json!({}))), busy);
+    assert_eq!(
+        t.text("send_to_claude_code", in_chat("Garden", json!({ "message": "more" }))),
+        busy
+    );
+    assert_eq!(
+        t.text(
+            "send_to_claude_code",
+            in_chat("Garden", json!({ "message": "x", "new_work": true }))
+        ),
+        busy
+    );
+    assert_eq!(t.text("stop", in_chat("Garden", json!({}))), busy);
+    assert_eq!(t.s(0).typed(), Vec::<String>::new());
+    assert_eq!(t.s(0).interrupted(), 0);
+    assert_eq!(
+        t.text("anything_waiting", in_chat("Garden", json!({}))),
+        "Orion is busy with another chat, \"Plans\"."
+    );
+    t.stop(0, "Tidied.");
+    // [Claude] The outcome is the business of its own chat: another chat neither hears it nor uses it up.
+    assert_eq!(t.text("take_progress_updates", in_chat("Garden", json!({}))), "");
+    assert_eq!(t.text("get_status", in_chat("Garden", json!({}))), busy);
+    assert_eq!(
+        t.text("take_progress_updates", in_chat("Plans", json!({}))),
+        "Orion finished. Tidied."
+    );
+    // [Claude] Once its chat has heard the outcome, the machine is free, but the work stays with its chat.
+    let free = "Orion is free for new work. Its latest work belongs to another chat, \"Plans\". To carry on with that \
+                work here, the user can switch to it: call get_status with take_over true. Otherwise, send new work \
+                with new_work true.";
+    assert_eq!(t.text("get_status", in_chat("Garden", json!({}))), free);
+    assert_eq!(
+        t.text("send_to_claude_code", in_chat("Garden", json!({ "message": "more" }))),
+        free
+    );
+    assert_eq!(
+        t.text("anything_waiting", in_chat("Garden", json!({}))),
+        "Nothing needs you. Orion is free for new work."
+    );
+    assert!(
+        t.text(
+            "send_to_claude_code",
+            in_chat("Garden", json!({ "message": "weed it", "new_work": true }))
+        )
+        .starts_with("Sent to Orion as new work")
+    );
+    assert_eq!(t.current().chat.unwrap().name, "Garden");
+}
+
+#[test]
+fn a_question_holds_the_machine_until_its_own_chat_has_heard_it() {
+    let t = setup();
+    t.call(
+        "send_to_claude_code",
+        in_chat("Plans", json!({ "message": "tidy my desktop" })),
+    );
+    t.stop(0, "QUESTION: The screenshots or all of it?");
+    assert!(
+        t.text("get_status", in_chat("Garden", json!({})))
+            .starts_with("Orion is busy with another chat")
+    );
+    let asked = t.text("get_status", in_chat("Plans", json!({})));
+    assert!(asked.starts_with("Orion asked: The screenshots or all of it?"));
+    assert!(
+        t.text(
+            "answer",
+            in_chat("Garden", json!({ "ref": ref_in(&asked), "answer": "all" }))
+        )
+        .starts_with("Orion is free for new work. Its latest work belongs to another chat, \"Plans\".")
+    );
+    assert_eq!(t.current().status, Status::Question);
+}
+
+#[test]
+fn switching_takes_the_work_over_and_stopping_with_take_over_stops_it() {
+    let t = setup();
+    t.call(
+        "send_to_claude_code",
+        in_chat("Plans", json!({ "message": "tidy my downloads" })),
+    );
+    let switched = t.text("get_status", in_chat("Garden", json!({ "take_over": true })));
+    assert!(
+        switched.starts_with("Orion is working on: tidy my downloads."),
+        "{switched}"
+    );
+    assert_eq!(t.current().chat.unwrap().name, "Garden");
+    assert!(
+        t.text("get_status", in_chat("Plans", json!({})))
+            .starts_with("Orion is busy with another chat, \"Garden\"")
+    );
+    let stopped = t.text("stop", in_chat("Plans", json!({ "take_over": true })));
+    assert!(stopped.starts_with("Stopped Orion."), "{stopped}");
+    assert_eq!(t.current().chat.unwrap().name, "Plans");
+    assert_eq!(t.current().status, Status::Stopped);
+    // [Claude] The chat that stopped the work has heard it, so the machine is free for any chat at once.
+    assert!(
+        t.text("get_status", in_chat("Garden", json!({})))
+            .starts_with("Orion is free for new work.")
+    );
+}
+
+#[test]
+fn the_owning_chat_renames_its_work_and_work_of_no_chat_goes_to_the_first_chat_that_uses_it() {
+    let t = setup();
+    t.call("send_to_claude_code", json!({ "message": "tidy my downloads" }));
+    assert_eq!(t.current().chat, None);
+    t.stop(0, "Tidied.");
+    // [Claude] Work of no chat is told to no chat through progress updates, and anything_waiting doesn't take it over.
+    assert_eq!(t.text("take_progress_updates", in_chat("Plans", json!({}))), "");
+    t.call("anything_waiting", in_chat("Plans", json!({})));
+    assert_eq!(t.current().chat, None);
+    assert_eq!(
+        t.text("get_status", in_chat("Plans", json!({}))),
+        "Orion finished. Tidied."
+    );
+    assert_eq!(t.current().chat.unwrap().name, "Plans");
+    let mut renamed = in_chat("Plans", json!({}));
+    renamed["chat_name"] = json!("Plans for the weekend");
+    t.call("get_status", renamed);
+    assert_eq!(t.current().chat.unwrap().name, "Plans for the weekend");
+}

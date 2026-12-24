@@ -64,6 +64,14 @@ pub struct ProgressStep {
     pub auto: bool,
 }
 
+/// [Claude] Represents a chat in the Claude app: its permanent id (a UUID, from the address of the chat) and its name,
+/// [Claude] which can change.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Chat {
+    pub id: String,
+    pub name: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Job {
@@ -127,6 +135,10 @@ pub struct Job {
     /// [Claude] Every change of status clears it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub outcome_heard: bool,
+    /// [Claude] The chat that the job belongs to: only that chat hears its steps and outcomes.
+    /// [Claude] Nothing for a job started in a terminal, or before jobs belonged to chats.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat: Option<Chat>,
     pub created_at: u64,
     pub updated_at: u64,
 }
@@ -166,6 +178,7 @@ impl Job {
             replies: None,
             queued: None,
             outcome_heard: false,
+            chat: None,
             created_at: now,
             updated_at: now,
         }

@@ -45,8 +45,11 @@ pub fn machine_late(spoken: &str) -> ToolResult {
 /// [Claude] only list of them.
 pub const MACHINES_KEY: &str = "machines";
 
-/// [Claude] Is the storage key of the machine that got the latest message.
-pub const LAST_MACHINE_KEY: &str = "lastMachine";
+/// [Claude] Returns the storage key of the machine that got the latest message from the chat `chat_id`.
+/// [Claude] Each chat has its own, because the work of a machine belongs to the chat that started it.
+pub fn last_machine_key(chat_id: &str) -> String {
+    format!("lastMachine:{chat_id}")
+}
 
 /// [Claude] Represents a machine that has connected, with the time it was last seen connected, and the time its daemon
 /// [Claude] exited for a restart, if it has not connected again since.

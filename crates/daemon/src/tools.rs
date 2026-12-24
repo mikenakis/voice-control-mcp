@@ -9,7 +9,7 @@ use crate::folders::resolve_folder;
 use crate::identity::identity;
 use crate::jobs::{JobRunner, latest_step, question_in};
 use crate::now_ms;
-use crate::store::{Job, ProgressStep, Status};
+use crate::store::{Chat, Job, ProgressStep, Status};
 use regex::Regex;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
@@ -210,9 +210,93 @@ fn current(runner: &Mutex<JobRunner>) -> Result<Job> {
         .ok_or_else(|| VoiceControlError::new(nothing_sent()))
 }
 
+/// [Claude] Returns the chat that a call comes from, or nothing for a call from a terminal, which names no chat.
+/// [Claude] The MCP server refuses every call of an action without a valid chat id and name, so only a terminal
+/// [Claude] leaves them out.
+pub fn chat_of(args: &Map<String, Value>) -> Option<Chat> {
+    let id = js::text(args.get("chat_id")).trim().to_lowercase();
+    if id.is_empty() {
+        return None;
+    }
+    let name = js::text(args.get("chat_name")).trim().to_string();
+    Some(Chat { id, name })
+}
+
+/// [Claude] Returns whether a job still holds the machine for its chat: while it works, waits for a yes or no, or is
+/// [Claude] held for a restart, and while its chat has not heard the outcome that it has now.
+/// [Claude] Once its chat has heard the outcome, the machine is free for any chat (Michael chose this on 2026-12-24).
+pub fn holds_machine(job: &Job) -> bool {
+    matches!(job.status, Status::Working | Status::Permission | Status::Held)
+        || (is_outcome(job.status) && !job.outcome_heard)
+}
+
+/// [Claude] Are the actions with which a chat uses the current work of a machine, and which take it over: from no chat,
+/// [Claude] or, with take_over, from another chat.
+const USES: [&str; 4] = ["send_to_claude_code", "get_status", "answer", "stop"];
+
+/// [Claude] Keeps the current work of the machine to the chat that it belongs to: returns the reply for `chat`, when
+/// [Claude] the call must not reach that work, or nothing, when the action may run.
+/// [Claude] A chat that uses work of no chat (work from a terminal, or from before work belonged to chats) takes it
+/// [Claude] over, and so does a chat that asks for it with take_over; the owning chat updates the name of the chat.
+fn keep_to_its_chat(
+    runner: &Mutex<JobRunner>,
+    name: &str,
+    args: &Map<String, Value>,
+    chat: &Chat,
+) -> Option<ToolResult> {
+    let subject = &identity().machine_subject;
+    let mut r = runner.lock().unwrap();
+    let job = r.current()?;
+    let uses = USES.contains(&name);
+    let owner = match &job.chat {
+        Some(owner) if owner.id == chat.id => {
+            r.set_chat(&job.id, chat);
+            return None;
+        }
+        None if uses => {
+            r.set_chat(&job.id, chat);
+            return None;
+        }
+        // [Claude] Give the outcomes of work of no chat to no chat, because no chat started it.
+        None if name == PROGRESS_UPDATES_ACTION => return Some(ToolResult::ok("")),
+        None => return None,
+        Some(owner) => owner.clone(),
+    };
+    if uses && args.get("take_over") == Some(&Value::Bool(true)) {
+        r.set_chat(&job.id, chat);
+        return None;
+    }
+    let other = owner.name;
+    let busy = holds_machine(&job);
+    let text = match name {
+        PROGRESS_UPDATES_ACTION => String::new(),
+        "anything_waiting" if busy => format!("{subject} is busy with another chat, \"{other}\"."),
+        "anything_waiting" => format!("Nothing needs you. {subject} is free for new work."),
+        _ if busy => format!(
+            "{subject} is busy with another chat, \"{other}\". Ask the user whether to stop that work, or to switch to \
+             it so that this chat takes it over. To stop it, call stop with take_over true; to switch, call get_status \
+             with take_over true."
+        ),
+        "send_to_claude_code" if args.get("new_work") == Some(&Value::Bool(true)) => return None,
+        "stop" => format!("{subject} isn't working on anything for this chat, so there is nothing to stop."),
+        _ => format!(
+            "{subject} is free for new work. Its latest work belongs to another chat, \"{other}\". To carry on with \
+             that work here, the user can switch to it: call get_status with take_over true. Otherwise, send new work \
+             with new_work true."
+        ),
+    };
+    Some(ToolResult::ok(text))
+}
+
 fn run(runner: &Mutex<JobRunner>, name: &str, args: &Map<String, Value>) -> Result<ToolResult> {
     let me = identity();
     let (machine_name, subject) = (&me.machine_name, &me.machine_subject);
+    let chat = chat_of(args);
+    if let Some(chat) = &chat
+        && let Some(reply) = keep_to_its_chat(runner, name, args, chat)
+    {
+        return Ok(reply);
+    }
     match name {
         "send_to_claude_code" => {
             let message = js::text(args.get("message"));
@@ -260,7 +344,14 @@ fn run(runner: &Mutex<JobRunner>, name: &str, args: &Map<String, Value>) -> Resu
                 told(runner, &job);
                 return Ok(ToolResult::ok(text));
             }
-            let started = runner.lock().unwrap().start(&message, folder.as_deref(), false)?;
+            let started = {
+                let mut r = runner.lock().unwrap();
+                let started = r.start(&message, folder.as_deref(), false)?;
+                if let Some(chat) = &chat {
+                    r.set_chat(&started.id, chat);
+                }
+                started
+            };
             let job = runner.lock().unwrap().get(&started.id)?;
             let (home, jobs_dir) = {
                 let runner = runner.lock().unwrap();
@@ -400,7 +491,11 @@ fn run(runner: &Mutex<JobRunner>, name: &str, args: &Map<String, Value>) -> Resu
                     "{subject} isn't working on anything, so there is nothing to stop."
                 )));
             };
-            r.stop(Some(&job.id))?;
+            let stopped = r.stop(Some(&job.id))?;
+            // [Claude] Count the stop as heard by the chat that asked for it, so that the machine is free at once.
+            if is_outcome(stopped.status) {
+                r.outcome_heard(&stopped.id, stopped.status);
+            }
             Ok(ToolResult::ok(format!(
                 "Stopped {machine_name}. It can take new work now, or carry on with this work when you send it more."
             )))
