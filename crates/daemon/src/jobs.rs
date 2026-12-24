@@ -201,6 +201,17 @@ fn plain_step_from<'a>(tool: &str, field: &dyn Fn(&str) -> Option<&'a Value>) ->
     }
 }
 
+/// [Claude] Returns the name of the Claude Code session of a job, as the Claude Code session list shows it.
+pub fn session_name(job: &Job) -> String {
+    js::take_chars(&format!("{}: {}", job.id, job.title), 60)
+}
+
+/// [Claude] Returns the title of a push notification about a job: the name of the machine, because job ids don't
+/// [Claude] always tell the machines apart, and the name of the session of the job.
+fn notice_title(job: &Job) -> String {
+    format!("{} - {}", identity().machine_subject, session_name(job))
+}
+
 /// [Claude] Returns the latest step of a job, of either kind, if the current turn has one.
 pub fn latest_step(job: &Job) -> Option<ProgressStep> {
     let note = job.notes.as_ref().and_then(|n| n.last());
@@ -574,30 +585,33 @@ impl JobRunner {
         if job.status == before {
             return;
         }
-        let subject = &identity().machine_subject;
+        let title = notice_title(&job);
         let reply = job.last_reply.as_deref().unwrap_or("").trim().to_string();
         let notice = match job.status {
             Status::Done => Notice::new(
-                format!("{subject} finished"),
-                if reply.is_empty() { job.title.clone() } else { reply },
+                title,
+                if reply.is_empty() {
+                    "Finished.".to_string()
+                } else {
+                    format!("Finished. {reply}")
+                },
                 3,
             ),
             Status::Question => Notice::new(
-                format!("{subject} asks you something"),
-                question_in(&reply).unwrap_or(reply),
+                title,
+                format!("Asks you something: {}", question_in(&reply).unwrap_or(reply)),
                 4,
             ),
             Status::Permission => {
                 let what = job.permission.as_ref().map_or("do something", |p| p.summary.as_str());
-                Notice::new(
-                    format!("{subject} needs a yes or no"),
-                    format!("It wants to {what}."),
-                    4,
-                )
+                Notice::new(title, format!("Needs a yes or no: it wants to {what}."), 4)
             }
             Status::Failed => Notice::new(
-                format!("{subject} failed"),
-                job.error.clone().unwrap_or(job.title.clone()),
+                title,
+                match &job.error {
+                    Some(error) => format!("Failed: {error}"),
+                    None => "Failed.".to_string(),
+                },
                 4,
             ),
             _ => return,
@@ -621,12 +635,8 @@ impl JobRunner {
             self.stuck_alerted.insert(job.id.clone(), since);
             let note = latest_step(job).map_or(String::new(), |s| format!(" Latest step: {}", s.note));
             notify(Notice::new(
-                format!("{} looks stuck", identity().machine_subject),
-                format!(
-                    "No activity for {} minutes on: {}.{note}",
-                    (now - since) / 60_000,
-                    job.title
-                ),
+                notice_title(job),
+                format!("Looks stuck: no activity for {} minutes.{note}", (now - since) / 60_000),
                 4,
             ));
         }
@@ -747,6 +757,9 @@ impl JobRunner {
             job.status = Status::Working;
             job.created_at = now;
             job.updated_at = now;
+            // [Claude] Rename the warm session, because it started before the message was known, under a name that
+            // [Claude] says only that it is ready for the next job.
+            warm.handle.type_command(&format!("/rename {}", session_name(&job)));
             self.o.store.add(job);
             self.forget_all_but(&id);
             if let Some(live) = &self.live
@@ -1267,8 +1280,7 @@ impl JobRunner {
         {
             live.handle.close();
         }
-        let name = format!("{}: {}", job.id, job.title);
-        let (serial, handle) = self.launch(&job, prompt, resume, &name, &system_prompt);
+        let (serial, handle) = self.launch(&job, prompt, resume, &session_name(&job), &system_prompt);
         self.live = Some(Live {
             job_id: id.to_string(),
             serial,
@@ -1293,7 +1305,7 @@ impl JobRunner {
         let config = &identity().config;
         let options = SessionOptions {
             job_id: job.id.clone(),
-            name: js::take_chars(name, 60),
+            name: name.to_string(),
             remote_control: config.remote_control,
             cwd: PathBuf::from(&job.cwd),
             session_id: job.session_id.clone(),
@@ -1597,11 +1609,11 @@ impl JobRunner {
         }
         self.add_notice(error.clone());
         if let Some(notify) = &self.o.notify {
-            notify(Notice::new(
-                format!("{}: Claude Code sent something unknown", identity().machine_subject),
-                error,
-                4,
-            ));
+            let title = match self.job(id) {
+                Some(job) => notice_title(&job),
+                None => identity().machine_subject.clone(),
+            };
+            notify(Notice::new(title, error, 4));
         }
     }
 

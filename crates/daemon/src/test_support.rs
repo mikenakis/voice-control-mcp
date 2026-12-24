@@ -93,6 +93,9 @@ impl SessionHandle for FakeHandle {
     fn type_text(&self, text: &str) {
         self.0.lock().unwrap().typed.push(text.to_string());
     }
+    fn type_command(&self, text: &str) {
+        self.0.lock().unwrap().typed.push(text.to_string());
+    }
     fn interrupt(&self, drop_queued: bool) {
         let mut s = self.0.lock().unwrap();
         s.interrupted += 1;

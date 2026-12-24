@@ -154,6 +154,8 @@ pub trait SessionHandle: Send {
     /// [Claude] Returns the end of the text in the terminal, for error messages.
     fn screen_tail(&self) -> String;
     fn type_text(&self, text: &str);
+    /// [Claude] Types a slash command, which no hook confirms (typist.rs).
+    fn type_command(&self, text: &str);
     /// [Claude] Interrupts the turn; with `drop_queued`, the messages queued in Claude Code are dropped instead of run.
     fn interrupt(&self, drop_queued: bool);
     fn close(&self);
@@ -671,6 +673,13 @@ impl SessionHandle for PtySession {
         self.shared.lock().unwrap().typist.type_text(text, crate::now_ms());
     }
 
+    fn type_command(&self, text: &str) {
+        if !self.alive() {
+            return;
+        }
+        self.shared.lock().unwrap().typist.type_command(text, crate::now_ms());
+    }
+
     /// Esc, like in the terminal: interrupts the turn; the session stays open.
     /// [Claude] With `drop_queued`, Up and then Ctrl+C instead, because Esc makes Claude Code run its queued messages
     /// [Claude] as the next turn right away, while Up moves them into the input box and Ctrl+C then interrupts the turn
@@ -748,6 +757,7 @@ impl SessionHandle for DeadSession {
         String::new()
     }
     fn type_text(&self, _: &str) {}
+    fn type_command(&self, _: &str) {}
     fn interrupt(&self, _: bool) {}
     fn close(&self) {}
 }

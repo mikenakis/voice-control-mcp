@@ -682,12 +682,19 @@ fn notifications_finished_a_question_a_yes_or_no_and_a_failure_and_a_stop_sends_
     t.start("tidy up");
     assert!(t.sent().is_empty());
     t.stop(0, "Tidied.");
-    assert_eq!(t.last_sent(), Some(Notice::new("Orion finished", "Tidied.", 3)));
+    assert_eq!(
+        t.last_sent(),
+        Some(Notice::new("Orion - j1: tidy up", "Finished. Tidied.", 3))
+    );
     t.send("j1", "more");
     t.stop(0, "Hmm.\nQUESTION: Which folder?");
     assert_eq!(
         t.last_sent(),
-        Some(Notice::new("Orion asks you something", "Which folder?", 4))
+        Some(Notice::new(
+            "Orion - j1: tidy up",
+            "Asks you something: Which folder?",
+            4
+        ))
     );
     t.send("j1", "Downloads");
     let _wait = t
@@ -700,8 +707,8 @@ fn notifications_finished_a_question_a_yes_or_no_and_a_failure_and_a_stop_sends_
     assert_eq!(
         t.last_sent(),
         Some(Notice::new(
-            "Orion needs a yes or no",
-            "It wants to run the command: rm x.",
+            "Orion - j1: tidy up",
+            "Needs a yes or no: it wants to run the command: rm x.",
             4
         ))
     );
@@ -709,7 +716,7 @@ fn notifications_finished_a_question_a_yes_or_no_and_a_failure_and_a_stop_sends_
     assert!(t.sent().is_empty());
     t.send("j1", "again");
     t.report(0, SessionEvent::Undelivered("Lost.".into()));
-    assert_eq!(t.last_sent().unwrap().title, "Orion failed");
+    assert_eq!(t.last_sent().unwrap().title, "Orion - j1: tidy up");
     t.runner.shutdown();
 }
 
@@ -725,8 +732,8 @@ fn a_quiet_working_job_is_reported_once_per_quiet_spell_and_never_stopped() {
     assert_eq!(
         t.last_sent(),
         Some(Notice::new(
-            "Orion looks stuck",
-            "No activity for 10 minutes on: long build. Latest step: Started the build",
+            "Orion - j1: long build",
+            "Looks stuck: no activity for 10 minutes. Latest step: Started the build",
             4
         ))
     );
@@ -739,7 +746,7 @@ fn a_quiet_working_job_is_reported_once_per_quiet_spell_and_never_stopped() {
     std::thread::sleep(std::time::Duration::from_millis(2));
     t.runner.progress("j1", "Linked").unwrap();
     t.runner.check_stuck(t.job("j1").activity_at.unwrap() + STUCK_AFTER_MS);
-    assert_eq!(t.last_sent().unwrap().title, "Orion looks stuck");
+    assert_eq!(t.last_sent().unwrap().title, "Orion - j1: long build");
     t.runner.shutdown();
 }
 
@@ -872,7 +879,13 @@ fn a_warm_session_is_prepared_when_idle_in_the_folder_of_the_latest_job_and_adop
     let job = t.start("which folders are in my home folder?");
     // [Claude] No new process.
     assert_eq!(t.count(), 1);
-    assert_eq!(t.s(0).typed(), ["which folders are in my home folder?"]);
+    assert_eq!(
+        t.s(0).typed(),
+        [
+            "/rename j1: which folders are in my home folder?",
+            "which folders are in my home folder?"
+        ]
+    );
     assert_eq!(job.id, "j1");
     assert_eq!(job.session_id, s.opts.session_id);
     assert_eq!(job.title, "which folders are in my home folder?");
@@ -915,7 +928,7 @@ fn a_warm_session_is_prepared_when_idle_in_the_folder_of_the_latest_job_and_adop
     t.pump();
     assert_eq!(job.id, "j3");
     assert_eq!(t.count(), 4);
-    assert_eq!(t.s(3).typed(), ["and test it"]);
+    assert_eq!(t.s(3).typed(), ["/rename j3: and test it", "and test it"]);
     assert_eq!(t.job("j3").folder, real_repo.to_string_lossy());
     t.stop(3, "Tested.");
 
@@ -988,7 +1001,7 @@ fn a_turn_that_fails_with_an_api_error_fails_the_job_tells_alex_and_closes_the_s
             .is_match(&job.error.unwrap())
     );
     assert!(t.s(0).closed());
-    assert_eq!(t.last_sent().unwrap().title, "Orion failed");
+    assert_eq!(t.last_sent().unwrap().title, "Orion - j1: add a rule");
     // [Claude] The next message starts a new process.
     t.send("j1", "again");
     assert_eq!(t.count(), 2);
@@ -1082,10 +1095,10 @@ fn a_job_with_background_tasks_finishes_once_after_the_last_task_ends_with_all_i
     let finished: Vec<String> = t
         .sent()
         .into_iter()
-        .map(|n| n.title)
-        .filter(|t| t.ends_with(" finished"))
+        .map(|n| n.message)
+        .filter(|m| m.starts_with("Finished"))
         .collect();
-    assert_eq!(finished, ["Orion finished"]);
+    assert_eq!(finished.len(), 1);
     t.runner.shutdown();
 }
 
@@ -1185,8 +1198,8 @@ fn a_turn_cut_off_by_a_restart_fails_the_job_and_tells_alex() {
     assert_eq!(
         again.last_sent(),
         Some(Notice::new(
-            "Orion failed",
-            "Voice Control MCP restarted during this turn. Send the message again to carry on.",
+            "Orion - j1: long work",
+            "Failed: Voice Control MCP restarted during this turn. Send the message again to carry on.",
             4
         ))
     );
@@ -1211,7 +1224,7 @@ fn a_signal_not_understood_fails_a_busy_job_with_the_reason_and_is_reported_for_
             .unwrap()
             .contains("doesn't understand: a notification of type elicitation_dialog: Server wants input")
     );
-    assert_eq!(t.last_sent().unwrap().title, "Orion failed");
+    assert_eq!(t.last_sent().unwrap().title, "Orion - j1: x");
     assert!(t.s(0).closed());
 
     t.send("j1", "again");
@@ -1228,10 +1241,7 @@ fn a_signal_not_understood_fails_a_busy_job_with_the_reason_and_is_reported_for_
     t.runner.take_notices();
     t.event(3, json!({ "hook_event_name": "BrandNewHook" }));
     assert_eq!(t.job("j1").status, Status::Done);
-    assert_eq!(
-        t.last_sent().unwrap().title,
-        "Orion: Claude Code sent something unknown"
-    );
+    assert_eq!(t.last_sent().unwrap().title, "Orion - j1: x");
     assert!(
         t.runner
             .take_notices()

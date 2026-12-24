@@ -19,6 +19,9 @@
 //! [Claude]   fires for it at once, so the typist confirms it like any other message.
 //! [Claude]   Claude Code then hands it to the running turn after its next tool call, or runs it as a turn of its own
 //! [Claude]   after the running turn ends; for that turn, no UserPromptSubmit fires (see unanswered_queued in jobs.rs).
+//! [Claude] Findings with Claude Code 2.1.352 on Windows, without Remote Control:
+//! [Claude] - A built-in slash command such as `/rename` fires no UserPromptSubmit and starts no turn, so nothing
+//! [Claude]   confirms it; the typist presses Enter once for it and goes on with the next message.
 
 use std::collections::VecDeque;
 
@@ -33,6 +36,8 @@ struct Outgoing {
     text: String,
     deadline: u64,
     typed: bool,
+    /// [Claude] Whether the text is a slash command, which no hook confirms.
+    command: bool,
 }
 
 /// [Claude] Represents what the typist asks of its owner after a call: the keys to press, in order, and the reason a
@@ -64,11 +69,21 @@ impl Typist {
 
     /// [Claude] Queues a message; newlines become spaces, because the TUI takes a typed newline as Enter.
     pub fn type_text(&mut self, text: &str, now: u64) {
+        self.push(text, now, false);
+    }
+
+    /// [Claude] Queues a slash command, which is typed like a message but taken as done once Enter is pressed.
+    pub fn type_command(&mut self, text: &str, now: u64) {
+        self.push(text, now, true);
+    }
+
+    fn push(&mut self, text: &str, now: u64, command: bool) {
         let text = text.replace("\r\n", " ").replace('\n', " ");
         self.outbox.push_back(Outgoing {
             text,
             deadline: now + DELIVERY_TIMEOUT_MS,
             typed: false,
+            command,
         });
     }
 
@@ -87,7 +102,7 @@ impl Typist {
         let mut actions = Actions::default();
         match self.outbox.front() {
             // [Claude] Ignore a prompt typed on the phone, or the one given on the command line.
-            Some(next) if next.typed => {}
+            Some(next) if next.typed && !next.command => {}
             _ => return actions,
         }
         let next = self.outbox.pop_front().expect("checked above");
@@ -137,6 +152,9 @@ impl Typist {
             next.typed = true;
         } else {
             actions.keys.push("\r".into());
+            if next.command {
+                self.outbox.pop_front();
+            }
         }
         actions
     }
@@ -225,6 +243,24 @@ mod tests {
         assert!(!s.t.busy());
         s.tick();
         assert_eq!(s.keys.len(), 4);
+        assert!(s.failures.is_empty());
+    }
+
+    #[test]
+    fn a_command_gets_one_enter_and_the_next_message_follows_without_waiting_for_a_hook() {
+        let mut s = Setup::new();
+        s.t.session_started();
+        s.t.type_command("/rename j1: x", s.clock);
+        s.type_text("hello");
+        // [Claude] A prompt from the phone while the command waits for its Enter is not taken as anything.
+        s.tick();
+        s.submitted("from the phone");
+        for _ in 0..4 {
+            s.tick();
+        }
+        assert_eq!(s.keys, ["/rename j1: x", "\r", "hello", "\r", "\r"]);
+        s.submitted("hello");
+        assert!(!s.t.busy());
         assert!(s.failures.is_empty());
     }
 
