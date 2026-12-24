@@ -135,9 +135,10 @@ its menu has "Open log", "Restart", "About" and "Quit". It pulls and builds befo
   free to answer the user; a tool that waited for a machine kept voice Claude busy for minutes, and the user's
   questions waited behind it. An MCP server cannot reach a chat after its call has returned, so the user learns that
   a machine has finished or needs them from the push notification, and asks. Before every call, the MCP server asks
-  every connected machine for its progress update (an outcome not told yet: finished, failed, a question, a yes or
-  no), and puts it at the start of the answer, each as "Progress update from <machine>: ...", then "Now, your
-  question:" and the answer itself; each progress update is told once.
+  the machine that the call is for, and no other machine, for its progress update (an outcome not told yet:
+  finished, failed, a question, a yes or no), and puts it at the start of the answer as "Progress update from
+  <machine>: ...", then "Now, your question:" and the answer itself; each progress update is told once. A chat hears
+  only of the machine that it asks about.
 - **Voice Claude never hears of jobs**, only of machines. Each machine runs one job at a time and keeps only the latest.
 - **No worktrees.** A job works in the real folder, on the current branch; git is the undo.
 - **One agent token** for all machines: a machine could claim the name of another, which is accepted because all the

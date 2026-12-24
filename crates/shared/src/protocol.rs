@@ -107,10 +107,10 @@ Each machine works on one thing at a time, keeps only its current work, and take
   or once its current work is done; the reply says \"Queued\". Tell the user that it is queued, not that it is
   done. New work is refused while a machine is busy, and so is anything while it waits for a yes or no: say
   so; the user can wait, or have it stopped.
-- Progress updates: the reply of any action may start with progress updates from the machines, like \"Progress
-  update from {example_cap}: ...\", then \"Now, your question:\" and the reply to the call itself. Read the
-  progress updates out first, each with its \"Progress update from\" prefix, then say \"Now, your question:\" and
-  go on with the reply. Each progress update comes only once.
+- Progress updates: the reply of an action may start with a progress update from the machine that the call is
+  for, like \"Progress update from {example_cap}: ...\", then \"Now, your question:\" and the reply to the call
+  itself. Read the progress update out first, with its \"Progress update from\" prefix, then say \"Now, your
+  question:\" and go on with the reply. Each progress update comes only once.
 - When the user asks how it is going: get_status; it answers at once. A
   reply about a machine that is working carries the steps not heard yet (\"Latest step: ...\" or \"New steps:
   ...\") and ends with a marker like \"(Heard up to step 7.)\": pass that number as after the next time the user

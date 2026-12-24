@@ -199,11 +199,15 @@ impl Relay {
         let config = self.config()?;
         let last_machine: Option<String> = self.state.storage().get(LAST_MACHINE_KEY).await?;
         let machine = route_of(&config, name, &args, last_machine.as_deref());
-        // [Claude] Take the progress updates before the call, so that the outcome of the work that a message replaces
-        // [Claude] is told first; but not that of the machine whose status get_status tells, because it would tell it
-        // [Claude] twice.
-        let skipped = (name == "get_status").then_some(machine.as_str());
-        let updates = self.take_progress_updates(skipped).await?;
+        // [Claude] Take the progress update of the machine that the call is for, and of no other machine, because a chat
+        // [Claude] must hear only of the machine that it asks about.
+        // [Claude] Take it before the call, so that the outcome of the work that a message replaces is told first; but
+        // [Claude] not for get_status, because get_status tells that outcome itself.
+        let updates = if name == "get_status" {
+            Vec::new()
+        } else {
+            self.take_progress_update(&machine).await?
+        };
         // [Claude] Leave out the machine, because the daemon has no use for it.
         let mut forwarded = args;
         forwarded.remove("machine");
@@ -214,31 +218,19 @@ impl Relay {
         Ok(with_progress_updates(&updates, result))
     }
 
-    /// [Claude] Returns the progress updates of every connected machine except `skipped`, each with the name of its
-    /// [Claude] machine, and leaves it to each daemon to count its progress update as told.
-    /// [Claude] A machine that answers with an error is left out, because a daemon of an earlier version knows no
-    /// [Claude] progress updates, and a progress update must never stop the call that it comes with.
-    async fn take_progress_updates(&self, skipped: Option<&str>) -> Result<Vec<(String, String)>> {
-        let online: Vec<String> = self
-            .online()
-            .into_iter()
-            .filter(|m| Some(m.as_str()) != skipped)
-            .collect();
-        let machines = self.machines().await?;
-        let replies = join_all(
-            online
-                .iter()
-                .map(|machine| self.call_on(machine, PROGRESS_UPDATES_ACTION, Map::new())),
-        )
-        .await;
-        Ok(online
-            .iter()
-            .zip(replies)
-            .filter_map(|(machine, reply)| match reply {
-                Ok(r) if !r.is_error && !r.text.is_empty() => Some((name_of(&machines, machine), r.text)),
-                _ => None,
-            })
-            .collect())
+    /// [Claude] Returns the progress update of `machine`, if it is connected and has one, with the name of the machine,
+    /// [Claude] and leaves it to the daemon to count its progress update as told.
+    /// [Claude] An error is taken as no progress update, because a daemon of an earlier version knows no progress
+    /// [Claude] updates, and a progress update must never stop the call that it comes with.
+    async fn take_progress_update(&self, machine: &str) -> Result<Vec<(String, String)>> {
+        if !self.online().iter().any(|m| m == machine) {
+            return Ok(Vec::new());
+        }
+        let reply = self.call_on(machine, PROGRESS_UPDATES_ACTION, Map::new()).await;
+        Ok(match reply {
+            Ok(r) if !r.is_error && !r.text.is_empty() => vec![(name_of(&self.machines().await?, machine), r.text)],
+            _ => Vec::new(),
+        })
     }
 
     async fn anything_waiting(&self, args: &Map<String, Value>) -> Result<ToolResult> {
