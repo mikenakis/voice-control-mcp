@@ -520,9 +520,7 @@ fn work_belongs_to_the_chat_that_started_it_and_another_chat_hears_nothing_of_it
         in_chat("Plans", json!({ "message": "tidy my downloads" })),
     );
     assert_eq!(t.current().chat.unwrap().name, "Plans");
-    let busy = "Orion is busy with another chat, \"Plans\". Ask the user whether to stop that work, or to switch to it \
-                so that this chat takes it over. To stop it, call stop with take_over true; to switch, call get_status \
-                with take_over true.";
+    let busy = "Orion is busy with another chat, \"Plans\".";
     assert_eq!(t.text("get_status", in_chat("Garden", json!({}))), busy);
     assert_eq!(
         t.text("send_to_claude_code", in_chat("Garden", json!({ "message": "more" }))),

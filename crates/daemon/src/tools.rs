@@ -270,13 +270,8 @@ fn keep_to_its_chat(
     let busy = holds_machine(&job);
     let text = match name {
         PROGRESS_UPDATES_ACTION => String::new(),
-        "anything_waiting" if busy => format!("{subject} is busy with another chat, \"{other}\"."),
+        _ if busy => format!("{subject} is busy with another chat, \"{other}\"."),
         "anything_waiting" => format!("Nothing needs you. {subject} is free for new work."),
-        _ if busy => format!(
-            "{subject} is busy with another chat, \"{other}\". Ask the user whether to stop that work, or to switch to \
-             it so that this chat takes it over. To stop it, call stop with take_over true; to switch, call get_status \
-             with take_over true."
-        ),
         "send_to_claude_code" if args.get("new_work") == Some(&Value::Bool(true)) => return None,
         "stop" => format!("{subject} isn't working on anything for this chat, so there is nothing to stop."),
         _ => format!(

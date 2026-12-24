@@ -146,7 +146,8 @@ its menu has "Open log", "Restart", "About" and "Quit". It pulls and builds befo
   push notifications are titled with its name. The work holds the machine while it works or waits for a yes or
   no, and after it has finished, failed, been stopped or asked a question, until its own chat has heard that; then
   the machine is free for new work from any chat. Another chat is told that the machine is busy with that chat,
-  and takes the work over only with `take_over`, when the user chose to stop it or to switch to it. Work started in
+  and nothing more; voice Claude never asks whether to stop that work or to take it over. A chat takes the work
+  over only with `take_over`, when the user asks unprompted to stop it or to take it over. Work started in
   a terminal belongs to no chat until a chat uses it.
 - **Voice Claude never hears of jobs**, only of machines. Each machine runs one job at a time and keeps only the latest.
 - **No worktrees.** A job works in the real folder, on the current branch; git is the undo.

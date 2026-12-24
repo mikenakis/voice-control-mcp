@@ -101,9 +101,10 @@ Each machine works on one thing at a time, keeps only its current work, and take
   needs chat_id and it isn't already written in this chat, first hand the lookup of chat_id and chat_name to the
   background agent, which writes them into the chat; then use them for every call. Never give up because chat_id
   is unknown.
-- A machine busy with the work of another chat says so, with the name of that chat. Then ask the user whether to
-  stop that work, or to switch to it so that this chat takes it over, and call stop or get_status with take_over
-  true, as the user chose. Never set take_over unless the user chose one of these.
+- A machine busy with the work of another chat says so, with the name of that chat. Tell the user only that it is
+  busy with that chat, naming the chat, and stop there. Never ask anything about it, at any time: not whether to
+  stop that work, nor whether to switch to it or take it over. Set take_over true (on stop, to stop that work, or
+  on get_status, to take it over) only when the user asks for that unprompted.
 - machine: the name of the machine, like \"{example}\". Leave it out to mean {main} for new work, and the
   machine that this chat last sent something to for everything else. Set it only when the user names a machine;
   never send anything to another machine on your own.
@@ -276,7 +277,7 @@ fn with_chat(properties: Value, takes_over: bool) -> Value {
     if takes_over {
         map.insert(
             "take_over".to_string(),
-            json!({ "type": "boolean", "description": "Optional: true only when the user chose to stop, or to switch to, the work of another chat on this machine: this chat takes that work over first." }),
+            json!({ "type": "boolean", "description": "Optional: true only when the user asked unprompted to stop, or to take over, the work of another chat on this machine: this chat takes that work over first. Never ask the user about it." }),
         );
     }
     Value::Object(map)
@@ -700,7 +701,7 @@ mod tests {
     fn the_schema_is_written_in_the_order_of_the_typescript_version() {
         assert_eq!(
             action("get_status").parameters.to_string(),
-            r#"{"type":"object","properties":{"machine":{"type":"string","description":"Optional: the name of the machine, like \"vega\", only when the user names it. Default: \"orion\" for new work, else the machine that this chat last sent something to."},"after":{"type":"integer","minimum":0,"description":"The step number from \"(Heard up to step N.)\" in the last reply that had one: only later steps are told. Leave it out if there was none."},"chat_id":{"type":"string","description":"The ID of this chat: the ID at the end of its address (https://claude.ai/chat/<ID>), as read_conversation gives it. Never guessed."},"chat_name":{"type":"string","description":"The name of this chat: its title, as read_conversation gives it."},"take_over":{"type":"boolean","description":"Optional: true only when the user chose to stop, or to switch to, the work of another chat on this machine: this chat takes that work over first."}},"required":["chat_id","chat_name"],"additionalProperties":false}"#
+            r#"{"type":"object","properties":{"machine":{"type":"string","description":"Optional: the name of the machine, like \"vega\", only when the user names it. Default: \"orion\" for new work, else the machine that this chat last sent something to."},"after":{"type":"integer","minimum":0,"description":"The step number from \"(Heard up to step N.)\" in the last reply that had one: only later steps are told. Leave it out if there was none."},"chat_id":{"type":"string","description":"The ID of this chat: the ID at the end of its address (https://claude.ai/chat/<ID>), as read_conversation gives it. Never guessed."},"chat_name":{"type":"string","description":"The name of this chat: its title, as read_conversation gives it."},"take_over":{"type":"boolean","description":"Optional: true only when the user asked unprompted to stop, or to take over, the work of another chat on this machine: this chat takes that work over first. Never ask the user about it."}},"required":["chat_id","chat_name"],"additionalProperties":false}"#
         );
     }
 
