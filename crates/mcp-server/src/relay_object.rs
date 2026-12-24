@@ -7,8 +7,9 @@
 
 use crate::interop::{self, to_js};
 use crate::relay::{
-    CALL_TIMEOUT_MS, MACHINES_KEY, Machines, RESTART_POLL_MS, SeenMachine, last_machine_key, machine_late,
-    machines_from, name_of, offline, status, with_progress_updates,
+    CALL_TIMEOUT_MS, KEPT_OUTCOME_PREFIX, KeptOutcome, MACHINES_KEY, Machines, RESTART_POLL_MS, SeenMachine,
+    kept_outcome_key, last_machine_key, machine_late, machines_from, name_of, offline, status, untold,
+    with_progress_updates,
 };
 use crate::routing::{WaitingReply, agent_of, join_waiting, route_of};
 use crate::worker::configure;
@@ -21,12 +22,12 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 use voice_control_shared::protocol::{
-    AgentToServer, PROGRESS_UPDATES_ACTION, RESTART_CLOSE_CODE, RESTART_HOLD_SECONDS, ServerToAgent, ToolResult,
+    AgentToServer, Outcome, RESTART_CLOSE_CODE, RESTART_HOLD_SECONDS, ServerToAgent, TAKE_OUTCOME_ACTION, ToolResult,
 };
 use voice_control_shared::{Config, capital, js};
 use worker::{
-    Delay, DurableObject, Env, Request, Response, Result, State, WebSocket, WebSocketIncomingMessage, WebSocketPair,
-    durable_object,
+    Delay, DurableObject, Env, ListOptions, Request, Response, Result, State, WebSocket, WebSocketIncomingMessage,
+    WebSocketPair, durable_object,
 };
 
 /// [Claude] Represents a call of /call: the action and its parameters, already checked by the Worker.
@@ -83,11 +84,16 @@ impl DurableObject for Relay {
             return Ok(());
         };
         match message {
-            AgentToServer::Result { id, text, is_error } => {
+            AgentToServer::Result {
+                id,
+                text,
+                is_error,
+                heard,
+            } => {
                 let sender = self.pending.borrow_mut().remove(&id);
                 if let Some(sender) = sender {
                     // [Claude] Ignore a call that timed out in the meantime: nobody waits for its result any more.
-                    let _ = sender.send(ToolResult { text, is_error });
+                    let _ = sender.send(ToolResult { text, is_error, heard });
                 }
             }
             AgentToServer::Hello { .. } => {
@@ -191,54 +197,126 @@ impl Relay {
     }
 
     async fn call_tool(&self, name: &str, args: Map<String, Value>) -> Result<ToolResult> {
-        // [Claude] Tell anything_waiting without progress updates, because it tells the outcomes of every machine
-        // [Claude] itself.
-        if name == "anything_waiting" {
-            return self.anything_waiting(&args).await;
-        }
-        let config = self.config()?;
         let chat_id = js::text(args.get("chat_id"));
-        let last_key = last_machine_key(&chat_id);
-        let last_machine: Option<String> = self.state.storage().get(&last_key).await?;
-        let machine = route_of(&config, name, &args, last_machine.as_deref());
-        // [Claude] Take the progress update of the machine that the call is for, and of no other machine, because a chat
-        // [Claude] must hear only of the machine that it asks about; the daemon gives it only to the chat that the work
-        // [Claude] belongs to.
-        // [Claude] Take it before the call, so that the outcome of the work that a message replaces is told first; but
-        // [Claude] not for get_status, because get_status tells that outcome itself.
-        let updates = if name == "get_status" {
-            Vec::new()
+        // [Claude] Take the outcomes of the work of the chat before the call, so that the outcome of the work that a
+        // [Claude] message replaces is told first.
+        let outcomes = self.take_outcomes(&chat_id).await?;
+        let result = if name == "anything_waiting" {
+            self.anything_waiting(&args).await?
         } else {
-            self.take_progress_update(&machine, &args).await?
+            let config = self.config()?;
+            let last_key = last_machine_key(&chat_id);
+            let last_machine: Option<String> = self.state.storage().get(&last_key).await?;
+            let machine = route_of(&config, name, &args, last_machine.as_deref());
+            // [Claude] Leave out the machine, because the daemon has no use for it.
+            let mut forwarded = args;
+            forwarded.remove("machine");
+            let result = self.call_on(&machine, name, forwarded).await?;
+            if name == "send_to_claude_code" && !result.is_error {
+                self.state.storage().put(&last_key, &machine).await?;
+            }
+            result
         };
-        // [Claude] Leave out the machine, because the daemon has no use for it.
-        let mut forwarded = args;
-        forwarded.remove("machine");
-        let result = self.call_on(&machine, name, forwarded).await?;
-        if name == "send_to_claude_code" && !result.is_error {
-            self.state.storage().put(&last_key, &machine).await?;
-        }
-        Ok(with_progress_updates(&updates, result))
+        self.forget_heard(&chat_id, &result.heard).await?;
+        Ok(with_progress_updates(&untold(&outcomes, &result.heard), result))
     }
 
-    /// [Claude] Returns the progress update of `machine`, if it is connected and has one, with the name of the machine,
-    /// [Claude] and leaves it to the daemon to count its progress update as told.
-    /// [Claude] An error is taken as no progress update, because a daemon of an earlier version knows no progress
-    /// [Claude] updates, and a progress update must never stop the call that it comes with.
-    async fn take_progress_update(&self, machine: &str, args: &Map<String, Value>) -> Result<Vec<(String, String)>> {
-        if !self.online().iter().any(|m| m == machine) {
-            return Ok(Vec::new());
+    /// [Claude] Returns the outcome kept for the chat `chat_id`, if any, leaving out an entry that is not an outcome, so
+    /// [Claude] that an entry written by another version never stops a call.
+    async fn kept_outcome(&self, chat_id: &str) -> Result<Option<KeptOutcome>> {
+        let stored: Option<Value> = self.state.storage().get(&kept_outcome_key(chat_id)).await?;
+        Ok(stored.and_then(|v| serde_json::from_value(v).ok()))
+    }
+
+    /// [Claude] Returns the outcomes to tell the chat `chat_id` before the reply to its call, oldest first: the outcome
+    /// [Claude] kept for it, then those that the connected machines hand over now for it.
+    /// [Claude] Every machine hands over the outcome of its current work whichever chat that work belongs to, so that
+    /// [Claude] the outcome stays with its chat even when another chat sends the machine new work; the outcome of the
+    /// [Claude] work of another chat is kept for that chat, replacing what was kept for it before.
+    /// [Claude] A machine that answers with an error, or not in time, hands over nothing, because an outcome must never
+    /// [Claude] stop the call that it comes with; its daemon keeps the outcome for the next call.
+    async fn take_outcomes(&self, chat_id: &str) -> Result<Vec<KeptOutcome>> {
+        let now = interop::now();
+        let storage = self.state.storage();
+        let mut outcomes = Vec::new();
+        if let Some(kept) = self.kept_outcome(chat_id).await? {
+            storage.delete(&kept_outcome_key(chat_id)).await?;
+            if !kept.expired(now) {
+                outcomes.push(kept);
+            }
         }
-        let chat: Map<String, Value> = args
-            .iter()
-            .filter(|(k, _)| *k == "chat_id" || *k == "chat_name")
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect();
-        let reply = self.call_on(machine, PROGRESS_UPDATES_ACTION, chat).await;
-        Ok(match reply {
-            Ok(r) if !r.is_error && !r.text.is_empty() => vec![(name_of(&self.machines().await?, machine), r.text)],
-            _ => Vec::new(),
-        })
+        let online = self.online();
+        let taken = join_all(
+            online
+                .iter()
+                .map(async |machine| (machine, self.call_on(machine, TAKE_OUTCOME_ACTION, Map::new()).await)),
+        )
+        .await;
+        let machines = self.machines().await?;
+        let mut kept_for_others = false;
+        for (machine, reply) in taken {
+            let Ok(reply) = reply else { continue };
+            if reply.is_error {
+                continue;
+            }
+            let Ok(outcome) = serde_json::from_str::<Outcome>(&reply.text) else {
+                continue;
+            };
+            let kept = KeptOutcome {
+                key: outcome.key,
+                machine_name: name_of(&machines, machine),
+                text: outcome.text,
+                at: now,
+            };
+            if outcome.chat_id == chat_id {
+                outcomes.push(kept);
+            } else {
+                storage
+                    .put_raw(&kept_outcome_key(&outcome.chat_id), to_js(&kept))
+                    .await?;
+                kept_for_others = true;
+            }
+        }
+        if kept_for_others {
+            self.forget_expired_outcomes(now).await?;
+        }
+        Ok(outcomes)
+    }
+
+    /// [Claude] Deletes the outcome kept for the chat `chat_id` if a reply to that chat has told it (`heard`), because
+    /// [Claude] another call may have kept it for the chat while the reply was on its way.
+    async fn forget_heard(&self, chat_id: &str, heard: &[String]) -> Result<()> {
+        if heard.is_empty() {
+            return Ok(());
+        }
+        if self
+            .kept_outcome(chat_id)
+            .await?
+            .is_some_and(|k| heard.contains(&k.key))
+        {
+            self.state.storage().delete(&kept_outcome_key(chat_id)).await?;
+        }
+        Ok(())
+    }
+
+    /// [Claude] Deletes every kept outcome that is too old to tell at the time `now`, so that the outcomes of chats that
+    /// [Claude] never call again do not pile up.
+    async fn forget_expired_outcomes(&self, now: f64) -> Result<()> {
+        let storage = self.state.storage();
+        let entries = storage
+            .list_with_options(ListOptions::new().prefix(KEPT_OUTCOME_PREFIX))
+            .await?;
+        let mut expired: Vec<String> = Vec::new();
+        entries.for_each(&mut |value, key| {
+            let stale = interop::from_js::<KeptOutcome>(value).map_or(true, |k| k.expired(now));
+            if let (true, Some(key)) = (stale, key.as_string()) {
+                expired.push(key);
+            }
+        });
+        if !expired.is_empty() {
+            storage.delete_multiple(expired).await?;
+        }
+        Ok(())
     }
 
     async fn anything_waiting(&self, args: &Map<String, Value>) -> Result<ToolResult> {

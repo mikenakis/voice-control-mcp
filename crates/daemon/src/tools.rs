@@ -16,7 +16,7 @@ use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 use voice_control_shared::js;
-use voice_control_shared::protocol::{PROGRESS_UPDATES_ACTION, ToolResult};
+use voice_control_shared::protocol::{Outcome, TAKE_OUTCOME_ACTION, ToolResult};
 
 /// [Claude] Returns a folder as the user hears it: "the jobs folder" for the jobs folder `jobs_dir`, a path under home
 /// [Claude] starting with "~/", or the full path.
@@ -183,11 +183,55 @@ fn is_outcome(status: Status) -> bool {
     )
 }
 
-/// [Claude] Records that voice Claude is being told the outcome of `job`, if `job` has one.
-fn told(runner: &Mutex<JobRunner>, job: &Job) {
+/// [Claude] Returns the key that names the outcome that `job` has now (`Outcome::key`): the machine, the job, its
+/// [Claude] status, and the counts of its turns and of its questions, so that each outcome of a piece of work gets its
+/// [Claude] own key.
+pub fn outcome_key(job: &Job) -> String {
+    format!(
+        "{}:{}:{:?}:{}:{}",
+        identity().machine,
+        job.id,
+        job.status,
+        job.turns,
+        job.asks.unwrap_or(0)
+    )
+    .to_lowercase()
+}
+
+/// [Claude] Returns `text` as the reply to a chat that is being told about `job`, and records that the chat has been
+/// [Claude] told the outcome of `job`, if `job` has one.
+/// [Claude] The reply names that outcome in `heard`, so that the MCP server does not tell it again as a progress update.
+fn tell(runner: &Mutex<JobRunner>, job: &Job, text: String) -> ToolResult {
+    let mut result = ToolResult::ok(text);
     if is_outcome(job.status) {
         runner.lock().unwrap().outcome_heard(&job.id, job.status);
+        result.heard.push(outcome_key(job));
     }
+    result
+}
+
+/// [Claude] Hands to the MCP server the outcome of the current work that no chat has been told yet, as the JSON text of
+/// [Claude] an Outcome, and counts it as told; the text is empty when there is none.
+/// [Claude] The MCP server keeps the outcome for the chat of the work, so the outcome is taken whichever chat asks.
+/// [Claude] A stop is left out, because a stop happens only when a chat asks for it, and that chat hears it in the reply.
+/// [Claude] Work of no chat is left out too, because no chat started it.
+fn take_outcome(runner: &Mutex<JobRunner>) -> ToolResult {
+    let Some(job) = runner.lock().unwrap().current() else {
+        return ToolResult::ok("");
+    };
+    let Some(chat) = job.chat.clone() else {
+        return ToolResult::ok("");
+    };
+    if job.outcome_heard || job.status == Status::Stopped || !is_outcome(job.status) {
+        return ToolResult::ok("");
+    }
+    let outcome = Outcome {
+        chat_id: chat.id,
+        key: outcome_key(&job),
+        text: describe(&job, now_ms(), None),
+    };
+    runner.lock().unwrap().outcome_heard(&job.id, job.status);
+    ToolResult::ok(serde_json::to_string(&outcome).expect("an outcome always serializes"))
 }
 
 /// [Claude] Runs an action and returns what voice Claude hears; an error meant for the user is spoken, not thrown.
@@ -222,12 +266,15 @@ pub fn chat_of(args: &Map<String, Value>) -> Option<Chat> {
     Some(Chat { id, name })
 }
 
-/// [Claude] Returns whether a job still holds the machine for its chat: while it works, waits for a yes or no, or is
-/// [Claude] held for a restart, and while its chat has not heard the outcome that it has now.
-/// [Claude] Once its chat has heard the outcome, the machine is free for any chat (Michael chose this on 2026-12-24).
+/// [Claude] Returns whether a job holds the machine for its chat: while it works, waits for a yes or no or for the
+/// [Claude] answer to a question, or is held for a restart.
+/// [Claude] Once it has finished, failed or been stopped, the machine is free for any chat at once, because the MCP
+/// [Claude] server keeps the outcome for the chat of the job until that chat hears it.
 pub fn holds_machine(job: &Job) -> bool {
-    matches!(job.status, Status::Working | Status::Permission | Status::Held)
-        || (is_outcome(job.status) && !job.outcome_heard)
+    matches!(
+        job.status,
+        Status::Working | Status::Permission | Status::Question | Status::Held
+    )
 }
 
 /// [Claude] Are the actions with which a chat uses the current work of a machine, and which take it over: from no chat,
@@ -257,8 +304,6 @@ fn keep_to_its_chat(
             r.set_chat(&job.id, chat);
             return None;
         }
-        // [Claude] Give the outcomes of work of no chat to no chat, because no chat started it.
-        None if name == PROGRESS_UPDATES_ACTION => return Some(ToolResult::ok("")),
         None => return None,
         Some(owner) => owner.clone(),
     };
@@ -269,7 +314,6 @@ fn keep_to_its_chat(
     let other = owner.name;
     let busy = holds_machine(&job);
     let text = match name {
-        PROGRESS_UPDATES_ACTION => String::new(),
         _ if busy => format!("{subject} is busy with another chat, \"{other}\"."),
         "anything_waiting" => format!("Nothing needs you. {subject} is free for new work."),
         "send_to_claude_code" if args.get("new_work") == Some(&Value::Bool(true)) => return None,
@@ -284,6 +328,9 @@ fn keep_to_its_chat(
 }
 
 fn run(runner: &Mutex<JobRunner>, name: &str, args: &Map<String, Value>) -> Result<ToolResult> {
+    if name == TAKE_OUTCOME_ACTION {
+        return Ok(take_outcome(runner));
+    }
     let me = identity();
     let (machine_name, subject) = (&me.machine_name, &me.machine_subject);
     let chat = chat_of(args);
@@ -336,8 +383,7 @@ fn run(runner: &Mutex<JobRunner>, name: &str, args: &Map<String, Value>) -> Resu
                 } else {
                     describe(&job, now_ms(), None)
                 };
-                told(runner, &job);
-                return Ok(ToolResult::ok(text));
+                return Ok(tell(runner, &job, text));
             }
             let started = {
                 let mut r = runner.lock().unwrap();
@@ -362,27 +408,13 @@ fn run(runner: &Mutex<JobRunner>, name: &str, args: &Map<String, Value>) -> Resu
             } else {
                 describe(&job, now_ms(), None)
             };
-            told(runner, &job);
-            Ok(ToolResult::ok(text))
-        }
-
-        PROGRESS_UPDATES_ACTION => {
-            // [Claude] Leave out a stopped job, because a stop happens only when the user asks for it.
-            let job = runner.lock().unwrap().current();
-            let text = match job {
-                Some(job) if !job.outcome_heard && job.status != Status::Stopped && is_outcome(job.status) => {
-                    told(runner, &job);
-                    describe(&job, now_ms(), None)
-                }
-                _ => String::new(),
-            };
-            Ok(ToolResult::ok(text))
+            Ok(tell(runner, &job, text))
         }
 
         "get_status" => {
             let job = current(runner)?;
-            told(runner, &job);
-            Ok(ToolResult::ok(describe(&job, now_ms(), step_number(args.get("after")))))
+            let text = describe(&job, now_ms(), step_number(args.get("after")));
+            Ok(tell(runner, &job, text))
         }
 
         "anything_waiting" => {
@@ -390,21 +422,22 @@ fn run(runner: &Mutex<JobRunner>, name: &str, args: &Map<String, Value>) -> Resu
                 let mut r = runner.lock().unwrap();
                 (r.take_notices().join(" "), r.current())
             };
-            if let Some(job) = &job {
-                told(runner, job);
-            }
-            let text = match job {
+            let text = match &job {
                 None => format!("Nothing needs you. {}", nothing_sent()),
                 Some(job) if matches!(job.status, Status::Permission | Status::Question | Status::Failed) => {
-                    describe(&job, now_ms(), None)
+                    describe(job, now_ms(), None)
                 }
-                Some(job) => format!("Nothing needs you right now. {}", describe(&job, now_ms(), None)),
+                Some(job) => format!("Nothing needs you right now. {}", describe(job, now_ms(), None)),
             };
-            Ok(ToolResult::ok(if notices.is_empty() {
+            let text = if notices.is_empty() {
                 text
             } else {
                 format!("{notices} {text}")
-            }))
+            };
+            Ok(match &job {
+                Some(job) => tell(runner, job, text),
+                None => ToolResult::ok(text),
+            })
         }
 
         "answer" => {
@@ -423,11 +456,11 @@ fn run(runner: &Mutex<JobRunner>, name: &str, args: &Map<String, Value>) -> Resu
             }
             let job = current(runner)?;
             if question_ref(&job).as_deref() != Some(asked.as_str()) {
-                told(runner, &job);
-                return Ok(ToolResult::ok(format!(
+                let text = format!(
                     "Ignored: that question is already answered or no longer asked. {}",
                     describe(&job, now_ms(), None)
-                )));
+                );
+                return Ok(tell(runner, &job, text));
             }
             let before = job.last_step.unwrap_or(0);
             if job.status == Status::Permission {
@@ -455,8 +488,7 @@ fn run(runner: &Mutex<JobRunner>, name: &str, args: &Map<String, Value>) -> Resu
                 } else {
                     format!("{told} {}", describe(&after, now_ms(), None))
                 };
-                self::told(runner, &after);
-                return Ok(ToolResult::ok(text));
+                return Ok(tell(runner, &after, text));
             }
             runner.lock().unwrap().send(&job.id, &answer)?;
             let after = runner.lock().unwrap().get(&job.id)?;
@@ -469,8 +501,7 @@ fn run(runner: &Mutex<JobRunner>, name: &str, args: &Map<String, Value>) -> Resu
             } else {
                 describe(&after, now_ms(), None)
             };
-            told(runner, &after);
-            Ok(ToolResult::ok(text))
+            Ok(tell(runner, &after, text))
         }
 
         "stop" => {

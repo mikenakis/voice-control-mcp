@@ -19,11 +19,27 @@ pub const RESTART_CLOSE_CODE: u16 = 4012;
 /// [Claude] seconds more.
 pub const RESTART_HOLD_SECONDS: u64 = 60;
 
-/// [Claude] Is the name with which the MCP server asks a daemon for the progress update of its machine before every
-/// [Claude] call: an outcome of its current work (finished, failed, a question, a yes or no) that voice Claude has not
-/// [Claude] been told yet, which the daemon then counts as told.
+/// [Claude] Is the name with which the MCP server takes from a daemon, before every call, the outcome of the current
+/// [Claude] work of its machine (finished, failed, a question, a yes or no) that no chat has been told yet, whichever
+/// [Claude] chat the work belongs to; the daemon then counts the outcome as told.
+/// [Claude] The MCP server keeps the outcome for the chat of the work until that chat hears it, so that new work from
+/// [Claude] another chat on the same machine never loses it.
 /// [Claude] Voice Claude never sees the name, because it is not an action of `multitool`.
-pub const PROGRESS_UPDATES_ACTION: &str = "take_progress_updates";
+pub const TAKE_OUTCOME_ACTION: &str = "take_outcome";
+
+/// [Claude] Represents an outcome that a daemon hands to the MCP server through TAKE_OUTCOME_ACTION; the result of
+/// [Claude] that action is its JSON text, or an empty text when there is none.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Outcome {
+    /// [Claude] The chat that the work belongs to.
+    pub chat_id: String,
+    /// [Claude] Names this outcome of this piece of work, so that a reply that tells the same outcome can say so in
+    /// [Claude] `ToolResult::heard`, and the MCP server does not tell it twice.
+    pub key: String,
+    /// [Claude] The outcome as voice Claude hears it.
+    pub text: String,
+}
 
 pub const LISTING_ACTION: &str = "list_actions";
 
@@ -120,10 +136,10 @@ Each machine works on one thing at a time, keeps only its current work, and take
   or once its current work is done; the reply says \"Queued\". Tell the user that it is queued, not that it is
   done. New work is refused while a machine is busy, and so is anything while it waits for a yes or no: say
   so; the user can wait, or have it stopped.
-- Progress updates: the reply of an action may start with a progress update from the machine that the call is
-  for, like \"Progress update from {example_cap}: ...\", then \"Now, your question:\" and the reply to the call
-  itself. Read the progress update out first, with its \"Progress update from\" prefix, then say \"Now, your
-  question:\" and go on with the reply. Each progress update comes only once.
+- Progress updates: the reply of an action may start with progress updates on the work of this chat, from any
+  machine, like \"Progress update from {example_cap}: ...\", then \"Now, your question:\" and the reply to the
+  call itself. Read the progress updates out first, each with its \"Progress update from\" prefix, then say
+  \"Now, your question:\" and go on with the reply. Each progress update comes only once.
 - When the user asks how it is going: get_status; it answers at once. A
   reply about a machine that is working carries the steps not heard yet (\"Latest step: ...\" or \"New steps:
   ...\") and ends with a marker like \"(Heard up to step 7.)\": pass that number as after the next time the user
@@ -518,6 +534,10 @@ pub struct ToolResult {
     pub text: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_error: bool,
+    /// [Claude] The keys of the outcomes (`Outcome::key`) that the text tells, so that the MCP server does not tell them
+    /// [Claude] again as progress updates.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub heard: Vec<String>,
 }
 
 impl ToolResult {
@@ -525,6 +545,7 @@ impl ToolResult {
         ToolResult {
             text: text.into(),
             is_error: false,
+            heard: Vec::new(),
         }
     }
 
@@ -532,6 +553,7 @@ impl ToolResult {
         ToolResult {
             text: text.into(),
             is_error: true,
+            heard: Vec::new(),
         }
     }
 }
@@ -562,6 +584,8 @@ pub enum AgentToServer {
         text: String,
         #[serde(default, rename = "isError", skip_serializing_if = "std::ops::Not::not")]
         is_error: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        heard: Vec<String>,
     },
 }
 
@@ -768,10 +792,23 @@ mod tests {
             id: "1".into(),
             text: "ok".into(),
             is_error: true,
+            heard: vec![],
         };
         assert_eq!(
             serde_json::to_string(&result).unwrap(),
             r#"{"type":"result","id":"1","text":"ok","isError":true}"#
+        );
+        let told: AgentToServer =
+            serde_json::from_str(r#"{"type":"result","id":"2","text":"t","heard":["orion:j1:done:1:0"]}"#).unwrap();
+        assert!(matches!(told, AgentToServer::Result { ref heard, .. } if heard == &["orion:j1:done:1:0"]));
+        let outcome = Outcome {
+            chat_id: "c".into(),
+            key: "k".into(),
+            text: "t".into(),
+        };
+        assert_eq!(
+            serde_json::to_string(&outcome).unwrap(),
+            r#"{"chatId":"c","key":"k","text":"t"}"#
         );
         let hello = AgentToServer::Hello {
             version: "0.2.0".into(),

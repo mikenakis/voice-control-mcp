@@ -51,6 +51,46 @@ pub fn last_machine_key(chat_id: &str) -> String {
     format!("lastMachine:{chat_id}")
 }
 
+/// [Claude] Is the beginning of the storage keys of the outcomes kept for chats (`kept_outcome_key`).
+pub const KEPT_OUTCOME_PREFIX: &str = "outcome:";
+
+/// [Claude] Is how long an outcome is kept for a chat that does not hear it: one week, in milliseconds.
+pub const OUTCOME_KEPT_MS: f64 = 7.0 * 24.0 * 60.0 * 60.0 * 1000.0;
+
+/// [Claude] Returns the storage key of the outcome kept for the chat `chat_id`.
+/// [Claude] Each chat has one, which holds only its latest outcome not heard yet.
+pub fn kept_outcome_key(chat_id: &str) -> String {
+    format!("{KEPT_OUTCOME_PREFIX}{chat_id}")
+}
+
+/// [Claude] Represents an outcome of the work of a chat that the chat has not heard yet: its key (`Outcome::key`), the
+/// [Claude] name of its machine, its text, and when the MCP server took it from the machine (milliseconds since 1970).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KeptOutcome {
+    pub key: String,
+    pub machine_name: String,
+    pub text: String,
+    pub at: f64,
+}
+
+impl KeptOutcome {
+    /// [Claude] Returns whether the outcome is too old to tell at the time `now`.
+    pub fn expired(&self, now: f64) -> bool {
+        now - self.at >= OUTCOME_KEPT_MS
+    }
+}
+
+/// [Claude] Returns the outcomes to tell before a reply, as progress updates `(name of the machine, text)`, leaving
+/// [Claude] out those that the reply tells itself (`heard`).
+pub fn untold(outcomes: &[KeptOutcome], heard: &[String]) -> Vec<(String, String)> {
+    outcomes
+        .iter()
+        .filter(|o| !heard.contains(&o.key))
+        .map(|o| (o.machine_name.clone(), o.text.clone()))
+        .collect()
+}
+
 /// [Claude] Represents a machine that has connected, with the time it was last seen connected, and the time its daemon
 /// [Claude] exited for a restart, if it has not connected again since.
 /// [Claude] The times are milliseconds since 1970, as `Date.now()` gives them, kept as JavaScript numbers (`f64`), because
@@ -94,7 +134,7 @@ pub fn with_progress_updates(updates: &[(String, String)], result: ToolResult) -
         .collect();
     ToolResult {
         text: format!("{}\n\nNow, your question: {}", told.join("\n\n"), result.text),
-        is_error: result.is_error,
+        ..result
     }
 }
 
@@ -235,5 +275,38 @@ mod tests {
             "Progress update from the NUC: The NUC finished. Done.\n\nProgress update from Vega: Vega failed. No disk.\n\nNow, your question: Vega is working on: tests."
         );
         assert!(with_progress_updates(&updates, ToolResult::error("Lyra isn't connected.")).is_error);
+    }
+
+    #[test]
+    fn an_outcome_is_told_unless_the_reply_tells_it_and_is_kept_for_a_week() {
+        let kept = |key: &str, machine_name: &str, text: &str| KeptOutcome {
+            key: key.into(),
+            machine_name: machine_name.into(),
+            text: text.into(),
+            at: 1_000.0,
+        };
+        let outcomes = [
+            kept("vega:m1:done:1:0", "Vega", "Vega finished. Tidied."),
+            kept("orion:j2:question:1:1", "Orion", "Orion asked: Which one?"),
+        ];
+        assert_eq!(
+            untold(&outcomes, &["orion:j2:question:1:1".to_string()]),
+            [("Vega".to_string(), "Vega finished. Tidied.".to_string())]
+        );
+        assert_eq!(untold(&outcomes, &[]).len(), 2);
+        assert_eq!(kept_outcome_key("0f8e2c1a"), "outcome:0f8e2c1a");
+        let week = 7.0 * 24.0 * 3_600_000.0;
+        assert!(!outcomes[0].expired(1_000.0 + week - 1.0));
+        assert!(outcomes[0].expired(1_000.0 + week));
+        let stored = r#"{"key":"k","machineName":"Vega","text":"t","at":5}"#;
+        assert_eq!(
+            serde_json::from_str::<KeptOutcome>(stored).unwrap(),
+            KeptOutcome {
+                key: "k".into(),
+                machine_name: "Vega".into(),
+                text: "t".into(),
+                at: 5.0
+            }
+        );
     }
 }

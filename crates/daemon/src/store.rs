@@ -131,7 +131,8 @@ pub struct Job {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub queued: Option<Vec<String>>,
     /// [Claude] Whether voice Claude has been told the outcome that the job has now (done, failed, stopped, a question,
-    /// [Claude] or a yes or no to give), so that the progress updates of the machine tell each outcome only once.
+    /// [Claude] or a yes or no to give), or the daemon has handed it to the MCP server, which keeps it for the chat of
+    /// [Claude] the job, so that each outcome is told only once.
     /// [Claude] Every change of status clears it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub outcome_heard: bool,

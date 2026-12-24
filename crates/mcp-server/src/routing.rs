@@ -84,6 +84,7 @@ pub fn join_waiting(
         return replies.remove(0).result;
     }
     let is_error = replies.iter().all(|r| r.result.is_error);
+    let heard = replies.iter().flat_map(|r| r.result.heard.iter().cloned()).collect();
     let parts: Vec<String> = default_offline
         .map(|offline| offline.text)
         .into_iter()
@@ -92,6 +93,7 @@ pub fn join_waiting(
     ToolResult {
         text: parts.join("\n\n"),
         is_error,
+        heard,
     }
 }
 

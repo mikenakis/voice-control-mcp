@@ -134,18 +134,21 @@ its menu has "Open log", "Restart", "About" and "Quit". It pulls and builds befo
 - **No waiting.** Every action answers at once, and voice Claude ends its turn after sending, so that it is always
   free to answer the user; a tool that waited for a machine kept voice Claude busy for minutes, and the user's
   questions waited behind it. An MCP server cannot reach a chat after its call has returned, so the user learns that
-  a machine has finished or needs them from the push notification, and asks. Before every call, the MCP server asks
-  the machine that the call is for, and no other machine, for its progress update (an outcome not told yet:
-  finished, failed, a question, a yes or no), and puts it at the start of the answer as "Progress update from
-  <machine>: ...", then "Now, your question:" and the answer itself; each progress update is told once. A chat hears
-  only of the machine that it asks about.
+  a machine has finished or needs them from the push notification, and asks. Before every call, the MCP server takes
+  from every connected machine the outcome of its current work that no chat has heard yet (finished, failed, a
+  question, a yes or no), whichever chat that work belongs to, and keeps it for that chat: one outcome per chat, the
+  latest replacing the one before, so that new work from another chat never loses it. The outcomes of the calling
+  chat go at the start of the answer as "Progress update from <machine>: ...", then "Now, your question:" and the
+  answer itself, and are deleted once told. A reply that tells an outcome itself (such as that of `get_status`) says
+  so to the MCP server, which then does not tell it again. An outcome that its chat has not heard within a week is
+  deleted. A chat hears only of its own work.
 - **Work belongs to a chat.** The MCP server can't tell by itself which chat of the Claude app a call comes from, so
   every action except `list_actions` requires `chat_id` and `chat_name` inside `parameters` (the definition of
   `multitool` stays the same), which voice Claude looks up with the claude.ai tool `read_conversation`. The work of a
   machine belongs to the chat that started it: only that chat hears its steps, questions and outcomes, and the
-  push notifications are titled with its name. The work holds the machine while it works or waits for a yes or
-  no, and after it has finished, failed, been stopped or asked a question, until its own chat has heard that; then
-  the machine is free for new work from any chat. Another chat is told that the machine is busy with that chat,
+  push notifications are titled with its name. The work holds the machine while it works, waits for a yes or no or
+  for the answer to a question, or is held for a restart; once it has finished, failed or been stopped, the machine
+  is free for new work from any chat at once, and the outcome waits for its own chat on the MCP server. Another chat is told that the machine is busy with that chat,
   and nothing more; voice Claude never asks whether to stop that work or to take it over. A chat takes the work
   over only with `take_over`, when the user asks unprompted to stop it or to take it over. Work started in
   a terminal belongs to no chat until a chat uses it.
