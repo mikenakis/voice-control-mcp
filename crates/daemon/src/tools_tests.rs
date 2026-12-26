@@ -580,32 +580,46 @@ fn work_belongs_to_the_chat_that_started_it_and_another_chat_hears_nothing_of_it
         in_chat("Plans", json!({ "message": "tidy my downloads" })),
     );
     assert_eq!(t.current().chat.unwrap().name, "Plans");
-    let busy = "Orion is busy with another chat, \"Plans\".";
-    assert_eq!(t.text("get_status", in_chat("Garden", json!({}))), busy);
+    let busy = "Orion is busy with another chat, \"Plans\": it is working for that chat on: tidy my downloads.";
+    let ask_nothing = format!("{busy} Tell the user this, and ask nothing about it.");
+    let ask = format!(
+        "{busy} Tell the user this, and ask whether to take over. If the user says yes, call send_to_claude_code \
+         again with take_over true: this stops that work, and the message goes as new work of this chat. The work \
+         of the other chat is not carried on here."
+    );
+    assert_eq!(t.text("get_status", in_chat("Garden", json!({}))), ask_nothing);
     assert_eq!(
         t.text("send_to_claude_code", in_chat("Garden", json!({ "message": "more" }))),
-        busy
+        ask
     );
     assert_eq!(
         t.text(
             "send_to_claude_code",
             in_chat("Garden", json!({ "message": "x", "new_work": true }))
         ),
-        busy
+        ask
     );
-    assert_eq!(t.text("stop", in_chat("Garden", json!({}))), busy);
+    assert_eq!(
+        t.text("stop", in_chat("Garden", json!({}))),
+        format!(
+            "{busy} Tell the user this, and ask whether to stop it anyway. If the user says yes, call stop with \
+             take_over true: the other chat is set aside, and its work is not carried on here."
+        )
+    );
+    // [Claude] take_over on get_status is ignored, because with it this chat would carry on with the work of the other
+    // [Claude] chat.
+    assert_eq!(
+        t.text("get_status", in_chat("Garden", json!({ "take_over": true }))),
+        ask_nothing
+    );
     assert_eq!(t.s(0).typed(), Vec::<String>::new());
     assert_eq!(t.s(0).interrupted(), 0);
-    assert_eq!(
-        t.text("anything_waiting", in_chat("Garden", json!({}))),
-        "Orion is busy with another chat, \"Plans\"."
-    );
+    assert_eq!(t.text("anything_waiting", in_chat("Garden", json!({}))), ask_nothing);
     t.stop(0, "Tidied.");
     // [Claude] Once the work has finished, the machine is free for any chat at once, but the work stays with its chat,
     // [Claude] and another chat neither hears its outcome nor uses it up.
-    let free = "Orion is free for new work. Its latest work belongs to another chat, \"Plans\". To carry on with that \
-                work here, the user can switch to it: call get_status with take_over true. Otherwise, send new work \
-                with new_work true.";
+    let free = "Orion is free for new work. Its latest work belongs to another chat, \"Plans\", and is not carried on \
+                here: to send something to Orion, send it as new work, with new_work true.";
     assert_eq!(t.text("get_status", in_chat("Garden", json!({}))), free);
     assert_eq!(
         t.text("send_to_claude_code", in_chat("Garden", json!({ "message": "more" }))),
@@ -634,18 +648,35 @@ fn a_question_holds_the_machine_until_it_is_answered() {
         "send_to_claude_code",
         in_chat("Plans", json!({ "message": "tidy my desktop" })),
     );
-    t.stop(0, "QUESTION: The screenshots or all of it?");
-    let busy = "Orion is busy with another chat, \"Plans\".";
-    assert_eq!(t.text("get_status", in_chat("Garden", json!({}))), busy);
+    t.stop(0, "There are 40 screenshots.\nQUESTION: The screenshots or all of it?");
+    // [Claude] Reproduce the chat "Linux directory naming conventions" on 2026-12-25, which heard only that the machine
+    // [Claude] was busy with another chat, while the machine waited there for an answer: now it hears why, without the
+    // [Claude] reference of the question, and without counting the question as heard in the chat that it belongs to.
+    let busy = "Orion is busy with another chat, \"Plans\": it is waiting there for the answer of the user. Its last \
+                turn said: There are 40 screenshots.\nQUESTION: The screenshots or all of it?";
+    let ask_nothing = format!("{busy} Tell the user this, and ask nothing about it.");
+    assert_eq!(t.text("get_status", in_chat("Garden", json!({}))), ask_nothing);
+    assert!(!t.current().outcome_heard);
+    assert_eq!(
+        t.text(
+            "send_to_claude_code",
+            in_chat("Garden", json!({ "message": "x", "new_work": true }))
+        ),
+        format!(
+            "{busy} Tell the user this, and ask whether to take over. If the user says yes, call send_to_claude_code \
+             again with take_over true: the other chat is set aside, and the message goes as new work of this chat. \
+             The work of the other chat is not carried on here."
+        )
+    );
     let asked = t.text("get_status", in_chat("Plans", json!({})));
-    assert!(asked.starts_with("Orion asked: The screenshots or all of it?"));
+    assert!(asked.starts_with("Orion wrote: There are 40 screenshots."), "{asked}");
     // [Claude] Hearing the question does not free the machine, because the question still waits for its answer.
     assert_eq!(
         t.text(
             "answer",
             in_chat("Garden", json!({ "ref": ref_in(&asked), "answer": "all" }))
         ),
-        busy
+        ask_nothing
     );
     assert_eq!(t.current().status, Status::Question);
     t.call(
@@ -672,9 +703,8 @@ fn a_question_asked_before_a_restart_no_longer_holds_the_machine_but_can_still_b
     let asked = t.text("get_status", in_chat("Plans", json!({})));
     let t = t.restarted();
     assert_eq!(t.current().status, Status::Question);
-    let free = "Orion is free for new work. Its latest work belongs to another chat, \"Plans\". To carry on with that \
-                work here, the user can switch to it: call get_status with take_over true. Otherwise, send new work \
-                with new_work true.";
+    let free = "Orion is free for new work. Its latest work belongs to another chat, \"Plans\", and is not carried on \
+                here: to send something to Orion, send it as new work, with new_work true.";
     assert_eq!(t.text("get_status", in_chat("Garden", json!({}))), free);
     assert_eq!(
         t.text("anything_waiting", in_chat("Garden", json!({}))),
@@ -687,11 +717,19 @@ fn a_question_asked_before_a_restart_no_longer_holds_the_machine_but_can_still_b
     );
     assert_eq!(t.current().status, Status::Working);
     assert!(t.s(t.last()).opts.resume);
-    let busy = "Orion is busy with another chat, \"Plans\".";
-    assert_eq!(t.text("get_status", in_chat("Garden", json!({}))), busy);
+    let busy = |why: &str| {
+        format!("Orion is busy with another chat, \"Plans\": {why} Tell the user this, and ask nothing about it.")
+    };
+    assert_eq!(
+        t.text("get_status", in_chat("Garden", json!({}))),
+        busy("it is working for that chat on: review the playback.")
+    );
     // [Claude] A question asked after the restart holds the machine as before.
     t.stop(t.last(), "QUESTION: Also the latency?");
-    assert_eq!(t.text("get_status", in_chat("Garden", json!({}))), busy);
+    assert_eq!(
+        t.text("get_status", in_chat("Garden", json!({}))),
+        busy("it is waiting there for the answer of the user. Its last turn said: QUESTION: Also the latency?")
+    );
 }
 
 #[test]
@@ -751,35 +789,104 @@ fn after_a_restart_held_work_that_resumes_holds_the_machine() {
     assert_eq!(t.current().status, Status::Working);
     assert_eq!(
         t.text("get_status", in_chat("Garden", json!({}))),
-        "Orion is busy with another chat, \"Plans\"."
+        "Orion is busy with another chat, \"Plans\": it is working for that chat on: review the playback. Tell the \
+         user this, and ask nothing about it."
     );
 }
 
 #[test]
-fn switching_takes_the_work_over_and_stopping_with_take_over_stops_it() {
+fn taking_over_stops_the_work_of_the_other_chat_and_sends_new_work_of_this_chat() {
     let t = setup();
     t.call(
         "send_to_claude_code",
         in_chat("Plans", json!({ "message": "tidy my downloads" })),
     );
-    let switched = t.text("get_status", in_chat("Garden", json!({ "take_over": true })));
-    assert!(
-        switched.starts_with("Orion is working on: tidy my downloads."),
-        "{switched}"
+    let sent = t.text(
+        "send_to_claude_code",
+        in_chat("Garden", json!({ "message": "weed the garden", "take_over": true })),
     );
-    assert_eq!(t.current().chat.unwrap().name, "Garden");
     assert!(
-        t.text("get_status", in_chat("Plans", json!({})))
-            .starts_with("Orion is busy with another chat, \"Garden\"")
+        sent.starts_with("Took Orion over from another chat, \"Plans\". Sent to Orion as new work"),
+        "{sent}"
     );
-    let stopped = t.text("stop", in_chat("Plans", json!({ "take_over": true })));
-    assert!(stopped.starts_with("Stopped Orion."), "{stopped}");
-    assert_eq!(t.current().chat.unwrap().name, "Plans");
+    assert_eq!(t.s(0).interrupted(), 1);
+    let job = t.current();
+    assert_eq!(job.title, "weed the garden");
+    assert_eq!(job.chat.unwrap().name, "Garden");
+    assert_eq!(t.runner.lock().unwrap().list().len(), 1);
+    assert!(
+        t.text("get_status", in_chat("Plans", json!({}))).starts_with(
+            "Orion is busy with another chat, \"Garden\": it is working for that chat on: weed the garden."
+        )
+    );
+}
+
+#[test]
+fn taking_over_from_a_question_sets_the_other_chat_aside_without_answering_it() {
+    let t = setup();
+    t.call(
+        "send_to_claude_code",
+        in_chat("Plans", json!({ "message": "tidy my desktop" })),
+    );
+    t.stop(0, "QUESTION: The screenshots or all of it?");
+    let sent = t.text(
+        "send_to_claude_code",
+        in_chat("Garden", json!({ "message": "weed the garden", "take_over": true })),
+    );
+    assert!(
+        sent.starts_with("Took Orion over from another chat, \"Plans\". Sent to Orion as new work"),
+        "{sent}"
+    );
+    assert_eq!(t.s(0).typed(), Vec::<String>::new());
+    assert_eq!(t.current().title, "weed the garden");
+}
+
+#[test]
+fn stopping_with_take_over_stops_the_work_and_leaves_it_with_its_chat() {
+    let t = setup();
+    t.call(
+        "send_to_claude_code",
+        in_chat("Plans", json!({ "message": "tidy my downloads" })),
+    );
+    assert_eq!(
+        t.text("stop", in_chat("Garden", json!({ "take_over": true }))),
+        "Stopped Orion, which was working for another chat, \"Plans\". It is free for new work."
+    );
     assert_eq!(t.current().status, Status::Stopped);
-    // [Claude] A stopped machine is free for any chat at once.
+    assert_eq!(t.current().chat.unwrap().name, "Plans");
+    // [Claude] The calling chat cannot carry on with the stopped work, only send new work.
+    assert!(
+        t.text("send_to_claude_code", in_chat("Garden", json!({ "message": "more" })))
+            .starts_with("Orion is free for new work. Its latest work belongs to another chat, \"Plans\"")
+    );
+    assert_eq!(t.s(0).typed(), Vec::<String>::new());
+}
+
+#[test]
+fn stopping_with_take_over_frees_a_machine_that_waits_for_an_answer_in_another_chat() {
+    let t = setup();
+    t.call(
+        "send_to_claude_code",
+        in_chat("Plans", json!({ "message": "tidy my desktop" })),
+    );
+    t.stop(0, "QUESTION: The screenshots or all of it?");
+    assert_eq!(
+        t.text("stop", in_chat("Garden", json!({ "take_over": true }))),
+        "Orion no longer waits for the answer in another chat, \"Plans\". It is free for new work."
+    );
     assert!(
         t.text("get_status", in_chat("Garden", json!({})))
             .starts_with("Orion is free for new work.")
+    );
+    // [Claude] The chat of the question can still answer it, which holds the machine again.
+    let asked = t.text("get_status", in_chat("Plans", json!({})));
+    t.call(
+        "answer",
+        in_chat("Plans", json!({ "ref": ref_in(&asked), "answer": "all" })),
+    );
+    assert!(
+        t.text("get_status", in_chat("Garden", json!({})))
+            .starts_with("Orion is busy with another chat, \"Plans\": it is working")
     );
 }
 
@@ -1048,7 +1155,7 @@ fn a_wait_follows_its_own_work_when_another_chat_starts_new_work_after_it_ends()
 }
 
 #[test]
-fn a_wait_that_another_chat_ends_by_taking_the_work_over_says_so() {
+fn a_wait_whose_work_another_chat_sets_aside_by_taking_over_says_so() {
     let t = Arc::new(setup());
     t.call(
         "send_to_claude_code",
@@ -1056,10 +1163,13 @@ fn a_wait_that_another_chat_ends_by_taking_the_work_over_says_so() {
     );
     let waiting = wait_in_background(&t, "Plans", 5);
     std::thread::sleep(Duration::from_millis(100));
-    t.call("get_status", in_chat("Garden", json!({ "take_over": true })));
+    t.call(
+        "send_to_claude_code",
+        in_chat("Garden", json!({ "message": "weed the garden", "take_over": true })),
+    );
     assert_eq!(
         waiting.join().unwrap().text,
-        "The work of this chat on Orion was taken over by another chat, \"Garden\"."
+        "Another chat, \"Garden\", took Orion over, so the work of this chat there was set aside."
     );
 }
 

@@ -510,6 +510,10 @@ pub struct JobRunner {
     /// [Claude] Whether a restart waits for no job to be busy (restart_when_idle); new work is held meanwhile.
     restart_pending: bool,
     on_restart: Option<Box<dyn FnOnce() + Send>>,
+    /// [Claude] Job id → the name of the chat that took the machine over from the chat of the job (push_aside).
+    /// [Claude] The record outlives the job, because new work of the chat that took over deletes the job, and the wait
+    /// [Claude] of the chat of the job must still tell that the machine was taken over.
+    pushed_aside: HashMap<String, String>,
 }
 
 impl JobRunner {
@@ -531,6 +535,7 @@ impl JobRunner {
             submitted: HashSet::new(),
             restart_pending: false,
             on_restart: None,
+            pushed_aside: HashMap::new(),
         };
         // A turn that was running when Voice Control MCP stopped can't be followed any more.
         // [Claude] Fail it through update, so that the user is told, because every failed job must reach the user.
@@ -850,6 +855,19 @@ impl JobRunner {
         }
     }
 
+    /// [Claude] Records that the chat named `by` took the machine over from the chat of the job `id`, which keeps the
+    /// [Claude] job: the job no longer holds the machine, and the chat of the job is told that the machine was taken
+    /// [Claude] over instead of hearing of it again.
+    pub fn push_aside(&mut self, id: &str, by: &str) {
+        self.pushed_aside.insert(id.to_string(), by.to_string());
+    }
+
+    /// [Claude] Returns the name of the chat that took the machine over from the chat of the job `id` (push_aside), or
+    /// [Claude] nothing when no chat did since the job last went on.
+    pub fn pushed_aside_by(&self, id: &str) -> Option<String> {
+        self.pushed_aside.get(id).cloned()
+    }
+
     /// [Claude] Deletes every job except the one with id `keep`, with its events, settings and screen files.
     /// [Claude] A file still open in a session that is exiting may refuse deletion on Windows; it is left behind then.
     fn forget_all_but(&mut self, keep: &str) {
@@ -877,6 +895,7 @@ impl JobRunner {
         if message.is_empty() {
             return Err(VoiceControlError::new("The message is empty."));
         }
+        self.pushed_aside.remove(id);
         let live_here = self.live.as_ref().is_some_and(|l| l.job_id == id && l.handle.alive());
         if job.status == Status::Working && !self.restart_pending && live_here {
             let text = message.replace("\r\n", " ").replace('\n', " ");

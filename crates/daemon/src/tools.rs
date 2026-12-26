@@ -282,23 +282,30 @@ fn told_already(id: &str) -> ToolResult {
     result
 }
 
-/// [Claude] Looks at the job `id` that a wait for `chat` follows, and returns the reply of the wait once the job has
+/// [Claude] Returns the reply of a wait whose work was set aside because the chat named `by` took the machine over.
+fn set_aside(by: &str) -> ToolResult {
+    ToolResult::ok(format!(
+        "Another chat, \"{by}\", took {} over, so the work of this chat there was set aside.",
+        identity().machine_name
+    ))
+}
+
+/// [Claude] Looks at the job `id` that a wait follows, and returns the reply of the wait once the job has
 /// [Claude] an outcome or is gone; nothing while it still works.
 /// [Claude] The outcome is claimed under the same lock that finds it, so that it is told only once, by the wait or by
 /// [Claude] whichever call takes it first.
-fn look_at(runner: &Mutex<JobRunner>, chat: &Chat, id: &str) -> Option<ToolResult> {
+fn look_at(runner: &Mutex<JobRunner>, id: &str) -> Option<ToolResult> {
     let mut r = runner.lock().unwrap();
-    // [Claude] Speak of a job that is gone as of a job that has ended, because only new work deletes a job, and the
-    // [Claude] call that starts new work first hands the outcome of the old job over to the MCP server.
+    // [Claude] Speak of a job that is gone as of a job that has ended, or was set aside, because only new work deletes
+    // [Claude] a job, and the call that starts new work first hands the outcome of the old job over to the MCP server.
     let Ok(job) = r.get(id) else {
-        return Some(told_already(id));
+        return Some(
+            r.pushed_aside_by(id)
+                .map_or_else(|| told_already(id), |by| set_aside(&by)),
+        );
     };
-    if let Some(owner) = job.chat.as_ref().filter(|owner| owner.id != chat.id) {
-        return Some(ToolResult::ok(format!(
-            "The work of this chat on {} was taken over by another chat, \"{}\".",
-            identity().machine_name,
-            owner.name
-        )));
+    if let Some(by) = r.pushed_aside_by(id) {
+        return Some(set_aside(&by));
     }
     if !is_outcome(job.status) {
         return None;
@@ -336,7 +343,7 @@ fn wait_for_work(runner: &Mutex<JobRunner>, chat: &Chat, seconds: u64) -> ToolRe
                 return result;
             }
         }
-        if let Some(reply) = followed.as_deref().and_then(|id| look_at(runner, chat, id)) {
+        if let Some(reply) = followed.as_deref().and_then(|id| look_at(runner, id)) {
             return reply;
         }
         if now >= until {
@@ -393,54 +400,122 @@ pub fn holds_machine(job: &Job) -> bool {
     }
 }
 
-/// [Claude] Are the actions with which a chat uses the current work of a machine, and which take it over: from no chat,
-/// [Claude] or, with take_over, from another chat.
+/// [Claude] Are the actions with which a chat uses the current work of a machine, and which take over work of no chat.
 const USES: [&str; 4] = ["send_to_claude_code", "get_status", "answer", "stop"];
 
-/// [Claude] Keeps the current work of the machine to the chat that it belongs to: returns the reply for `chat`, when
-/// [Claude] the call must not reach that work, or nothing, when the action may run.
+/// [Claude] Are the actions that take the machine over from another chat with take_over: send_to_claude_code, to
+/// [Claude] send new work of the calling chat, and stop, to only free the machine.
+/// [Claude] get_status and answer don't, because with them the calling chat would carry on with the work of the other
+/// [Claude] chat, which taking over never does.
+const TAKES_OVER: [&str; 2] = ["send_to_claude_code", "stop"];
+
+/// [Claude] Says what `run` does after keep_to_its_chat.
+enum Gate {
+    /// [Claude] The action runs as asked.
+    Go,
+    /// [Claude] The calling chat took the machine over from the chat `0`: send_to_claude_code sends new work.
+    TookOver(String),
+    /// [Claude] The call must not reach the work: this is the reply.
+    Reply(ToolResult),
+}
+
+/// [Claude] Returns why the work of another chat, named `other`, holds the machine, for a chat that is refused it: the
+/// [Claude] name of that chat, whether the machine works for it or waits there for the user, and, when it waits for an
+/// [Claude] answer, what its last turn said, with its question.
+/// [Claude] The reply carries no reference of a question, so that the calling chat cannot answer in place of the other
+/// [Claude] chat; nor does it count the outcome as heard, because only the other chat can hear it.
+fn busy_reason(job: &Job, other: &str) -> String {
+    let busy = format!("{} is busy with another chat, \"{other}\":", identity().machine_subject);
+    match job.status {
+        Status::Permission => format!(
+            "{busy} it is waiting there for the user to say yes or no. It wants to {}.",
+            job.permission.as_ref().map_or("do something", |p| p.summary.as_str())
+        ),
+        Status::Question => format!(
+            "{busy} it is waiting there for the answer of the user. Its last turn said: {}",
+            job.last_reply.as_deref().unwrap_or("").trim()
+        ),
+        _ => format!("{busy} it is working for that chat on: {}.", job.title),
+    }
+}
+
+/// [Claude] Returns what a chat that is refused the machine for the action `name` is to do after telling the user why.
+fn after_busy(name: &str, working: bool) -> &'static str {
+    match (name, working) {
+        ("send_to_claude_code", true) => {
+            "Tell the user this, and ask whether to take over. If the user says yes, call send_to_claude_code again \
+             with take_over true: this stops that work, and the message goes as new work of this chat. The work of \
+             the other chat is not carried on here."
+        }
+        ("send_to_claude_code", false) => {
+            "Tell the user this, and ask whether to take over. If the user says yes, call send_to_claude_code again \
+             with take_over true: the other chat is set aside, and the message goes as new work of this chat. The \
+             work of the other chat is not carried on here."
+        }
+        ("stop", _) => {
+            "Tell the user this, and ask whether to stop it anyway. If the user says yes, call stop with take_over \
+             true: the other chat is set aside, and its work is not carried on here."
+        }
+        _ => "Tell the user this, and ask nothing about it.",
+    }
+}
+
+/// [Claude] Keeps the current work of the machine to the chat that it belongs to, and returns what `run` does for
+/// [Claude] `chat` (see Gate).
 /// [Claude] A chat that uses work of no chat (work from a terminal, or from before work belonged to chats) takes it
-/// [Claude] over, and so does a chat that asks for it with take_over; the owning chat updates the name of the chat.
-fn keep_to_its_chat(
-    runner: &Mutex<JobRunner>,
-    name: &str,
-    args: &Map<String, Value>,
-    chat: &Chat,
-) -> Option<ToolResult> {
-    let subject = &identity().machine_subject;
+/// [Claude] over; the owning chat updates the name of the chat.
+/// [Claude] A chat that asks for it with take_over takes the machine from another chat: work that runs or waits for a
+/// [Claude] yes or no is stopped first, and the work stays with its own chat, set aside, so that the calling chat never
+/// [Claude] carries it on.
+fn keep_to_its_chat(runner: &Mutex<JobRunner>, name: &str, args: &Map<String, Value>, chat: &Chat) -> Result<Gate> {
+    let (machine_name, subject) = (&identity().machine_name, &identity().machine_subject);
     let mut r = runner.lock().unwrap();
-    let job = r.current()?;
+    let Some(job) = r.current() else {
+        return Ok(Gate::Go);
+    };
     let uses = USES.contains(&name);
     let owner = match &job.chat {
         Some(owner) if owner.id == chat.id => {
             r.set_chat(&job.id, chat);
-            return None;
+            return Ok(Gate::Go);
         }
         None if uses => {
             r.set_chat(&job.id, chat);
-            return None;
+            return Ok(Gate::Go);
         }
-        None => return None,
+        None => return Ok(Gate::Go),
         Some(owner) => owner.clone(),
     };
-    if uses && args.get("take_over") == Some(&Value::Bool(true)) {
-        r.set_chat(&job.id, chat);
-        return None;
-    }
     let other = owner.name;
-    let busy = holds_machine(&job);
+    let busy = holds_machine(&job) && r.pushed_aside_by(&job.id).is_none();
+    let working = matches!(job.status, Status::Working | Status::Permission | Status::Held);
+    if busy && TAKES_OVER.contains(&name) && args.get("take_over") == Some(&Value::Bool(true)) {
+        if working {
+            r.stop(Some(&job.id))?;
+        }
+        r.push_aside(&job.id, &chat.name);
+        if name == "send_to_claude_code" {
+            return Ok(Gate::TookOver(other));
+        }
+        let text = if working {
+            format!("Stopped {machine_name}, which was working for another chat, \"{other}\". It is free for new work.")
+        } else {
+            format!("{subject} no longer waits for the answer in another chat, \"{other}\". It is free for new work.")
+        };
+        return Ok(Gate::Reply(ToolResult::ok(text)));
+    }
     let text = match name {
-        _ if busy => format!("{subject} is busy with another chat, \"{other}\"."),
+        _ if busy => format!("{} {}", busy_reason(&job, &other), after_busy(name, working)),
         "anything_waiting" => format!("Nothing needs you. {subject} is free for new work."),
-        "send_to_claude_code" if args.get("new_work") == Some(&Value::Bool(true)) => return None,
+        "send_to_claude_code" if args.get("new_work") == Some(&Value::Bool(true)) => return Ok(Gate::Go),
+        "send_to_claude_code" if args.get("take_over") == Some(&Value::Bool(true)) => return Ok(Gate::TookOver(other)),
         "stop" => format!("{subject} isn't working on anything for this chat, so there is nothing to stop."),
         _ => format!(
-            "{subject} is free for new work. Its latest work belongs to another chat, \"{other}\". To carry on with \
-             that work here, the user can switch to it: call get_status with take_over true. Otherwise, send new work \
-             with new_work true."
+            "{subject} is free for new work. Its latest work belongs to another chat, \"{other}\", and is not carried \
+             on here: to send something to {machine_name}, send it as new work, with new_work true."
         ),
     };
-    Some(ToolResult::ok(text))
+    Ok(Gate::Reply(ToolResult::ok(text)))
 }
 
 fn run(runner: &Mutex<JobRunner>, name: &str, args: &Map<String, Value>) -> Result<ToolResult> {
@@ -461,11 +536,15 @@ fn run(runner: &Mutex<JobRunner>, name: &str, args: &Map<String, Value>) -> Resu
     let me = identity();
     let (machine_name, subject) = (&me.machine_name, &me.machine_subject);
     let chat = chat_of(args);
-    if let Some(chat) = &chat
-        && let Some(reply) = keep_to_its_chat(runner, name, args, chat)
-    {
-        return Ok(reply);
-    }
+    let gate = match &chat {
+        Some(chat) => keep_to_its_chat(runner, name, args, chat)?,
+        None => Gate::Go,
+    };
+    let took_over_from = match gate {
+        Gate::Reply(reply) => return Ok(reply),
+        Gate::TookOver(other) => Some(other),
+        Gate::Go => None,
+    };
     match name {
         "send_to_claude_code" => {
             let message = js::text(args.get("message"));
@@ -477,7 +556,7 @@ fn run(runner: &Mutex<JobRunner>, name: &str, args: &Map<String, Value>) -> Resu
             // [Claude] Start new work in another folder than that of the current work, because Claude Code fixes the
             // [Claude] folder of a session when it starts.
             let fresh = match (&latest, &folder) {
-                _ if args.get("new_work") == Some(&Value::Bool(true)) => true,
+                _ if args.get("new_work") == Some(&Value::Bool(true)) || took_over_from.is_some() => true,
                 (None, _) => true,
                 (Some(latest), Some(folder)) => {
                     let runner = runner.lock().unwrap();
@@ -525,15 +604,18 @@ fn run(runner: &Mutex<JobRunner>, name: &str, args: &Map<String, Value>) -> Resu
                 let runner = runner.lock().unwrap();
                 (runner.home().to_path_buf(), runner.jobs_dir())
             };
+            let took_over = took_over_from
+                .map(|other| format!("Took {machine_name} over from another chat, \"{other}\". "))
+                .unwrap_or_default();
             let text = if job.status == Status::Working {
                 format!(
-                    "Sent to {machine_name} as new work, in {}. It's working on it.{}{}",
+                    "{took_over}Sent to {machine_name} as new work, in {}. It's working on it.{}{}",
                     place(&job, &home, &jobs_dir),
                     spoken_steps(&job, Some(0)),
                     heard_marker(&job)
                 )
             } else {
-                describe(&job, now_ms(), None)
+                format!("{took_over}{}", describe(&job, now_ms(), None))
             };
             Ok(tell(runner, &job, text))
         }

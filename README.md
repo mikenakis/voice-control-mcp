@@ -159,10 +159,15 @@ its menu has "Open log", "Restart", "About" and "Quit". It pulls and builds befo
   machine belongs to the chat that started it: only that chat hears its steps, questions and outcomes, and the
   push notifications are titled with its name. The work holds the machine while it works, waits for a yes or no or
   for the answer to a question, or is held for a restart; once it has finished, failed or been stopped, the machine
-  is free for new work from any chat at once, and the outcome waits for its own chat on the MCP server. Another chat is told that the machine is busy with that chat,
-  and nothing more; voice Claude never asks whether to stop that work or to take it over. A chat takes the work
-  over only with `take_over`, when the user asks unprompted to stop it or to take it over. Work started in
-  a terminal belongs to no chat until a chat uses it.
+  is free for new work from any chat at once, and the outcome waits for its own chat on the MCP server. Another chat is
+  told why the machine is busy: the name of that chat, whether the machine works for it or waits there for the user,
+  and, when it waits for an answer, what its last turn said, with its question, but not its reference, so that only
+  the chat of the question can answer it; telling it does not count as the chat of the question having heard it.
+  When the user wanted to give the machine work, voice Claude then asks whether to take over: `send_to_claude_code`
+  with `take_over` stops the work of the other chat if the machine works on it, and sends the message as new work of
+  the calling chat. The work of the other chat is set aside, never carried on by the calling chat, and a wait of the
+  other chat says that its work was set aside; `stop` with `take_over` only stops that work. Work started in a
+  terminal belongs to no chat until a chat uses it.
 - **Voice Claude never hears of jobs**, only of machines. Each machine runs one job at a time and keeps only the latest.
 - **No worktrees.** A job works in the real folder, on the current branch; git is the undo.
 - **One agent token** for all machines: a machine could claim the name of another, which is accepted because all the

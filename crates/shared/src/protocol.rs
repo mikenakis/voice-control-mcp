@@ -135,10 +135,14 @@ Each machine works on one thing at a time, keeps only its current work, and take
   needs chat_id and it isn't already written in this chat, first hand the lookup of chat_id and chat_name to the
   background agent, which writes them into the chat; then use them for every call. Never give up because chat_id
   is unknown.
-- A machine busy with the work of another chat says so, with the name of that chat. Tell the user only that it is
-  busy with that chat, naming the chat, and stop there. Never ask anything about it, at any time: not whether to
-  stop that work, nor whether to switch to it or take it over. Set take_over true (on stop, to stop that work, or
-  on get_status, to take it over) only when the user asks for that unprompted.
+- A machine busy with the work of another chat says why: the name of that chat, whether the machine is working
+  for it or waiting there for the user, and, when it waits for an answer, what its last turn said, with its
+  question. Tell the user this, in a few words. Never answer that question here: it belongs to the other chat.
+  When the user wanted to give the machine work, then ask whether to take over, like \"Shall I take over?\";
+  when the user only asked how things are, ask nothing. Taking over means that this chat takes the machine and
+  goes on with what the user asked here; the other chat is set aside, and its work is not carried on here. If
+  the user says yes, send again with take_over true, which stops that work first if the machine is working on it.
+  To only stop that work, when the user asks for that, call stop with take_over true.
 - machine: the name of the machine, like \"{example}\". Leave it out to mean {main} for new work, and the
   machine that this chat last sent something to for everything else. Set it only when the user names a machine;
   never send anything to another machine on your own.
@@ -338,16 +342,23 @@ fn chat_parameters() -> [(&'static str, Value); 2] {
     ]
 }
 
-/// [Claude] Returns `properties` with the chat parameters added, and with take_over when `takes_over`.
-fn with_chat(properties: Value, takes_over: bool) -> Value {
+/// [Claude] Is the description of take_over on send_to_claude_code.
+const SEND_TAKE_OVER: &str = "Optional: true only when the machine is busy with another chat and the user said yes to taking over: this chat takes the machine, stops the work of the other chat if the machine is working on it, and sends the message as new work of this chat. The work of the other chat is set aside, not carried on.";
+
+/// [Claude] Is the description of take_over on stop.
+const STOP_TAKE_OVER: &str = "Optional: true only when the machine is busy with another chat and the user asked to stop that work anyway: stops it and sets the other chat aside, without carrying its work on here.";
+
+/// [Claude] Returns `properties` with the chat parameters added, and with take_over described by `take_over`, if
+/// [Claude] given.
+fn with_chat(properties: Value, take_over: Option<&str>) -> Value {
     let mut map = properties.as_object().cloned().unwrap_or_default();
     for (name, schema) in chat_parameters() {
         map.insert(name.to_string(), schema);
     }
-    if takes_over {
+    if let Some(take_over) = take_over {
         map.insert(
             "take_over".to_string(),
-            json!({ "type": "boolean", "description": "Optional: true only when the user asked unprompted to stop, or to take over, the work of another chat on this machine: this chat takes that work over first. Never ask the user about it." }),
+            json!({ "type": "boolean", "description": take_over }),
         );
     }
     Value::Object(map)
@@ -366,8 +377,8 @@ pub fn actions(c: &Config) -> Vec<ActionDef> {
         "type": "string",
         "description": format!("Optional: the name of the machine, like \"{}\", only when the user names it. Default: \"{}\" for new work, else the machine that this chat last sent something to.", example_machine(c), c.default_machine),
     });
-    let obj = |properties: Value, required: &[&str], takes_over: bool| {
-        obj(with_chat(properties, takes_over), &required_with_chat(required))
+    let obj = |properties: Value, required: &[&str], take_over: Option<&str>| {
+        obj(with_chat(properties, take_over), &required_with_chat(required))
     };
     vec![
         ActionDef {
@@ -381,7 +392,7 @@ pub fn actions(c: &Config) -> Vec<ActionDef> {
                     "machine": machine,
                 }),
                 &["message"],
-                true,
+                Some(SEND_TAKE_OVER),
             ),
         },
         ActionDef {
@@ -393,13 +404,13 @@ pub fn actions(c: &Config) -> Vec<ActionDef> {
                     "after": { "type": "integer", "minimum": 0, "description": "The step number from \"(Heard up to step N.)\" in the last reply that had one: only later steps are told. Leave it out if there was none." },
                 }),
                 &[],
-                true,
+                None,
             ),
         },
         ActionDef {
             name: "anything_waiting",
             description: "Everything that needs the user, on every connected machine: a yes or no, a question, a failure, and what is being worked on, if anything. Call it only when the user asks about all the machines, or whether anything anywhere needs the user; for a status check, use get_status for the machine this conversation is working with.".to_string(),
-            parameters: obj(json!({}), &[], false),
+            parameters: obj(json!({}), &[], None),
         },
         ActionDef {
             name: "answer",
@@ -410,13 +421,13 @@ pub fn actions(c: &Config) -> Vec<ActionDef> {
                     "answer": { "type": "string", "description": "yes or no for a permission question; otherwise the reply of the user." },
                 }),
                 &["ref", "answer"],
-                true,
+                None,
             ),
         },
         ActionDef {
             name: "stop",
             description: "Stop a machine that is working or waiting for a yes or no, only when the user asks: interrupts Claude Code (like Esc) and answers no to any question it was waiting on. Frees the machine for new work; the stopped work can be carried on later with a message without new_work. Stopping a machine that is not working does nothing.".to_string(),
-            parameters: obj(json!({ "machine": machine }), &[], true),
+            parameters: obj(json!({ "machine": machine }), &[], Some(STOP_TAKE_OVER)),
         },
     ]
 }
@@ -433,10 +444,7 @@ pub fn wait_action(c: &Config) -> ActionDef {
         description: format!(
             "Waits until the work of this chat on a machine finishes, fails, is stopped, or asks something, and then tells that outcome; if none of that happens within {MAX_WAIT_SECONDS} s, it answers \"Nothing yet\". Only the background agent of a machine calls it (see Waiting), never the turn that talks to the user. If the outcome has already been told in this chat, it says so, and then nothing is to be told again. Call it with parameters only; it has no actions."
         ),
-        parameters: obj(
-            with_chat(json!({ "machine": machine }), false),
-            &required_with_chat(&[]),
-        ),
+        parameters: obj(with_chat(json!({ "machine": machine }), None), &required_with_chat(&[])),
     }
 }
 
@@ -840,7 +848,7 @@ mod tests {
     fn the_schema_is_written_in_the_order_of_the_typescript_version() {
         assert_eq!(
             action("get_status").parameters.to_string(),
-            r#"{"type":"object","properties":{"machine":{"type":"string","description":"Optional: the name of the machine, like \"vega\", only when the user names it. Default: \"orion\" for new work, else the machine that this chat last sent something to."},"after":{"type":"integer","minimum":0,"description":"The step number from \"(Heard up to step N.)\" in the last reply that had one: only later steps are told. Leave it out if there was none."},"chat_id":{"type":"string","description":"The ID of this chat: the ID at the end of its address (https://claude.ai/chat/<ID>), as read_conversation gives it. Never guessed."},"chat_name":{"type":"string","description":"The name of this chat: its title, as read_conversation gives it."},"take_over":{"type":"boolean","description":"Optional: true only when the user asked unprompted to stop, or to take over, the work of another chat on this machine: this chat takes that work over first. Never ask the user about it."}},"required":["chat_id","chat_name"],"additionalProperties":false}"#
+            r#"{"type":"object","properties":{"machine":{"type":"string","description":"Optional: the name of the machine, like \"vega\", only when the user names it. Default: \"orion\" for new work, else the machine that this chat last sent something to."},"after":{"type":"integer","minimum":0,"description":"The step number from \"(Heard up to step N.)\" in the last reply that had one: only later steps are told. Leave it out if there was none."},"chat_id":{"type":"string","description":"The ID of this chat: the ID at the end of its address (https://claude.ai/chat/<ID>), as read_conversation gives it. Never guessed."},"chat_name":{"type":"string","description":"The name of this chat: its title, as read_conversation gives it."}},"required":["chat_id","chat_name"],"additionalProperties":false}"#
         );
     }
 
