@@ -6,7 +6,7 @@ use crate::routing::KnownMachine;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use voice_control_shared::protocol::ToolResult;
+use voice_control_shared::protocol::{Outcome, ToolResult};
 use voice_control_shared::{Config, capital};
 
 /// [Claude] Is how long a call waits for the answer of a machine.
@@ -153,6 +153,37 @@ pub fn machines_from(stored: Value) -> Machines {
         .into_iter()
         .filter_map(|(key, entry)| Some((key, serde_json::from_value(entry).ok()?)))
         .collect()
+}
+
+/// [Claude] Returns the refusal of send_to_claude_code while machines wait for the answers to questions of the calling
+/// [Claude] chat: each question `(name of the machine, Outcome)`, and the three ways to deal with it.
+/// [Claude] The refusal names the questions in `heard`, because it tells them.
+pub fn questions_first(questions: &[(String, Outcome)]) -> ToolResult {
+    let names: Vec<&str> = questions.iter().map(|(name, _)| name.as_str()).collect();
+    let told: Vec<&str> = questions.iter().map(|(_, q)| q.text.as_str()).collect();
+    let (waits, them) = if questions.len() == 1 {
+        (
+            format!("{} waits for the answer to a question of this chat", names[0]),
+            "the question",
+        )
+    } else {
+        (
+            format!("{} wait for the answers to questions of this chat", names.join(" and ")),
+            "each question",
+        )
+    };
+    ToolResult {
+        heard: questions.iter().map(|(_, q)| q.key.clone()).collect(),
+        ..ToolResult::error(format!(
+            "Nothing was sent, because {waits}:\n\n{}\n\nTell the user {them}, unless the user has already heard \
+             it. Then deal with {them} in one of three ways, and send again:\n1. When the user has answered it, call \
+             answer with its ref and the words of the user.\n2. When the user doesn't want it answered any more, or \
+             has settled the matter some other way or moved on, call drop_question with its ref: this frees the \
+             machine.\n3. When you have told the user and wait for the answer, call asked_user with its ref: the \
+             machine stays busy, and this chat can send work to other machines meanwhile.",
+            told.join("\n\n")
+        ))
+    }
 }
 
 /// [Claude] Returns `result` with the progress updates of the machines before it: each progress update
@@ -310,6 +341,49 @@ mod tests {
             "Progress update from the NUC: The NUC finished. Done.\n\nProgress update from Vega: Vega failed. No disk.\n\nNow, your question: Vega is working on: tests."
         );
         assert!(with_progress_updates(&updates, ToolResult::error("Lyra isn't connected.")).is_error);
+    }
+
+    #[test]
+    fn send_to_claude_code_is_refused_with_each_open_question_of_the_chat_and_the_three_ways_out() {
+        let question = |key: &str, text: &str| Outcome {
+            chat_id: "c".into(),
+            key: key.into(),
+            text: text.into(),
+        };
+        let one = questions_first(&[(
+            "Vega".into(),
+            question(
+                "vega:m2:question:1:1",
+                "Vega asked: Which program opens the images? (Ref vega.kqfa.)",
+            ),
+        )]);
+        assert!(one.is_error);
+        assert_eq!(one.heard, ["vega:m2:question:1:1"]);
+        assert_eq!(
+            one.text,
+            "Nothing was sent, because Vega waits for the answer to a question of this chat:\n\nVega asked: Which \
+             program opens the images? (Ref vega.kqfa.)\n\nTell the user the question, unless the user has already \
+             heard it. Then deal with the question in one of three ways, and send again:\n1. When the user has \
+             answered it, call answer with its ref and the words of the user.\n2. When the user doesn't want it \
+             answered any more, or has settled the matter some other way or moved on, call drop_question with its \
+             ref: this frees the machine.\n3. When you have told the user and wait for the answer, call asked_user \
+             with its ref: the machine stays busy, and this chat can send work to other machines meanwhile."
+        );
+        let two = questions_first(&[
+            (
+                "Vega".into(),
+                question("vega:m2:question:1:1", "Vega asked: Which? (Ref vega.kqfa.)"),
+            ),
+            (
+                "Orion".into(),
+                question("orion:j4:question:2:1", "Orion asked: Where? (Ref orion.bcde.)"),
+            ),
+        ]);
+        assert_eq!(two.heard.len(), 2);
+        assert!(two.text.starts_with(
+            "Nothing was sent, because Vega and Orion wait for the answers to questions of this chat:\n\nVega asked: \
+             Which? (Ref vega.kqfa.)\n\nOrion asked: Where? (Ref orion.bcde.)\n\nTell the user each question,"
+        ));
     }
 
     #[test]

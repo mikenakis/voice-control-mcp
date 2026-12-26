@@ -8,8 +8,8 @@
 use crate::interop::{self, to_js};
 use crate::relay::{
     CALL_TIMEOUT_MS, KEPT_OUTCOME_PREFIX, KeptOutcome, MACHINES_KEY, Machines, RESTART_POLL_MS, SeenMachine,
-    kept_outcome_key, last_machine_key, machine_late, machines_from, name_of, offline, settle_wait, status, untold,
-    wait_timeout_ms, with_progress_updates,
+    kept_outcome_key, last_machine_key, machine_late, machines_from, name_of, offline, questions_first, settle_wait,
+    status, untold, wait_timeout_ms, with_progress_updates,
 };
 use crate::routing::{WaitingReply, agent_of, join_waiting, route_of};
 use crate::worker::configure;
@@ -22,8 +22,9 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 use voice_control_shared::protocol::{
-    AgentToServer, MAX_WAIT_SECONDS, Outcome, RESTART_CLOSE_CODE, RESTART_HOLD_SECONDS, ServerToAgent,
-    TAKE_OUTCOME_ACTION, ToolResult, WAIT_ACTION, WAIT_SECONDS_PARAMETER,
+    AgentToServer, CONTINUES_PARAMETER, MAX_WAIT_SECONDS, OF_CHAT_PARAMETER, OPEN_QUESTION_ACTION, Outcome,
+    RESTART_CLOSE_CODE, RESTART_HOLD_SECONDS, ServerToAgent, TAKE_OUTCOME_ACTION, ToolResult, WAIT_ACTION,
+    WAIT_SECONDS_PARAMETER,
 };
 use voice_control_shared::{Config, capital, js};
 use worker::{
@@ -239,14 +240,23 @@ impl Relay {
             let last_key = last_machine_key(&chat_id);
             let last_machine: Option<String> = self.state.storage().get(&last_key).await?;
             let machine = route_of(&config, name, &args, last_machine.as_deref());
-            // [Claude] Leave out the machine, because the daemon has no use for it.
-            let mut forwarded = args;
-            forwarded.remove("machine");
-            let result = self.call_on(&machine, name, forwarded).await?;
-            if name == "send_to_claude_code" && !result.is_error {
-                self.state.storage().put(&last_key, &machine).await?;
+            let questions = if name == "send_to_claude_code" {
+                self.open_questions(&chat_id, &machine, &args).await?
+            } else {
+                Vec::new()
+            };
+            if questions.is_empty() {
+                // [Claude] Leave out the machine, because the daemon has no use for it.
+                let mut forwarded = args;
+                forwarded.remove("machine");
+                let result = self.call_on(&machine, name, forwarded).await?;
+                if name == "send_to_claude_code" && !result.is_error {
+                    self.state.storage().put(&last_key, &machine).await?;
+                }
+                result
+            } else {
+                questions_first(&questions)
             }
-            result
         };
         self.forget_heard(&chat_id, &result.heard).await?;
         Ok(with_progress_updates(&untold(&outcomes, &result.heard), result))
@@ -423,6 +433,43 @@ impl Relay {
             storage.delete_multiple(expired).await?;
         }
         Ok(())
+    }
+
+    /// [Claude] Returns the questions of the chat `chat_id` that the connected machines wait on, and that the chat has
+    /// [Claude] neither answered, nor dropped, nor said that it asked the user about, each with the name of its machine.
+    /// [Claude] A message for `machine` (`args`) that goes on with the work there answers the question of that machine
+    /// [Claude] itself, so that question is left out.
+    /// [Claude] A machine that answers with an error, or not in time, has no question here, because its daemon may not
+    /// [Claude] know OPEN_QUESTION_ACTION yet, and a check must never stop work that it cannot judge.
+    async fn open_questions(
+        &self,
+        chat_id: &str,
+        machine: &str,
+        args: &Map<String, Value>,
+    ) -> Result<Vec<(String, Outcome)>> {
+        let continues = args.get("new_work") != Some(&Value::Bool(true))
+            && args.get("take_over") != Some(&Value::Bool(true))
+            && js::text(args.get("folder")).trim().is_empty();
+        let online = self.online();
+        let replies = join_all(online.iter().map(async |m| {
+            let mut asked = Map::new();
+            asked.insert(OF_CHAT_PARAMETER.to_string(), json!(chat_id));
+            asked.insert(CONTINUES_PARAMETER.to_string(), json!(continues && m == machine));
+            (m, self.call_on(m, OPEN_QUESTION_ACTION, asked).await)
+        }))
+        .await;
+        let machines = self.machines().await?;
+        let mut questions = Vec::new();
+        for (m, reply) in replies {
+            let Ok(reply) = reply else { continue };
+            if reply.is_error {
+                continue;
+            }
+            if let Ok(question) = serde_json::from_str::<Outcome>(&reply.text) {
+                questions.push((name_of(&machines, m), question));
+            }
+        }
+        Ok(questions)
     }
 
     async fn anything_waiting(&self, args: &Map<String, Value>) -> Result<ToolResult> {

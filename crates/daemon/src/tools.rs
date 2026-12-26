@@ -9,7 +9,7 @@ use crate::folders::resolve_folder;
 use crate::identity::identity;
 use crate::jobs::{JobRunner, latest_step, question_in};
 use crate::now_ms;
-use crate::store::{Chat, Job, ProgressStep, Status};
+use crate::store::{Chat, Job, ProgressStep, QuestionHandling, Status};
 use regex::Regex;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
@@ -18,7 +18,8 @@ use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 use voice_control_shared::js;
 use voice_control_shared::protocol::{
-    MAX_WAIT_SECONDS, Outcome, TAKE_OUTCOME_ACTION, ToolResult, WAIT_ACTION, WAIT_SECONDS_PARAMETER, WAIT_TOOL,
+    CONTINUES_PARAMETER, MAX_WAIT_SECONDS, OF_CHAT_PARAMETER, OPEN_QUESTION_ACTION, Outcome, TAKE_OUTCOME_ACTION,
+    ToolResult, WAIT_ACTION, WAIT_SECONDS_PARAMETER, WAIT_TOOL,
 };
 
 /// [Claude] Returns a folder as the user hears it: "the jobs folder" for the jobs folder `jobs_dir`, a path under home
@@ -144,18 +145,14 @@ pub fn describe(job: &Job, now: u64, after: Option<u64>) -> String {
             ref_of(job)
         ),
         Status::Question => {
-            // [Claude] Say the text above the question line too, because a job explains its question there, and the
-            // [Claude] bare question would leave the user without it.
-            let reply = job.last_reply.as_deref().unwrap_or("").trim();
-            let Some(question) = question_in(reply) else {
-                return format!("{subject} asked: {reply} (Ref {}.)", ref_of(job));
-            };
-            let explanation = reply[..reply.rfind('\n').map_or(0, |i| i + 1)].trim();
-            let asked = format!("asked: {question} (Ref {}.)", ref_of(job));
-            if explanation.is_empty() {
-                format!("{subject} {asked}")
+            let asked = describe_question(job);
+            if job.question_handling == Some(QuestionHandling::Dropped) {
+                format!(
+                    "{subject} is free for new work, because this chat dropped its question, which can still be \
+                     answered. {asked}"
+                )
             } else {
-                format!("{subject} wrote: {explanation}\n\nThen it {asked}")
+                asked
             }
         }
         Status::Done => format!("{subject} finished. {}", job.last_reply.as_deref().unwrap_or(""))
@@ -169,6 +166,24 @@ pub fn describe(job: &Job, now: u64, after: Option<u64>) -> String {
             "{subject} holds this until Voice Control MCP has restarted to apply an update. It starts by itself as soon as \
              Voice Control MCP is back, in a few seconds."
         ),
+    }
+}
+
+/// [Claude] Returns the question that `job` waits on, as voice Claude hears it, with its reference.
+/// [Claude] The text above the question line is told too, because a job explains its question there, and the bare
+/// [Claude] question would leave the user without it.
+fn describe_question(job: &Job) -> String {
+    let subject = &identity().machine_subject;
+    let reply = job.last_reply.as_deref().unwrap_or("").trim();
+    let Some(question) = question_in(reply) else {
+        return format!("{subject} asked: {reply} (Ref {}.)", ref_of(job));
+    };
+    let explanation = reply[..reply.rfind('\n').map_or(0, |i| i + 1)].trim();
+    let asked = format!("asked: {question} (Ref {}.)", ref_of(job));
+    if explanation.is_empty() {
+        format!("{subject} {asked}")
+    } else {
+        format!("{subject} wrote: {explanation}\n\nThen it {asked}")
     }
 }
 
@@ -239,6 +254,37 @@ fn take_outcome(runner: &Mutex<JobRunner>) -> ToolResult {
         chat_id: chat.id,
         key: outcome_key(&job),
         text: describe(&job, now_ms(), None),
+    };
+    ToolResult::ok(serde_json::to_string(&outcome).expect("an outcome always serializes"))
+}
+
+/// [Claude] Hands to the MCP server the question that the machine waits on for the chat named in OF_CHAT_PARAMETER, as
+/// [Claude] the JSON text of an Outcome, when the chat has neither dropped it nor said that it asked the user about it;
+/// [Claude] the text is empty otherwise.
+/// [Claude] A question that no longer holds the machine (asked before a restart, or set aside by another chat) is left
+/// [Claude] out, because the machine no longer waits for it, and so is a question that the request for work answers
+/// [Claude] itself (CONTINUES_PARAMETER).
+/// [Claude] The question is counted as told, because the MCP server refuses the request with it.
+fn open_question(runner: &Mutex<JobRunner>, args: &Map<String, Value>) -> ToolResult {
+    let of_chat = js::text(args.get(OF_CHAT_PARAMETER)).trim().to_lowercase();
+    let mut r = runner.lock().unwrap();
+    let Some(job) = r.current() else {
+        return ToolResult::ok("");
+    };
+    let open = job.status == Status::Question
+        && job.chat.as_ref().is_some_and(|c| c.id == of_chat)
+        && holds_machine(&job)
+        && job.question_handling.is_none()
+        && r.pushed_aside_by(&job.id).is_none()
+        && args.get(CONTINUES_PARAMETER) != Some(&Value::Bool(true));
+    if !open {
+        return ToolResult::ok("");
+    }
+    r.outcome_heard(&job.id, job.status);
+    let outcome = Outcome {
+        chat_id: of_chat,
+        key: outcome_key(&job),
+        text: describe_question(&job),
     };
     ToolResult::ok(serde_json::to_string(&outcome).expect("an outcome always serializes"))
 }
@@ -389,19 +435,26 @@ pub fn chat_of(args: &Map<String, Value>) -> Option<Chat> {
 }
 
 /// [Claude] Returns whether a job holds the machine for its chat: while it works, waits for a yes or no or for the
-/// [Claude] answer to a question asked since Voice Control MCP last started, or is held for a restart.
+/// [Claude] answer to a question asked since Voice Control MCP last started and not dropped, or is held for a restart.
 /// [Claude] Once it has finished, failed or been stopped, the machine is free for any chat at once, because the MCP
 /// [Claude] server keeps the outcome for the chat of the job until that chat hears it.
 pub fn holds_machine(job: &Job) -> bool {
     match job.status {
         Status::Working | Status::Permission | Status::Held => true,
-        Status::Question => !job.asked_before_restart,
+        Status::Question => !job.asked_before_restart && job.question_handling != Some(QuestionHandling::Dropped),
         Status::Done | Status::Failed | Status::Stopped => false,
     }
 }
 
 /// [Claude] Are the actions with which a chat uses the current work of a machine, and which take over work of no chat.
-const USES: [&str; 4] = ["send_to_claude_code", "get_status", "answer", "stop"];
+const USES: [&str; 6] = [
+    "send_to_claude_code",
+    "get_status",
+    "answer",
+    "stop",
+    "drop_question",
+    "asked_user",
+];
 
 /// [Claude] Are the actions that take the machine over from another chat with take_over: send_to_claude_code, to
 /// [Claude] send new work of the calling chat, and stop, to only free the machine.
@@ -518,9 +571,43 @@ fn keep_to_its_chat(runner: &Mutex<JobRunner>, name: &str, args: &Map<String, Va
     Ok(Gate::Reply(ToolResult::ok(text)))
 }
 
+/// [Claude] Says whether the question that a call names (`ref`) is the one that the machine waits on.
+enum Named {
+    /// [Claude] It is: the job that asked it, and its reference.
+    Asked(Box<Job>, String),
+    /// [Claude] It is not, or no longer: this is the reply.
+    Ignored(ToolResult),
+}
+
+/// [Claude] Returns whether the question that the call `args` names in `ref` is the one that the machine waits on; `verb`
+/// [Claude] says how the call relates to it ("answers").
+/// [Claude] A call that names another question is ignored, with the current work as the reply, because the app may
+/// [Claude] send a call again after the question has changed.
+fn question_named(runner: &Mutex<JobRunner>, args: &Map<String, Value>, verb: &str) -> Result<Named> {
+    let asked = js::without_whitespace(&js::text(args.get("ref"))).to_lowercase();
+    if asked.is_empty() {
+        return Err(VoiceControlError::new(format!(
+            "Say which question this {verb}: its reference, like {}.abcd, as the status gave it.",
+            identity().machine
+        )));
+    }
+    let job = current(runner)?;
+    if question_ref(&job).as_deref() != Some(asked.as_str()) {
+        let text = format!(
+            "Ignored: that question is already answered or no longer asked. {}",
+            describe(&job, now_ms(), None)
+        );
+        return Ok(Named::Ignored(tell(runner, &job, text)));
+    }
+    Ok(Named::Asked(Box::new(job), asked))
+}
+
 fn run(runner: &Mutex<JobRunner>, name: &str, args: &Map<String, Value>) -> Result<ToolResult> {
     if name == TAKE_OUTCOME_ACTION {
         return Ok(take_outcome(runner));
+    }
+    if name == OPEN_QUESTION_ACTION {
+        return Ok(open_question(runner, args));
     }
     if name == WAIT_ACTION {
         let Some(chat) = chat_of(args) else {
@@ -633,6 +720,9 @@ fn run(runner: &Mutex<JobRunner>, name: &str, args: &Map<String, Value>) -> Resu
             };
             let text = match &job {
                 None => format!("Nothing needs you. {}", nothing_sent()),
+                Some(job) if job.question_handling == Some(QuestionHandling::Dropped) => {
+                    format!("Nothing needs you right now. {}", describe(job, now_ms(), None))
+                }
                 Some(job) if matches!(job.status, Status::Permission | Status::Question | Status::Failed) => {
                     describe(job, now_ms(), None)
                 }
@@ -656,21 +746,10 @@ fn run(runner: &Mutex<JobRunner>, name: &str, args: &Map<String, Value>) -> Resu
             if answer.is_empty() {
                 return Err(VoiceControlError::new("The answer is empty."));
             }
-            let asked = js::without_whitespace(&js::text(args.get("ref"))).to_lowercase();
-            if asked.is_empty() {
-                return Err(VoiceControlError::new(format!(
-                    "Say which question this answers: its reference, like {}.abcd, as the status gave it.",
-                    me.machine
-                )));
-            }
-            let job = current(runner)?;
-            if question_ref(&job).as_deref() != Some(asked.as_str()) {
-                let text = format!(
-                    "Ignored: that question is already answered or no longer asked. {}",
-                    describe(&job, now_ms(), None)
-                );
-                return Ok(tell(runner, &job, text));
-            }
+            let (job, asked) = match question_named(runner, args, "answers")? {
+                Named::Asked(job, asked) => (*job, asked),
+                Named::Ignored(reply) => return Ok(reply),
+            };
             let before = job.last_step.unwrap_or(0);
             if job.status == Status::Permission {
                 let yes = if YES.is_match(&answer) {
@@ -734,6 +813,35 @@ fn run(runner: &Mutex<JobRunner>, name: &str, args: &Map<String, Value>) -> Resu
             Ok(ToolResult::ok(format!(
                 "Stopped {machine_name}. It can take new work now, or carry on with this work when you send it more."
             )))
+        }
+
+        "drop_question" | "asked_user" => {
+            // [Claude] Idempotent like answer, because the app may send the same call again.
+            let job = match question_named(runner, args, "is about")? {
+                Named::Asked(job, _) => *job,
+                Named::Ignored(reply) => return Ok(reply),
+            };
+            if job.status != Status::Question {
+                return Ok(ToolResult::error(format!(
+                    "{subject} waits for a yes or no, not for the answer to a question: answer it, or stop {machine_name}."
+                )));
+            }
+            let mut r = runner.lock().unwrap();
+            r.outcome_heard(&job.id, job.status);
+            let text = if name == "drop_question" {
+                r.handle_question(&job.id, QuestionHandling::Dropped);
+                format!(
+                    "Dropped the question: {machine_name} no longer waits for its answer, and is free for new work. \
+                     The question can still be answered later."
+                )
+            } else {
+                r.handle_question(&job.id, QuestionHandling::WithUser);
+                format!(
+                    "Noted that the user has been asked. {subject} keeps waiting for the answer, and stays busy until \
+                     then; this chat can send work to other machines meanwhile."
+                )
+            };
+            Ok(ToolResult::ok(text))
         }
 
         _ => Ok(ToolResult::error(format!("Unknown action {name}."))),

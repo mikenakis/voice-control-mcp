@@ -41,6 +41,17 @@ impl Status {
     }
 }
 
+/// [Claude] Represents what the chat of a job did with the question that the job waits on, other than answering it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum QuestionHandling {
+    /// [Claude] The chat dropped the question: it no longer holds the machine, but the chat can still answer it.
+    Dropped,
+    /// [Claude] The chat asked the user and waits for the answer: the question still holds the machine, and the chat
+    /// [Claude] may send work to other machines meanwhile.
+    WithUser,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PermissionAsk {
@@ -142,6 +153,10 @@ pub struct Job {
     /// [Claude] Every change of status clears it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub asked_before_restart: bool,
+    /// [Claude] What the chat of the job did with the question that the job waits on, other than answering it.
+    /// [Claude] Every change of status clears it, so that it applies only to the question asked when it was set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question_handling: Option<QuestionHandling>,
     /// [Claude] The chat that the job belongs to: only that chat hears its steps and outcomes.
     /// [Claude] Nothing for a job started in a terminal, or before jobs belonged to chats.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -186,6 +201,7 @@ impl Job {
             queued: None,
             outcome_heard: false,
             asked_before_restart: false,
+            question_handling: None,
             chat: None,
             created_at: now,
             updated_at: now,

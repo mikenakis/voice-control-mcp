@@ -168,6 +168,16 @@ its menu has "Open log", "Restart", "About" and "Quit". It pulls and builds befo
   the calling chat. The work of the other chat is set aside, never carried on by the calling chat, and a wait of the
   other chat says that its work was set aside; `stop` with `take_over` only stops that work. Work started in a
   terminal belongs to no chat until a chat uses it.
+- **A chat deals with the questions of its machines.** A question that nobody answers would hold its machine
+  forever, so the chat that a question belongs to deals with it in one of three ways: it answers it (`answer`); it
+  drops it (`drop_question`), which frees the machine, while the question can still be answered later; or it says
+  that it has asked the user and waits for the answer (`asked_user`), which keeps the machine busy. Until it does,
+  the MCP server refuses `send_to_claude_code` of that chat to every machine, with the question and the three ways
+  out: before passing the call on, it asks every connected machine for an open question of that chat
+  (`open_question`, not an action of `multitool`). A message that goes on with the work of the machine that asks is
+  not refused, because it answers the question itself. Every other action goes on working. Voice Control MCP cannot
+  check that the chat really told the user, and a chat that never calls again is never refused; a question on a
+  machine that is not connected is not seen.
 - **Voice Claude never hears of jobs**, only of machines. Each machine runs one job at a time and keeps only the latest.
 - **No worktrees.** A job works in the real folder, on the current branch; git is the undo.
 - **One agent token** for all machines: a machine could claim the name of another, which is accepted because all the

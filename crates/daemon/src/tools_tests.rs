@@ -690,6 +690,146 @@ fn a_question_holds_the_machine_until_it_is_answered() {
     );
 }
 
+/// [Claude] Returns the question that open_question hands to the MCP server for the chat named `chat`, or nothing;
+/// [Claude] `continues` says that the request for work goes on with the work of the machine.
+fn open(t: &Harness, chat: &str, continues: bool) -> Option<Outcome> {
+    let text = t.text(
+        "open_question",
+        json!({ "of_chat": chat_id(chat), "continues": continues }),
+    );
+    (!text.is_empty()).then(|| serde_json::from_str(&text).unwrap())
+}
+
+#[test]
+fn open_question_hands_over_the_question_of_the_chat_until_the_chat_deals_with_it() {
+    // [Claude] Reproduce a machine on 2026-12-26 that stayed busy for hours with a question that its chat never told
+    // [Claude] the user: the chat sent work to another machine instead, which the MCP server now refuses while the
+    // [Claude] daemon hands over the question.
+    let t = setup();
+    assert_eq!(open(&t, "Plans", false), None);
+    t.call(
+        "send_to_claude_code",
+        in_chat("Plans", json!({ "message": "check the trash folder" })),
+    );
+    assert_eq!(open(&t, "Plans", false), None);
+    t.stop(0, "Nothing is wrong here.\nQUESTION: Which program opens the images?");
+    assert_eq!(open(&t, "Garden", false), None);
+    // [Claude] A message that goes on with the work answers the question itself.
+    assert_eq!(open(&t, "Plans", true), None);
+    assert!(!t.current().outcome_heard);
+    let question = open(&t, "Plans", false).unwrap();
+    assert_eq!(question.chat_id, chat_id("Plans"));
+    assert_eq!(question.key, outcome_key(&t.current()));
+    assert!(
+        question.text.starts_with(
+            "Orion wrote: Nothing is wrong here.\n\nThen it asked: Which program opens the images? (Ref orion."
+        ),
+        "{}",
+        question.text
+    );
+    // [Claude] The question counts as told, and is handed over again until the chat deals with it.
+    assert!(t.current().outcome_heard);
+    assert_eq!(taken(&t), None);
+    assert_eq!(open(&t, "Plans", false), Some(question.clone()));
+    let r = ref_in(&question.text);
+    // [Claude] Saying that the user has been asked ends the refusal, and the machine stays busy.
+    assert_eq!(
+        t.text("asked_user", in_chat("Plans", json!({ "ref": r }))),
+        "Noted that the user has been asked. Orion keeps waiting for the answer, and stays busy until then; this chat \
+         can send work to other machines meanwhile."
+    );
+    assert_eq!(open(&t, "Plans", false), None);
+    assert!(
+        t.text("get_status", in_chat("Garden", json!({})))
+            .starts_with("Orion is busy with another chat, \"Plans\": it is waiting there for the answer of the user.")
+    );
+    // [Claude] A new question is handed over again.
+    t.call("answer", in_chat("Plans", json!({ "ref": r, "answer": "the viewer" })));
+    t.stop(0, "QUESTION: Which version?");
+    assert_eq!(t.current().question_handling, None);
+    assert!(open(&t, "Plans", false).is_some());
+}
+
+#[test]
+fn dropping_a_question_frees_the_machine_and_the_question_can_still_be_answered() {
+    let t = setup();
+    t.call(
+        "send_to_claude_code",
+        in_chat("Plans", json!({ "message": "check the trash folder" })),
+    );
+    t.stop(0, "QUESTION: Which program opens the images?");
+    let asked = t.text("get_status", in_chat("Plans", json!({})));
+    let r = ref_in(&asked);
+    // [Claude] Another chat cannot drop it.
+    assert_eq!(
+        t.text("drop_question", in_chat("Garden", json!({ "ref": r }))),
+        "Orion is busy with another chat, \"Plans\": it is waiting there for the answer of the user. Its last turn \
+         said: QUESTION: Which program opens the images? Tell the user this, and ask nothing about it."
+    );
+    assert!(
+        t.text("drop_question", in_chat("Plans", json!({ "ref": "orion.zzzz" })))
+            .starts_with("Ignored: that question is already answered or no longer asked. Orion asked:")
+    );
+    let dropped = "Dropped the question: Orion no longer waits for its answer, and is free for new work. The question \
+                   can still be answered later.";
+    assert_eq!(t.text("drop_question", in_chat("Plans", json!({ "ref": r }))), dropped);
+    // [Claude] Dropping again changes nothing, because the app may send the same call again.
+    assert_eq!(t.text("drop_question", in_chat("Plans", json!({ "ref": r }))), dropped);
+    assert_eq!(open(&t, "Plans", false), None);
+    assert_eq!(taken(&t), None);
+    assert_eq!(
+        t.text("get_status", in_chat("Plans", json!({}))),
+        format!(
+            "Orion is free for new work, because this chat dropped its question, which can still be answered. Orion \
+             asked: Which program opens the images? (Ref {r}.)"
+        )
+    );
+    assert!(
+        t.text("anything_waiting", in_chat("Plans", json!({})))
+            .starts_with("Nothing needs you right now. Orion is free for new work, because this chat dropped")
+    );
+    assert!(
+        t.text("get_status", in_chat("Garden", json!({})))
+            .starts_with("Orion is free for new work. Its latest work belongs to another chat, \"Plans\"")
+    );
+    // [Claude] Answering it later holds the machine again.
+    t.call("answer", in_chat("Plans", json!({ "ref": r, "answer": "the viewer" })));
+    assert_eq!(t.current().status, Status::Working);
+    assert!(
+        t.text("get_status", in_chat("Garden", json!({})))
+            .starts_with("Orion is busy with another chat, \"Plans\": it is working")
+    );
+}
+
+#[test]
+fn a_yes_or_no_cannot_be_dropped_or_left_with_the_user() {
+    let t = setup();
+    t.call(
+        "send_to_claude_code",
+        in_chat("Plans", json!({ "message": "something slow" })),
+    );
+    let id = t.current().id;
+    let _wait = t
+        .runner
+        .lock()
+        .unwrap()
+        .request_permission(
+            &id,
+            &json!({ "tool_name": "Bash", "tool_input": { "command": "sudo reboot" } }),
+        )
+        .unwrap();
+    let r = ref_in(&t.text("get_status", in_chat("Plans", json!({}))));
+    for action in ["drop_question", "asked_user"] {
+        let refused = t.call(action, in_chat("Plans", json!({ "ref": r })));
+        assert!(refused.is_error);
+        assert_eq!(
+            refused.text,
+            "Orion waits for a yes or no, not for the answer to a question: answer it, or stop Orion."
+        );
+    }
+    assert_eq!(t.current().status, Status::Permission);
+}
+
 #[test]
 fn a_question_asked_before_a_restart_no_longer_holds_the_machine_but_can_still_be_answered() {
     // [Claude] Reproduce Mistletoe on 2026-12-26: its work asked a question in one chat, the machine restarted, and

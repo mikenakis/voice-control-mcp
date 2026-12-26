@@ -17,7 +17,7 @@ use crate::session::{
     HookCommand, HookEvent, START_TIMEOUT_MS, SessionEvent, SessionEvents, SessionFactory, SessionHandle,
     SessionOptions,
 };
-use crate::store::{Chat, Job, PermissionAsk, ProgressStep, Status, Store};
+use crate::store::{Chat, Job, PermissionAsk, ProgressStep, QuestionHandling, Status, Store};
 use regex::Regex;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -602,6 +602,7 @@ impl JobRunner {
             if j.status != before {
                 j.outcome_heard = false;
                 j.asked_before_restart = false;
+                j.question_handling = None;
             }
         });
         self.restart_if_idle();
@@ -853,6 +854,12 @@ impl JobRunner {
         if self.job(id).is_some_and(|j| j.chat.as_ref() != Some(chat)) {
             self.o.store.update(id, |j| j.chat = Some(chat.clone()));
         }
+    }
+
+    /// [Claude] Records what the chat of the job `id` did with the question that the job waits on (see
+    /// [Claude] QuestionHandling).
+    pub fn handle_question(&mut self, id: &str, handling: QuestionHandling) {
+        self.o.store.update(id, |j| j.question_handling = Some(handling));
     }
 
     /// [Claude] Records that the chat named `by` took the machine over from the chat of the job `id`, which keeps the

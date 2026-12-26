@@ -47,11 +47,14 @@ fn machine_named_value(raw: Option<&Value>) -> Option<String> {
     machine_named(&js::text(raw))
 }
 
-/// [Claude] Returns the machine a call goes to: the one that the reference of the question it answers names, else the
+/// [Claude] Are the actions that name a question by its reference, which names the machine of the question.
+const QUESTION_ACTIONS: [&str; 3] = ["answer", "drop_question", "asked_user"];
+
+/// [Claude] Returns the machine a call goes to: the one that the reference of the question it is about names, else the
 /// [Claude] one it names, else the default machine of the configuration for new work, else the one that got the latest
 /// [Claude] message.
 pub fn route_of(config: &Config, name: &str, args: &Map<String, Value>, last_machine: Option<&str>) -> String {
-    let from_ref = if name == "answer" {
+    let from_ref = if QUESTION_ACTIONS.contains(&name) {
         machine_of_ref(args.get("ref"))
     } else {
         None
@@ -158,6 +161,11 @@ mod tests {
             "lyra"
         );
         assert_eq!(route("stop", json!({}), Some("vega")), "vega");
+        assert_eq!(
+            route("drop_question", json!({"ref": "vega.kqfa"}), Some("orion")),
+            "vega"
+        );
+        assert_eq!(route("asked_user", json!({"ref": "vega.kqfa"}), Some("orion")), "vega");
     }
 
     #[test]
