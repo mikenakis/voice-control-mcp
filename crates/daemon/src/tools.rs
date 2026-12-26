@@ -382,14 +382,15 @@ pub fn chat_of(args: &Map<String, Value>) -> Option<Chat> {
 }
 
 /// [Claude] Returns whether a job holds the machine for its chat: while it works, waits for a yes or no or for the
-/// [Claude] answer to a question, or is held for a restart.
+/// [Claude] answer to a question asked since Voice Control MCP last started, or is held for a restart.
 /// [Claude] Once it has finished, failed or been stopped, the machine is free for any chat at once, because the MCP
 /// [Claude] server keeps the outcome for the chat of the job until that chat hears it.
 pub fn holds_machine(job: &Job) -> bool {
-    matches!(
-        job.status,
-        Status::Working | Status::Permission | Status::Question | Status::Held
-    )
+    match job.status {
+        Status::Working | Status::Permission | Status::Held => true,
+        Status::Question => !job.asked_before_restart,
+        Status::Done | Status::Failed | Status::Stopped => false,
+    }
 }
 
 /// [Claude] Are the actions with which a chat uses the current work of a machine, and which take it over: from no chat,

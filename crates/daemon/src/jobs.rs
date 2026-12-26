@@ -550,6 +550,20 @@ impl JobRunner {
                     Some("Voice Control MCP restarted during this turn. Send the message again to carry on.".into());
             });
         }
+        // [Claude] Free the machine from a question asked before the restart, because a machine that restarted counts as
+        // [Claude] free unless its work resumes (a held job, below).
+        // [Claude] The status stays, so that the chat of the job can still answer the question.
+        let asking: Vec<String> = runner
+            .o
+            .store
+            .all()
+            .iter()
+            .filter(|j| j.status == Status::Question)
+            .map(|j| j.id.clone())
+            .collect();
+        for id in asking {
+            runner.o.store.update(&id, |j| j.asked_before_restart = true);
+        }
         if let Some(latest) = runner.o.store.all().first().map(|j| j.id.clone()) {
             runner.forget_all_but(&latest);
         }
@@ -582,6 +596,7 @@ impl JobRunner {
             change(j);
             if j.status != before {
                 j.outcome_heard = false;
+                j.asked_before_restart = false;
             }
         });
         self.restart_if_idle();

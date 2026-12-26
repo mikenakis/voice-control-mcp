@@ -14,12 +14,17 @@ struct Harness {
     runner: Arc<Mutex<JobRunner>>,
     sessions: Arc<Mutex<Vec<FakeSession>>>,
     home: PathBuf,
+    state: PathBuf,
 }
 
 /// [Claude] Returns a harness with a job runner whose sessions are fake.
 fn setup() -> Harness {
-    let home = temp_dir();
-    let state = temp_dir();
+    setup_in(temp_dir(), temp_dir())
+}
+
+/// [Claude] Returns a harness with a job runner whose sessions are fake, on the home folder `home` and the state folder
+/// [Claude] `state`, which may hold the jobs of an earlier runner.
+fn setup_in(home: PathBuf, state: PathBuf) -> Harness {
     let (factory, sessions) = fake_factory();
     let (tx, rx) = channel::<(u64, SessionEvent)>();
     let mut o = RunnerOptions::new(
@@ -38,10 +43,20 @@ fn setup() -> Harness {
             dispatched.lock().unwrap().on_session_event(serial, event);
         }
     });
-    Harness { runner, sessions, home }
+    Harness {
+        runner,
+        sessions,
+        home,
+        state,
+    }
 }
 
 impl Harness {
+    /// [Claude] Returns a harness on the jobs of this one, as the daemon finds them when it starts again; the sessions
+    /// [Claude] of this harness are gone, as they are after a restart of the machine.
+    fn restarted(&self) -> Harness {
+        setup_in(self.home.clone(), self.state.clone())
+    }
     fn call(&self, name: &str, args: Value) -> ToolResult {
         run_tool(&self.runner, name, args.as_object().unwrap())
     }
@@ -641,6 +656,102 @@ fn a_question_holds_the_machine_until_it_is_answered() {
     assert!(
         t.text("get_status", in_chat("Garden", json!({})))
             .starts_with("Orion is free for new work.")
+    );
+}
+
+#[test]
+fn a_question_asked_before_a_restart_no_longer_holds_the_machine_but_can_still_be_answered() {
+    // [Claude] Reproduce Mistletoe on 2026-12-26: its work asked a question in one chat, the machine restarted, and
+    // [Claude] afterwards it said to every other chat that it was busy with that chat.
+    let t = setup();
+    t.call(
+        "send_to_claude_code",
+        in_chat("Plans", json!({ "message": "review the playback" })),
+    );
+    t.stop(0, "QUESTION: Shall I fix the buffer size?");
+    let asked = t.text("get_status", in_chat("Plans", json!({})));
+    let t = t.restarted();
+    assert_eq!(t.current().status, Status::Question);
+    let free = "Orion is free for new work. Its latest work belongs to another chat, \"Plans\". To carry on with that \
+                work here, the user can switch to it: call get_status with take_over true. Otherwise, send new work \
+                with new_work true.";
+    assert_eq!(t.text("get_status", in_chat("Garden", json!({}))), free);
+    assert_eq!(
+        t.text("anything_waiting", in_chat("Garden", json!({}))),
+        "Nothing needs you. Orion is free for new work."
+    );
+    // [Claude] The chat of the question can still answer it, which resumes the work and holds the machine again.
+    t.call(
+        "answer",
+        in_chat("Plans", json!({ "ref": ref_in(&asked), "answer": "yes" })),
+    );
+    assert_eq!(t.current().status, Status::Working);
+    assert!(t.s(t.last()).opts.resume);
+    let busy = "Orion is busy with another chat, \"Plans\".";
+    assert_eq!(t.text("get_status", in_chat("Garden", json!({}))), busy);
+    // [Claude] A question asked after the restart holds the machine as before.
+    t.stop(t.last(), "QUESTION: Also the latency?");
+    assert_eq!(t.text("get_status", in_chat("Garden", json!({}))), busy);
+}
+
+#[test]
+fn after_a_restart_another_chat_can_send_new_work_to_a_machine_whose_question_was_left_unanswered() {
+    let t = setup();
+    t.call(
+        "send_to_claude_code",
+        in_chat("Plans", json!({ "message": "review the playback" })),
+    );
+    t.stop(0, "QUESTION: Shall I fix the buffer size?");
+    let t = t.restarted();
+    let sent = t.text(
+        "send_to_claude_code",
+        in_chat("Garden", json!({ "message": "weed the garden", "new_work": true })),
+    );
+    assert!(sent.starts_with("Sent to Orion as new work"), "{sent}");
+    assert_eq!(t.current().chat.unwrap().name, "Garden");
+}
+
+#[test]
+fn after_a_restart_work_that_was_running_no_longer_holds_the_machine() {
+    let t = setup();
+    t.call(
+        "send_to_claude_code",
+        in_chat("Plans", json!({ "message": "review the playback" })),
+    );
+    let t = t.restarted();
+    assert_eq!(t.current().status, Status::Failed);
+    assert!(
+        t.text("get_status", in_chat("Garden", json!({})))
+            .starts_with("Orion is free for new work.")
+    );
+}
+
+#[test]
+fn after_a_restart_held_work_that_resumes_holds_the_machine() {
+    let home = temp_dir();
+    let state = temp_dir();
+    let mut store = Store::new(state.join("jobs.json"), "j");
+    let mut job = Job::new(
+        store.next_id(),
+        "review the playback".into(),
+        home.display().to_string(),
+        home.display().to_string(),
+        "s1".into(),
+        Status::Held,
+        1_000,
+    );
+    job.held_message = Some("review the playback".into());
+    job.chat = Some(Chat {
+        id: chat_id("Plans"),
+        name: "Plans".into(),
+    });
+    store.add(job);
+    drop(store);
+    let t = setup_in(home, state);
+    assert_eq!(t.current().status, Status::Working);
+    assert_eq!(
+        t.text("get_status", in_chat("Garden", json!({}))),
+        "Orion is busy with another chat, \"Plans\"."
     );
 }
 

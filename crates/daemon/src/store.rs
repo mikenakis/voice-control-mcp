@@ -136,6 +136,12 @@ pub struct Job {
     /// [Claude] Every change of status clears it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub outcome_heard: bool,
+    /// [Claude] Whether the job asked its question before Voice Control MCP last started.
+    /// [Claude] Such a question no longer holds the machine, because nothing of the job runs any more after a restart;
+    /// [Claude] its chat can still answer it, which resumes the job.
+    /// [Claude] Every change of status clears it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub asked_before_restart: bool,
     /// [Claude] The chat that the job belongs to: only that chat hears its steps and outcomes.
     /// [Claude] Nothing for a job started in a terminal, or before jobs belonged to chats.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -179,6 +185,7 @@ impl Job {
             replies: None,
             queued: None,
             outcome_heard: false,
+            asked_before_restart: false,
             chat: None,
             created_at: now,
             updated_at: now,
