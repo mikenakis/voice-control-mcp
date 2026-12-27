@@ -5,7 +5,8 @@
 //! [Claude] - Enter is ignored for about 5 s after SessionStart, while Remote Control connects, so Enter is pressed
 //! [Claude]   again every 200 ms until the UserPromptSubmit hook fires (23 to 27 Enters when typed at SessionStart).
 //! [Claude] - The prompt in UserPromptSubmit is the typed text, so comparing the two catches a garbled message.
-//! [Claude] Findings with Claude Code 2.1.352 on Linux, about the text of a message:
+//! [Claude] Findings with Claude Code 2.1.352 on Linux, about the text of a message, confirmed with Claude
+//! [Claude] Code 2.1.352 on Windows, where the markers of a paste get through ConPTY (a 20 KB paste included):
 //! [Claude] - A line break typed as a key is Enter, and a typed tab is dropped, so a message is sent as a bracketed
 //! [Claude]   paste (PASTE_START, the text, PASTE_END), in which line breaks stay line breaks.
 //! [Claude]   A newline typed as Esc followed by Enter keeps the line break but drops the tabs too.

@@ -100,9 +100,11 @@ fn raw_mode() {
 #[cfg(windows)]
 fn raw_mode() {
     use windows_sys::Win32::System::Console::{
-        ENABLE_ECHO_INPUT, ENABLE_LINE_INPUT, ENABLE_PROCESSED_INPUT, GetConsoleMode, GetStdHandle, STD_INPUT_HANDLE,
-        SetConsoleMode,
+        ENABLE_ECHO_INPUT, ENABLE_LINE_INPUT, ENABLE_PROCESSED_INPUT, ENABLE_VIRTUAL_TERMINAL_INPUT, GetConsoleMode,
+        GetStdHandle, STD_INPUT_HANDLE, SetConsoleMode,
     };
+    // [Claude] Turn on ENABLE_VIRTUAL_TERMINAL_INPUT, as Claude Code does, because only then does ConPTY pass the
+    // [Claude] bytes typed into the terminal through unchanged, the markers of a bracketed paste included.
     // SAFETY: [Claude] The mode is read from the console input before it is changed and written back.
     unsafe {
         let input = GetStdHandle(STD_INPUT_HANDLE);
@@ -110,7 +112,8 @@ fn raw_mode() {
         if GetConsoleMode(input, &mut mode) != 0 {
             SetConsoleMode(
                 input,
-                mode & !(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT | ENABLE_PROCESSED_INPUT),
+                (mode & !(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT | ENABLE_PROCESSED_INPUT))
+                    | ENABLE_VIRTUAL_TERMINAL_INPUT,
             );
         }
     }
