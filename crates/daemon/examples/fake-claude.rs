@@ -2,6 +2,8 @@
 //! [Claude] file), runs them the way Claude Code does (a command line through sh, the exec form directly), and answers
 //! [Claude] every typed message with a Stop hook whose last_assistant_message is "echo: <message>".
 //! [Claude] Typing "/exit" and Enter ends it, like Claude Code.
+//! [Claude] A bracketed paste keeps its line breaks and turns each tab into four spaces, and the message loses its
+//! [Claude] trailing whitespace, like a short paste in Claude Code 2.1.352.
 
 use serde_json::{Value, json};
 use std::io::{Read, Write};
@@ -153,6 +155,9 @@ fn main() {
     }
     raw_mode();
     let mut line = String::new();
+    // [Claude] The escape sequence being read, from its Esc on, and whether a bracketed paste is under way.
+    let mut escape: Option<String> = None;
+    let mut pasting = false;
     let mut stdin = std::io::stdin();
     let mut buf = [0u8; 1024];
     while let Ok(n) = stdin.read(&mut buf) {
@@ -160,9 +165,27 @@ fn main() {
             break;
         }
         for ch in String::from_utf8_lossy(&buf[..n]).chars() {
+            if let Some(sequence) = escape.as_mut()
+                && ch != '\x1b'
+            {
+                sequence.push(ch);
+                // [Claude] End the sequence at its final character, or after Esc and one character that is not "[".
+                if sequence.len() == 2 && ch != '[' || sequence.len() > 2 && (ch.is_ascii_alphabetic() || ch == '~') {
+                    match sequence.as_str() {
+                        "\x1b[200~" => pasting = true,
+                        "\x1b[201~" => pasting = false,
+                        _ => {}
+                    }
+                    escape = None;
+                }
+                continue;
+            }
             match ch {
+                '\x1b' => escape = Some(ch.to_string()),
+                '\n' if pasting => line.push('\n'),
+                '\t' if pasting => line.push_str("    "),
                 '\r' | '\n' => {
-                    let text = line.trim().to_string();
+                    let text = line.trim_end().to_string();
                     line.clear();
                     if text == "/exit" {
                         std::process::exit(0);
@@ -173,7 +196,6 @@ fn main() {
                 }
                 // [Claude] Ctrl+C empties the input box, as in Claude Code.
                 '\x03' => line.clear(),
-                '\x1b' => {}
                 _ => {
                     line.push(ch);
                     print!("{ch}");

@@ -98,15 +98,15 @@ fn a_real_pseudo_terminal_the_session_starts_a_typed_message_is_taken_the_reply_
     };
     let named = |events: &[HookEvent], name: &str| events.iter().find(|e| e.name == name).cloned();
     wait_for("SessionStart", &mut events, &|e, _| named(e, "SessionStart").is_some());
-    session.type_text("hello there");
+    session.type_text("hello\n\tthere");
     wait_for("Stop", &mut events, &|e, _| named(e, "Stop").is_some());
     assert_eq!(
         named(&events, "UserPromptSubmit").unwrap().text("prompt"),
-        "hello there"
+        "hello\n    there"
     );
     assert_eq!(
         named(&events, "Stop").unwrap().text("last_assistant_message"),
-        "echo: hello there"
+        "echo: hello\n    there"
     );
     assert_eq!(named(&events, "PreToolUse").unwrap().text("tool_name"), "Read");
     session.close();

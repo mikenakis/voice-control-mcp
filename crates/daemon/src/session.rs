@@ -250,9 +250,11 @@ pub fn claude_args(o: &SessionOptions, windows: bool, settings_file: Option<&Pat
     args.push(o.append_system_prompt.clone());
     args.push(if o.resume { "--resume" } else { "--session-id" }.into());
     args.push(o.session_id.clone());
+    // [Claude] Pass the first message as it is, because Claude Code takes a prompt on its command line whole, line
+    // [Claude] breaks and tabs included (checked with 2.1.352 on Linux).
     if !o.prompt.is_empty() {
         args.push("--".into());
-        args.push(o.prompt.replace("\r\n", " ").replace('\n', " "));
+        args.push(o.prompt.clone());
     }
     args
 }
@@ -807,7 +809,7 @@ mod tests {
         assert_eq!(claude_args(&remote, false, None)[..2], ["--remote-control", "j1: x"]);
         // [Claude] The warning of --dangerously-skip-permissions would wait for an answer in the terminal.
         assert_eq!(settings_of(&a)["skipDangerousModePermissionPrompt"], json!(true));
-        assert_eq!(a[a.len() - 4..], ["--session-id", "abc", "--", "do it"]);
+        assert_eq!(a[a.len() - 4..], ["--session-id", "abc", "--", "do\nit"]);
         let settings = settings_of(&a);
         assert_eq!(settings["hooks"]["PermissionRequest"][0]["hooks"][0]["command"], "hook");
         assert_eq!(settings["hooks"]["SessionStart"], settings["hooks"]["Stop"]);
@@ -829,7 +831,7 @@ mod tests {
             false,
             None,
         );
-        assert_eq!(r[r.len() - 4..], ["--resume", "abc", "--", "do it"]);
+        assert_eq!(r[r.len() - 4..], ["--resume", "abc", "--", "do\nit"]);
     }
 
     #[test]

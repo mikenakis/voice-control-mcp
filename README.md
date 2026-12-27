@@ -122,7 +122,9 @@ its menu has "Open log", "Restart", "About" and "Quit". It pulls and builds befo
 - Deploy with `bin/voice-control-mcp deploy` (on Windows, `bin/voice-control-mcp.cmd deploy`); the Cloudflare API
   token comes from `CLOUDFLARE_API_TOKEN` in the environment, else from `settings.env`.
 - Tests: `cargo test`, and `cargo test -p voice-control-mcp-server` for the MCP server; `cargo clippy --all-targets`
-  must give no warnings. GitHub Actions runs them on Linux and Windows on every push.
+  must give no warnings. GitHub Actions runs them on Linux and Windows on every push. The tests that type into a real
+  Claude Code (signed in, run in the clone, which it must trust) are left out unless asked for:
+  `cargo test -p voice-control-mcp --test real_claude -- --ignored --test-threads 1`.
 
 ## Design decisions
 
