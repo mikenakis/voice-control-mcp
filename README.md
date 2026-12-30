@@ -31,6 +31,22 @@ Cloudflare API token of the deploy tool, are in `~/.voice-control-mcp/settings.e
 
 ## Setting up
 
+**Ask everything first.** Whoever sets up a machine for the user, such as Claude Code, asks the user all of these
+questions together, before doing anything else, and then does the rest without stopping to ask. Leave out only the
+questions that the user has already answered, and never settle one of them for the user:
+
+- Is the MCP server deployed already? If it is, skip steps 2 to 4.
+- What is the name of this machine in `config.json`?
+- Which folder should the repository be cloned into?
+- Should this machine be able to deploy the MCP server? Ask this also when the MCP server is deployed already.
+- Where can `config.json`, the agent token and, if this machine should deploy, the Cloudflare API token be copied from,
+  such as another machine or a backup? Copy the tokens from file to file, without showing them. If a token is only in
+  a password manager, the user puts it into `settings.env`; never ask for it in the chat.
+- Should this machine send push notifications to the phone (step 6)?
+- May missing programs be installed (Rust, a C compiler, git, Claude Code)? Check first which ones are missing, and
+  name them. On Windows, the C compiler is the workload "Desktop development with C++" of Visual Studio, which takes
+  many gigabytes.
+
 You need a Cloudflare account with a domain whose DNS it manages, a GitHub account, a claude.ai plan that includes
 Claude Code, and on each machine Rust (rustup, with a C compiler), git, Claude Code from the native installer, and on
 Windows Git for Windows.
@@ -60,6 +76,11 @@ Windows Git for Windows.
 5. On each machine: copy `config.json`, and `settings.env` with the agent token (readable by its owner only); log
    Claude Code in (the daemon marks the folder of each job as trusted in `~/.claude.json` itself); add the
    `voice-control-progress` rule (below) to `~/.claude/CLAUDE.md`; start the daemon (below). `https://<domain>/health` shows which machines are online.
+
+   If this machine should be able to deploy the MCP server, also fill in `CLOUDFLARE_API_TOKEN` in `settings.env`, run
+   `rustup target add wasm32-unknown-unknown`, and check the build with `bin/voice-control-mcp deploy --dry-run`
+   (on Windows, `bin/voice-control-mcp.cmd deploy --dry-run`), which uploads nothing and does not check the token.
+   Otherwise leave `CLOUDFLARE_API_TOKEN` empty.
 6. `bin/voice-control-mcp ntfy` makes an [ntfy](https://ntfy.sh) topic for push notifications to the phone; copy
    `~/.voice-control-mcp/ntfy-topic` to the other machines and restart their daemons. They tell the user that a
    machine has finished or needs them also when no chat is waiting for it (see "Waiting in the background" below).
