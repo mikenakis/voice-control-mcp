@@ -186,6 +186,29 @@ fn start_runs_in_the_jobs_folder_by_default_gets_an_id_and_finishes_on_stop() {
 }
 
 #[test]
+fn the_version_of_claude_code_is_checked_before_each_message_and_a_change_is_kept_as_a_notice() {
+    let mut t = setup();
+    // [Claude] Record how many sessions exist at each check, so that the test can tell that the check came before the
+    // [Claude] session of the job started.
+    let checks: Arc<Mutex<Vec<usize>>> = Arc::default();
+    let (record, sessions) = (checks.clone(), t.sessions.clone());
+    t.runner.o.claude_version_check = Some(Box::new(move || {
+        let mut record = record.lock().unwrap();
+        record.push(sessions.lock().unwrap().len());
+        (record.len() == 1).then(|| "Claude Code was updated.".to_string())
+    }));
+    assert!(t.runner.take_notices().is_empty());
+    t.start("first");
+    assert_eq!(*checks.lock().unwrap(), vec![0]);
+    assert_eq!(t.runner.take_notices(), vec!["Claude Code was updated.".to_string()]);
+    t.send("j1", "and then this");
+    t.stop(0, "ok");
+    t.send("j1", "next");
+    assert_eq!(*checks.lock().unwrap(), vec![0, 1, 1]);
+    assert!(t.runner.take_notices().is_empty());
+}
+
+#[test]
 fn one_job_at_a_time_a_second_start_is_refused_while_one_works() {
     let mut t = setup();
     t.start("first");

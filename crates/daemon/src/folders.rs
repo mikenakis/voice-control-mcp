@@ -53,7 +53,7 @@ pub fn resolve_folder(input: Option<&str>, home: &Path, jobs_dir: &Path, outside
 
 /// [Claude] Runs git in `cwd` and returns its trimmed output, or nothing when it fails.
 pub fn git(cwd: &Path, args: &[&str]) -> std::result::Result<String, String> {
-    let out = Command::new("git")
+    let out = crate::processes::without_window(&mut Command::new("git"))
         .arg("-C")
         .arg(cwd)
         .args(args)

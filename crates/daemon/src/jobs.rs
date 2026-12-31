@@ -76,7 +76,14 @@ pub struct RunnerOptions {
     pub stuck_after_ms: u64,
     /// [Claude] How often working jobs are checked for being stuck.
     pub stuck_check_ms: u64,
+    /// [Claude] Checks the version of Claude Code if a check is due, and returns a notice for the user when the version
+    /// [Claude] has changed; it is called right before each message is given to Claude Code.
+    pub claude_version_check: Option<ClaudeVersionCheck>,
 }
+
+/// [Claude] Returns a notice for the user when the version of Claude Code has changed (see
+/// [Claude] RunnerOptions::claude_version_check).
+pub type ClaudeVersionCheck = Box<dyn FnMut() -> Option<String> + Send>;
 
 impl RunnerOptions {
     /// [Claude] Returns the options with the defaults, for a runner whose sessions come from `factory`.
@@ -103,6 +110,7 @@ impl RunnerOptions {
             notify: None,
             stuck_after_ms: STUCK_AFTER_MS,
             stuck_check_ms: STUCK_CHECK_MS,
+            claude_version_check: None,
         }
     }
 }
@@ -793,6 +801,7 @@ impl JobRunner {
             {
                 live.handle.close();
             }
+            self.check_claude_version();
             warm.handle.type_text(message);
             self.live = Some(Live {
                 job_id: id.clone(),
@@ -906,6 +915,7 @@ impl JobRunner {
         let live_here = self.live.as_ref().is_some_and(|l| l.job_id == id && l.handle.alive());
         if job.status == Status::Working && !self.restart_pending && live_here {
             let text = message.replace("\r\n", " ").replace('\n', " ");
+            self.check_claude_version();
             self.live.as_ref().expect("checked above").handle.type_text(&text);
             self.update(id, |j| {
                 j.queued.get_or_insert_with(Vec::new).push(text);
@@ -920,6 +930,7 @@ impl JobRunner {
                 j.held_message = Some(message.to_string());
             });
         } else if live_here {
+            self.check_claude_version();
             self.live.as_ref().expect("checked above").handle.type_text(message);
             self.mark_working(id);
         } else {
@@ -1101,6 +1112,13 @@ impl JobRunner {
         // [Claude] Take the callback, but leave new work refused, so that the restart happens once.
         if let Some(restart) = self.on_restart.take() {
             restart();
+        }
+    }
+
+    /// [Claude] Checks the version of Claude Code, if a check is due, and keeps a notice for the user when it has changed.
+    fn check_claude_version(&mut self) {
+        if let Some(notice) = self.o.claude_version_check.as_mut().and_then(|check| check()) {
+            self.add_notice(notice);
         }
     }
 
@@ -1337,6 +1355,7 @@ impl JobRunner {
         {
             live.handle.close();
         }
+        self.check_claude_version();
         let (serial, handle) = self.launch(&job, prompt, resume, &session_name(&job), &system_prompt);
         self.live = Some(Live {
             job_id: id.to_string(),

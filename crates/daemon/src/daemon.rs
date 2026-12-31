@@ -92,7 +92,7 @@ pub struct DaemonOptions {
     pub log: Log,
     pub server_url: Option<String>,
     pub warm: bool,
-    pub claude_version: Box<dyn Fn() -> Option<String> + Send + Sync>,
+    pub claude_version: crate::version::VersionReader,
     pub notify: Option<Notifier>,
     /// [Claude] Ends the daemon for a restart (systemd starts it again); called by POST /restart once no job is busy.
     pub exit: Arc<dyn Fn(i32) + Send + Sync>,
@@ -162,6 +162,15 @@ pub fn start_daemon(o: DaemonOptions) -> Result<Daemon> {
     options.claude_config = o.claude_config.clone();
     // [Claude] Keep a warm session for the next job, in the folder of the latest job (VOICE_CONTROL_WARM=0 turns it off).
     options.warm = o.warm;
+    // [Claude] Check the version of Claude Code (build step 7) right before a message is given to Claude Code, so that
+    // [Claude] nothing runs while no work comes; a change is told to the user once.
+    let mut version_check = crate::version::VersionCheck::new(o.state_dir.join("claude-version"), o.claude_version);
+    let version_log = log.clone();
+    options.claude_version_check = Some(Box::new(move || {
+        let notice = version_check.check_if_due(Instant::now())?;
+        version_log(&notice);
+        Some(notice)
+    }));
     // exec: when Claude Code cancels the hook, the signal reaches the hook itself, not just a shell around it.
     let (exe, socket) = (o.exe.clone(), o.socket.clone());
     options.permission_hook = Box::new(move |id| permission_hook_command(&exe, &socket, id, cfg!(windows)));
@@ -180,30 +189,12 @@ pub fn start_daemon(o: DaemonOptions) -> Result<Daemon> {
         }
     });
 
-    // [Claude] Check Claude Code's version (build step 7): a change is told to the user once. Checked now and hourly.
-    let version_file = o.state_dir.join("claude-version");
-    let claude_version = Arc::new(o.claude_version);
-    let check_claude = {
-        let (runner, log) = (runner.clone(), log.clone());
-        move || {
-            if let Some(notice) = crate::version::check_version(&version_file, claude_version().as_deref()) {
-                log(&notice);
-                runner.lock().unwrap().add_notice(notice);
-            }
-        }
-    };
-    check_claude();
-    // [Claude] Let time pass for the runner (the warm session, stuck jobs), and check the version hourly.
+    // [Claude] Let time pass for the runner (the warm session, stuck jobs).
     let timed = runner.clone();
     std::thread::spawn(move || {
-        let mut next_version_check = Instant::now() + Duration::from_secs(3600);
         loop {
             std::thread::sleep(Duration::from_millis(500));
             timed.lock().unwrap().on_timer(crate::now_ms());
-            if Instant::now() >= next_version_check {
-                next_version_check = Instant::now() + Duration::from_secs(3600);
-                check_claude();
-            }
         }
     });
 

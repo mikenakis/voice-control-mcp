@@ -15,6 +15,7 @@ pub mod jobs;
 pub mod log_file;
 pub mod notify;
 pub mod paths;
+pub mod processes;
 pub mod server_link;
 pub mod session;
 pub mod settings;
