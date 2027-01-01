@@ -111,7 +111,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     };
 
     let root = repo_root()?;
-    let oauth = oauth_library(&state.join("cache"))?;
+    let oauth = oauth_library(&crate::paths::cache_dir())?;
     let bundle = build(&root)?;
     let mut modules = bundle.modules;
     modules.push(Module::javascript("oauth-provider.js", oauth));
@@ -234,8 +234,8 @@ impl Module {
     }
 }
 
-/// [Claude] Returns the file of the OAuth library, from the tarball in `cache` or from the npm registry, after checking
-/// [Claude] the checksum of the tarball.
+/// [Claude] Returns the file of the OAuth library, from its tarball in the folder `cache` or from the npm registry,
+/// [Claude] after checking the checksum of the tarball.
 fn oauth_library(cache: &Path) -> Result<Vec<u8>, String> {
     let tarball_file = cache.join(format!("workers-oauth-provider-{OAUTH_VERSION}.tgz"));
     let tarball = match std::fs::read(&tarball_file) {

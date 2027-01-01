@@ -21,6 +21,20 @@ pub fn state_dir() -> PathBuf {
     }
 }
 
+/// [Claude] Returns the cache folder: `voice-control-mcp` in the cache folder of the system, which is LOCALAPPDATA on
+/// [Claude] Windows, ~/Library/Caches on macOS, and XDG_CACHE_HOME, else ~/.cache, elsewhere.
+pub fn cache_dir() -> PathBuf {
+    let non_empty = |var: &str| std::env::var_os(var).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let system = if cfg!(windows) {
+        non_empty("LOCALAPPDATA").unwrap_or_else(|| home().join("AppData").join("Local"))
+    } else if cfg!(target_os = "macos") {
+        home().join("Library").join("Caches")
+    } else {
+        non_empty("XDG_CACHE_HOME").unwrap_or_else(|| home().join(".cache"))
+    };
+    system.join("voice-control-mcp")
+}
+
 /// [Claude] Returns the file of the configuration: VOICE_CONTROL_CONFIG_FILE, else config.json in the state folder.
 pub fn config_file() -> PathBuf {
     match std::env::var_os("VOICE_CONTROL_CONFIG_FILE") {
